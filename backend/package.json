@@ -1,0 +1,34 @@
+{
+  "name": "ohana-backend",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.14"
+  },
+  "scripts": {
+    "lint": "eslint src test --max-warnings 0",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/main.js",
+    "migrate": "node dist/src/migrate.js",
+    "test": "npm run build && node --test dist/test/unit.test.js dist/test/abc.e2e.test.js",
+    "test:unit": "npm run build && node --test dist/test/unit.test.js",
+    "test:e2e": "npm run build && node --test dist/test/abc.e2e.test.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "pg": "^8.16.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.3.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "eslint": "^10.17.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.50.0"
+  }
+}
