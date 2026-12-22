@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { Adulto, Consentimiento, Perfil } from '../entities/domain';
+import { roles, type Adulto, type Consentimiento, type Perfil } from '../entities/domain';
 import type { PerfilesRepository } from '../ports/output';
 
 const perfil = 'id, familia_id AS "familiaId", alias, edad';
@@ -12,7 +12,7 @@ export class PgPerfiles implements PerfilesRepository {
   async listar(familia: string) {
     return (await this.sql.query<Perfil & Pick<Consentimiento, 'version' | 'decision'>>(
       `SELECT DISTINCT ON (p.id) p.id, p.familia_id AS "familiaId", p.alias, p.edad, c.version, c.decision
-       FROM perfiles_ninos p JOIN consentimientos_lopdp c ON c.perfil_id=p.id
+       FROM students p JOIN consentimientos_lopdp c ON c.perfil_id=p.id
        WHERE p.familia_id=$1 AND c.destinatario_id=$1 AND c.finalidad='REGISTRO_ABC'
        ORDER BY p.id, c.secuencia DESC`, [familia],
     )).rows;
@@ -20,25 +20,32 @@ export class PgPerfiles implements PerfilesRepository {
 
   async crear(familia: string, alias: string, edad: number) {
     return (await this.sql.query<Perfil>(
-      `INSERT INTO perfiles_ninos (familia_id,alias,edad) VALUES ($1,$2,$3) RETURNING ${perfil}`,
+      `INSERT INTO students (familia_id,alias,edad,course_id)
+       VALUES ($1,$2,$3,(SELECT id FROM courses WHERE intake)) RETURNING ${perfil}`,
       [familia, alias, edad],
     )).rows[0]!;
   }
 
   async actualizar(id: string, alias: string, edad: number) {
     return (await this.sql.query<Perfil>(
-      `UPDATE perfiles_ninos SET alias=$2,edad=$3 WHERE id=$1 RETURNING ${perfil}`, [id, alias, edad],
+      `UPDATE students SET alias=$2,edad=$3 WHERE id=$1 RETURNING ${perfil}`, [id, alias, edad],
     )).rows[0]!;
   }
 
   async bloquear(id: string) {
     return (await this.sql.query<Perfil>(
-      `SELECT ${perfil} FROM perfiles_ninos WHERE id=$1 FOR UPDATE`, [id],
+      `SELECT ${perfil} FROM students WHERE id=$1 FOR UPDATE`, [id],
     )).rows[0];
   }
 
   async adulto(id: string) {
-    return (await this.sql.query<Adulto>('SELECT id,rol FROM usuarios WHERE id=$1', [id])).rows[0];
+    // La familia busca solo al destinatario indicado al gestionar un consentimiento.
+    await this.sql.query("SELECT set_config('app.lookup_user_id', $1, true)", [id]);
+    const { rows } = await this.sql.query<Adulto>(
+      'SELECT id,role AS rol FROM users WHERE id=$1 AND role=ANY($2::text[])', [id, roles],
+    );
+    await this.sql.query("SELECT set_config('app.lookup_user_id', '', true)");
+    return rows[0];
   }
 
   async guardarConsentimiento(datos: Omit<Consentimiento, 'momento'>) {

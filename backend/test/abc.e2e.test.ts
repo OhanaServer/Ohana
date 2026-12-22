@@ -37,7 +37,7 @@ const historial = z.object({ episodios: z.array(z.object({
 
 async function arrancar() {
   const child = fork(join(__dirname, 'servidor.js'), [], {
-    env: { ...process.env, DATABASE_URL: db.url },
+    env: { ...process.env, DATABASE_URL: db.appUrl, OHANA_INSTITUTION_ID: '00000000-0000-4000-8000-000000000001' },
     execArgv: [],
   });
   servidor = child;
@@ -98,9 +98,8 @@ const permiso = (destino: Cuenta, finalidad: string, decision: string, perfilId 
 
 before(async () => {
   db = await postgres();
-  process.env.DATABASE_URL = db.url;
-  await migrar();
-  await migrar();
+  await migrar(db.url, db.rol);
+  await migrar(db.url, db.rol);
   await arrancar();
   version = aviso.parse(await api('/avisos', 200)).version;
   familia = await registrar('FAMILIA');

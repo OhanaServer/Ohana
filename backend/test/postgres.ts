@@ -29,16 +29,19 @@ async function puertoLibre() {
 }
 
 // Con TEST_DATABASE_URL solo se crea y elimina un esquema aleatorio de prueba.
-export async function postgres(): Promise<{ url: string; stop: () => Promise<void> }> {
+export async function postgres(): Promise<{ url: string; appUrl: string; rol: string; stop: () => Promise<void> }> {
   const external = process.env.TEST_DATABASE_URL;
   if (external) {
+    if (!process.env.TEST_APP_DATABASE_URL) throw new Error('Configura también TEST_APP_DATABASE_URL con un rol sin privilegios');
+    const appUrl = new URL(process.env.TEST_APP_DATABASE_URL);
     const pool = new Pool({ connectionString: external });
     const schema = 'ohana_test_' + randomBytes(12).toString('hex');
     const url = new URL(external);
     url.searchParams.set('options', '-c search_path=' + schema);
+    appUrl.searchParams.set('options', '-c search_path=' + schema);
     await pool.query('CREATE SCHEMA ' + schema);
     return {
-      url: url.href,
+      url: url.href, appUrl: appUrl.href, rol: decodeURIComponent(appUrl.username),
       stop: async () => {
         try { await pool.query('DROP SCHEMA ' + schema + ' CASCADE'); }
         finally { await pool.end(); }
@@ -56,8 +59,16 @@ export async function postgres(): Promise<{ url: string; stop: () => Promise<voi
   const socket = process.platform === 'win32' ? '' : ` -k "${dir}"`;
   pg('pg_ctl', ['-D', data, '-l', join(dir, 'log'), '-o', `-h 127.0.0.1 -p ${port}${socket}`, '-w', 'start']);
   console.log(pg('postgres', ['--version']).trim());
+  const url = `postgresql://ohana:${pass}@127.0.0.1:${port}/postgres`;
+  const appPass = randomBytes(24).toString('hex');
+  const admin = new Pool({ connectionString: url });
+  try {
+    await admin.query(`CREATE ROLE ohana_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPass}'`);
+  } finally {
+    await admin.end();
+  }
   return {
-    url: `postgresql://ohana:${pass}@127.0.0.1:${port}/postgres`,
+    url, rol: 'ohana_app', appUrl: `postgresql://ohana_app:${appPass}@127.0.0.1:${port}/postgres`,
     stop: () => {
       pg('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']);
       if (dirname(dir) === tmpdir()) rmSync(dir, { recursive: true, maxRetries: 3 });
