@@ -1,0 +1,133 @@
+# Pipeline básico de Integración Continua (OH-9).
+# Valida tres unidades independientes:
+# 1. api      -> backend/ (NestJS + TypeScript + PostgreSQL 16 temporal)
+# 2. frontend -> frontend/ (se ejecuta cuando exista la carpeta; si no, avisa explícitamente)
+# 3. infra    -> infra/terraform/ (formato y sintaxis sin requerir credenciales de AWS)
+name: CI Ohana
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+# Principio de mínimo privilegio: el workflow solo necesita leer el repositorio.
+permissions:
+  contents: read
+
+# Si llegan dos commits seguidos a la misma rama/PR, cancela la ejecución anterior.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (backend)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    # PostgreSQL 16 efímero exclusivo para correr pruebas e2e en GitHub Actions.
+    # Se destruye al finalizar el job; no usa datos reales ni credenciales externas.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ohana_ci
+          POSTGRES_PASSWORD: ohana_ci_ephemeral_password
+          POSTGRES_DB: ohana_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ohana_ci -d ohana_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22 (alineado con backend/package.json)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependencias bloqueadas
+        run: npm ci --ignore-scripts
+
+      - name: Ejecutar lint
+        run: npm run lint
+
+      - name: Compilar TypeScript
+        run: npm run build
+
+      - name: Ejecutar pruebas unitarias y e2e
+        env:
+          TEST_DATABASE_URL: postgresql://ohana_ci:ohana_ci_ephemeral_password@127.0.0.1:5432/ohana_test
+        run: npm test
+
+  frontend:
+    name: Web (frontend)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Detectar si existe frontend/package.json
+        id: check
+        run: |
+          if [ -f "frontend/package.json" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Frontend pendiente::La carpeta frontend/ aún no existe en esta rama; se omiten lint, build y pruebas web hasta que se integre."
+          fi
+
+      - name: Configurar Node.js 22
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependencias bloqueadas (frontend)
+        if: steps.check.outputs.exists == 'true'
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+
+      - name: Ejecutar lint, build y pruebas (frontend)
+        if: steps.check.outputs.exists == 'true'
+        working-directory: frontend
+        run: |
+          npm run lint --if-present
+          npm run build --if-present
+          npm test --if-present
+
+  infra:
+    name: Infraestructura (Terraform)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Verificar formato HCL
+        run: terraform fmt -check -recursive
+
+      - name: Inicializar sin backend ni credenciales AWS
+        run: terraform init -backend=false
+
+      - name: Validar sintaxis y referencias
+        run: terraform validate
