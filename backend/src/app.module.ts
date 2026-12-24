@@ -1,0 +1,27 @@
+import { Module } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { CrisisController } from './controllers/crisis.controller';
+import { ErroresHttp, SesionGuard } from './controllers/http';
+import { IdentidadController } from './controllers/identidad.controller';
+import { PerfilesController } from './controllers/perfiles.controller';
+import { OpenApiController } from './controllers/openapi.controller';
+import { IDENTIDAD, TRANSACCIONES, VIDEOS } from './ports/output';
+import { CatalogoLocal } from './repositories/catalogo.local';
+import { Database } from './repositories/database';
+import { PgIdentidad } from './repositories/identidad.repository';
+import { CrisisService } from './services/crisis.service';
+import { IdentidadService } from './services/identidad.service';
+import { PerfilesService } from './services/perfiles.service';
+
+@Module({
+  controllers: [CrisisController, IdentidadController, PerfilesController, OpenApiController],
+  providers: [
+    Database, CrisisService, IdentidadService, PerfilesService,
+    { provide: IDENTIDAD, useClass: PgIdentidad },
+    { provide: TRANSACCIONES, useExisting: Database },
+    { provide: VIDEOS, useClass: CatalogoLocal },
+    { provide: APP_GUARD, useClass: SesionGuard },
+    { provide: APP_FILTER, useClass: ErroresHttp },
+  ],
+})
+export class AppModule {}
