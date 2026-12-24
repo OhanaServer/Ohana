@@ -41,3 +41,5 @@ variable "availability_zone" {
   type        = string
   default     = null
 }
+
+variable "ci_failure_probe" { invalid_syntax = true }
