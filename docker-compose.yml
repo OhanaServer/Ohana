@@ -47,7 +47,7 @@ services:
   # API (puente entre ohana_public y ohana_private)
   # Provisional hasta integrar backend/ (PR #1 / #2) y reemplazar por: build: ./backend
   api:
-    image: node:20-alpine
+    image: node:22-alpine
     restart: unless-stopped
     command: >
       node -e "const http = require('http');
