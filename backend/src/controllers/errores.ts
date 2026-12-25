@@ -1,0 +1,61 @@
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import type { ServerResponse } from 'node:http';
+import { DatabaseError } from 'pg';
+import { ErrorDominio, type Motivo } from '../entities/errores';
+
+// Lista cerrada compartida con OpenAPI. Nunca interpolar mensajes de excepciones.
+export const errores = {
+  400: ['ENTRADA_INVALIDA', 'Revisa los datos enviados.'],
+  401: ['NO_AUTENTICADO', 'Inicia sesión para continuar.'],
+  403: ['ACCESO_DENEGADO', 'No tienes permiso para esta operación.'],
+  404: ['NO_ENCONTRADO', 'Recurso no disponible.'],
+  409: ['CONFLICTO', 'La solicitud entra en conflicto con el estado actual.'],
+  413: ['CUERPO_EXCESIVO', 'La solicitud supera el tamaño permitido.'],
+  416: ['RANGO_INVALIDO', 'Intervalo no disponible.'],
+  500: ['ERROR_INTERNO', 'No se pudo completar la solicitud.'],
+} as const;
+export type EstadoError = keyof typeof errores;
+
+const estados: Record<Motivo, EstadoError> = {
+  datos: 400, sesion: 401, permiso: 403, ausente: 404, conflicto: 409,
+};
+
+function estado(error: unknown): EstadoError {
+  if (error instanceof ErrorDominio) return estados[error.motivo];
+  if (error instanceof HttpException) {
+    const status = error.getStatus();
+    if (Object.hasOwn(errores, status)) return status as EstadoError;
+  }
+  // Express puede fallar al leer el cuerpo antes de ejecutar un controlador.
+  if (error instanceof Error && 'type' in error) {
+    if (error.type === 'entity.too.large') return 413;
+    if (error.type === 'entity.parse.failed') return 400;
+  }
+  return 500;
+}
+
+// No copiar name, code ni otros campos de la excepción. Pueden contener datos de la solicitud.
+function tipoInterno(error: unknown) {
+  if (error instanceof DatabaseError) return 'DatabaseError';
+  if (error instanceof HttpException) return 'HttpException';
+  if (error instanceof TypeError) return 'TypeError';
+  if (error instanceof RangeError) return 'RangeError';
+  return error instanceof Error ? 'Error' : 'Unknown';
+}
+
+@Catch()
+export class ErroresHttp implements ExceptionFilter {
+  catch(error: unknown, host: ArgumentsHost) {
+    const res = host.switchToHttp().getResponse<ServerResponse>();
+    const status = estado(error);
+    const [code, message] = errores[status];
+    const traceId = randomUUID();
+    if (status === 500) console.error({ code, traceId, exceptionName: tipoInterno(error) });
+    if (res.headersSent) return res.end();
+    res.statusCode = status;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.end(JSON.stringify({ code, message, traceId }));
+  }
+}

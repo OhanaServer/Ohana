@@ -1,0 +1,27 @@
+import { aviso } from '../services/perfiles.service';
+
+// Solo valores sintéticos y constantes. El documento se genera también sin base de datos.
+export const perfilId = '00000000-0000-4000-8000-000000000001';
+export const episodioId = '00000000-0000-4000-8000-000000000002';
+export const adulto = { id: '00000000-0000-4000-8000-000000000003', rol: 'FAMILIA' };
+export const claveReenvio = '00000000-0000-4000-8000-000000000004';
+export const traceId = '00000000-0000-4000-8000-000000000005';
+export const login = { correo: 'familia@example.test', clave: 'ejemplo-ficticio-123' };
+export const sesion = { ...adulto, token: 'token-ficticio'.padEnd(43, '0'), vence: '2026-01-10T18:00:00.000Z' };
+export const datos = { alias: 'Sol', edad: 6 };
+export const perfil = { ...datos, id: perfilId, familiaId: adulto.id };
+export const decision = { decision: 'ACEPTAR', version: aviso.version };
+export const permiso = {
+  perfilId, destinatarioId: '00000000-0000-4000-8000-000000000006',
+  finalidad: 'HISTORIAL', ...decision,
+};
+export const constancia = { ...permiso, autorizanteId: adulto.id, momento: '2026-01-10T10:02:00.000Z' };
+export const seleccion = { perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
+export const recurso = {
+  tecnica: 'CIRCULO', video: '/api/v1/videos/circulo.mp4',
+  guia: 'Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere.',
+};
+export const episodio = {
+  ...seleccion, id: episodioId, momento: '2026-01-10T10:05:00.000Z', tecnica: recurso.tecnica,
+  video: recurso.video, efectividad: 'PARCIAL', valoradaEn: '2026-01-10T10:08:00.000Z',
+};

@@ -51,6 +51,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Configurar Node.js 22 (alineado con backend/package.json)
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
@@ -65,13 +66,38 @@ jobs:
       - name: Ejecutar lint
         run: npm run lint
 
-      - name: Compilar TypeScript
-        run: npm run build
+      - name: Obtener la referencia OpenAPI anterior, si ya estaba publicada
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            git cat-file -e "$BASE^{commit}"
+            if git cat-file -e "$BASE:backend/contracts/openapi.v1.json" 2>/dev/null; then
+              git show "$BASE:backend/contracts/openapi.v1.json" > "$RUNNER_TEMP/base-v1.json"
+              echo "OPENAPI_BASE=$RUNNER_TEMP/base-v1.json" >> "$GITHUB_ENV"
+            fi
+          fi
 
-      - name: Ejecutar pruebas unitarias y e2e
+      - name: Separar el propietario de las migraciones y el usuario de la API
         env:
           TEST_DATABASE_URL: postgresql://ohana_ci:ohana_ci_ephemeral_password@127.0.0.1:5432/ohana_test
-        run: npm test
+        run: |
+          set -euo pipefail
+          clave="$(openssl rand -hex 24)"
+          echo "::add-mask::$clave"
+          psql -X -v ON_ERROR_STOP=1 "$TEST_DATABASE_URL" <<SQL
+          CREATE ROLE ohana_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '$clave';
+          SQL
+          echo "TEST_DATABASE_URL=$TEST_DATABASE_URL" >> "$GITHUB_ENV"
+          echo "TEST_APP_DATABASE_URL=postgresql://ohana_app:$clave@127.0.0.1:5432/ohana_test" >> "$GITHUB_ENV"
+
+      - name: Compilar TypeScript y validar el contrato OpenAPI v1
+        run: npm run test:contract
+
+      # test:contract ya compiló las cuatro suites. Ejecutar las restantes una sola vez.
+      - name: Ejecutar pruebas unitarias, ABC e instituciones con RLS
+        run: node --test dist/test/unit.test.js dist/test/abc.e2e.test.js dist/test/instituciones.e2e.test.js
 
   frontend:
     name: Web (frontend)
@@ -128,7 +154,7 @@ jobs:
           persist-credentials: false
 
       - name: Configurar Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: "1.10.5"
 

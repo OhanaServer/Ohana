@@ -1,0 +1,156 @@
+import { z } from 'zod';
+import { errores, type EstadoError } from '../controllers/errores';
+import * as dto from '../dtos/requests';
+import { roles, valoraciones } from '../entities/domain';
+import { aviso } from '../services/perfiles.service';
+import * as ej from './ejemplos';
+
+const fecha = z.iso.datetime();
+const adulto = z.strictObject({ id: dto.uuid, rol: z.enum(roles) });
+const avisos = z.strictObject({
+  version: z.string(), alcance: z.string(), acceso: z.string(), retiro: z.string(),
+  finalidades: z.strictObject({ REGISTRO_ABC: z.string(), INTERVENCION: z.string(), HISTORIAL: z.string() }),
+});
+const perfil = dto.perfil.extend({ id: dto.uuid, familiaId: dto.uuid });
+const ficha = z.strictObject({ perfil, aviso: avisos });
+const constancia = dto.consentimiento.extend({ autorizanteId: dto.uuid, momento: fecha });
+const video = z.string().regex(/^\/api\/v1\/videos\/[\w.-]+\.mp4$/);
+const recurso = z.strictObject({ tecnica: z.string().min(1), video, guia: z.string().min(1) });
+const catalogo = z.strictObject({ recursos: z.array(recurso), aviso: avisos });
+const episodio = dto.seleccion.extend({
+  id: dto.uuid, momento: fecha, tecnica: recurso.shape.tecnica, video,
+  efectividad: z.enum(valoraciones).nullable(), valoradaEn: fecha.nullable(),
+});
+const historial = z.strictObject({
+  episodios: z.array(episodio), limite: z.int().min(1).max(100), desde: z.int().nonnegative(), aviso: avisos,
+});
+
+function schema(tipo: z.ZodType) {
+  const json = z.toJSONSchema(tipo, { io: 'input' });
+  delete json.$schema;
+  return json;
+}
+
+function json(tipo: z.ZodType, example: unknown) {
+  return { content: { 'application/json': { schema: schema(tipo), example } } };
+}
+
+function parametro(name: string, location: 'query' | 'path' | 'header', tipo: z.ZodType,
+  example: string, required = false) {
+  return { name, in: location, required, schema: schema(tipo), example };
+}
+
+const id = parametro('id', 'path', dto.uuid, ej.perfilId, true);
+const consulta = parametro('perfilId', 'query', dto.consultaPerfil.shape.perfilId, ej.perfilId, true);
+const fallos = Object.fromEntries(Object.entries(errores).map(([estado, [code, message]]) => [
+  'Error' + estado, {
+    description: message,
+    ...json(z.strictObject({ code: z.literal(code), message: z.literal(message), traceId: dto.uuid }),
+      { code, message, traceId: ej.traceId }),
+  },
+]));
+
+function erroresDe(...estados: EstadoError[]) {
+  return Object.fromEntries(estados.map(n => [n, { $ref: '#/components/responses/Error' + n }]));
+}
+
+type Opciones = {
+  publico?: boolean; body?: ReturnType<typeof json>; status?: number;
+  parametros?: ReturnType<typeof parametro>[]; errores?: EstadoError[];
+};
+
+function operacion(operationId: string, summary: string, respuesta: ReturnType<typeof json> | null,
+  opciones: Opciones = {}) {
+  const { publico, body, status = 200, parametros } = opciones;
+  const fallos: EstadoError[] = [500, ...(opciones.errores ?? [])];
+  if (!publico) fallos.push(401, 403);
+  if (body) fallos.push(400, 413);
+  if (parametros) fallos.push(400);
+  return {
+    operationId, summary, security: publico ? [] : [{ bearer: [] }],
+    parameters: parametros,
+    requestBody: body && { required: true, ...body },
+    responses: {
+      [status]: { description: status === 204 ? 'Sesión cerrada, sin cuerpo' : 'Operación correcta', ...respuesta },
+      ...erroresDe(...fallos),
+    },
+  };
+}
+
+const mp4 = { description: 'MP4 local', content: { 'video/mp4': { schema: { type: 'string', format: 'binary' } } } };
+const ejemploFicha = { perfil: ej.perfil, aviso };
+const ejemploCatalogo = { recursos: [ej.recurso], aviso };
+
+export const documento = {
+  openapi: '3.1.0',
+  info: {
+    title: 'Ohana · Core ABC', version: '2.0.0',
+    description: aviso.alcance + ' Ejemplos ficticios. Un perfil ajeno o inexistente produce la misma denegación.',
+  },
+  servers: [{ url: '/api/v1' }],
+  components: {
+    securitySchemes: { bearer: { type: 'http', scheme: 'bearer', description: 'Token de POST /auth/login' } },
+    responses: fallos,
+  },
+  paths: {
+    '/auth/registro': { post: operacion('registrar', 'Registrar adulto', json(adulto, ej.adulto), {
+      publico: true, body: json(dto.registro, { ...ej.login, rol: 'FAMILIA' }), status: 201, errores: [409],
+    }) },
+    '/auth/login': { post: operacion('iniciarSesion', 'Iniciar sesión',
+      json(adulto.extend({ token: z.string().min(1), vence: fecha }), ej.sesion),
+      { publico: true, body: json(dto.login, ej.login), errores: [401] }) },
+    '/auth/logout': { post: operacion('cerrarSesion', 'Cerrar la sesión actual', null, { status: 204 }) },
+    '/avisos': { get: operacion('avisoVigente', 'Consultar versión, alcance, finalidades, acceso y retiro',
+      json(avisos, aviso), { publico: true }) },
+    '/ninos': {
+      get: operacion('listarPerfiles', 'Listar perfiles propios vigentes',
+        json(z.strictObject({ perfiles: z.array(perfil), aviso: avisos }), { perfiles: [ej.perfil], aviso })),
+      post: operacion('crearPerfil', 'Crear un perfil con aceptación de REGISTRO_ABC',
+        json(ficha, ejemploFicha), {
+          body: json(dto.nuevoPerfil, { ...ej.datos, consentimiento: ej.decision }), status: 201, errores: [409],
+        }),
+    },
+    '/ninos/{id}': {
+      get: operacion('consultarPerfil', 'Consultar perfil familiar', json(ficha, ejemploFicha), { parametros: [id] }),
+      put: operacion('actualizarPerfil', 'Actualizar perfil familiar', json(ficha, ejemploFicha),
+        { parametros: [id], body: json(dto.perfil, ej.datos) }),
+    },
+    '/consentimientos': {
+      get: operacion('consultarDecisiones', 'Consultar decisiones como titular, incluso tras un retiro',
+        json(z.strictObject({ decisiones: z.array(constancia), aviso: avisos }), { decisiones: [ej.constancia], aviso }),
+        { parametros: [consulta] }),
+      post: operacion('decidir', 'Aceptar, rechazar o retirar por finalidad, destinatario y versión del aviso',
+        json(z.strictObject({ constancia, aviso: avisos }), { constancia: ej.constancia, aviso }),
+        { body: json(dto.consentimiento, ej.permiso), status: 201, errores: [409] }),
+    },
+    '/autorizaciones': { get: operacion('consultarAutorizaciones',
+      'Consultar solo los permisos efectivos de la sesión. Sin permisos vigentes se devuelve 403.',
+      json(z.strictObject({ intervencion: z.boolean(), historial: z.boolean() }),
+        { intervencion: false, historial: true }), { parametros: [consulta] }) },
+    '/crisis': { post: operacion('registrarCrisis',
+      'Registrar ABC con permiso INTERVENCION. Reutilizar Idempotency-Key con datos distintos devuelve 409.',
+      json(recurso.extend({ episodioId: dto.uuid, aviso: avisos }), { episodioId: ej.episodioId, ...ej.recurso, aviso }),
+      { body: json(dto.seleccion, ej.seleccion), status: 201, errores: [404, 409],
+        parametros: [parametro('Idempotency-Key', 'header', dto.uuid, ej.claveReenvio)] }) },
+    '/ninos/{id}/crisis/{episodioId}/valoracion': { put: operacion('valorar',
+      'Valorar el episodio propio. Un episodio ausente o de otro autor en un perfil permitido devuelve 404.',
+      json(z.strictObject({ episodio, aviso: avisos }), { episodio: ej.episodio, aviso }),
+      { body: json(dto.valoracion, { efectividad: 'PARCIAL' }), errores: [404, 409],
+        parametros: [id, parametro('episodioId', 'path', dto.uuid, ej.episodioId, true)] }) },
+    '/ninos/{id}/historial': { get: operacion('historial',
+      'Titular o psicólogo con permiso HISTORIAL. Orden descendente. Por defecto limite=25 y desde=0.',
+      json(historial, { episodios: [ej.episodio], limite: 25, desde: 0, aviso }),
+      { parametros: [id, parametro('limite', 'query', dto.pagina.shape.limite.unwrap(), '25'),
+        parametro('desde', 'query', dto.pagina.shape.desde.unwrap(), '0')] }) },
+    '/ninos/{id}/catalogo': { get: operacion('catalogoPerfil', 'Consultar el orden de técnicas con permiso INTERVENCION',
+      json(catalogo, ejemploCatalogo), { parametros: [id] }) },
+    '/catalogo': { get: operacion('catalogo', 'Ayuda local sin registro',
+      json(catalogo, ejemploCatalogo), { publico: true }) },
+    '/videos/{clave}': { get: {
+      operationId: 'videoLocal', summary: 'Reproducir video local', security: [],
+      parameters: [parametro('clave', 'path', z.string(), 'circulo.mp4', true),
+        parametro('Range', 'header', z.string(), 'bytes=0-23')],
+      responses: { 200: mp4, 206: mp4, ...erroresDe(404, 416, 500) },
+    } },
+  },
+};

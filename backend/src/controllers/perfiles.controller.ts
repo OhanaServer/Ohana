@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
-import { consentimiento, consultaConsentimientos, nuevoPerfil, perfil, uuid } from '../dtos/requests';
+import { consentimiento, consultaPerfil, nuevoPerfil, perfil, uuid } from '../dtos/requests';
 import type { Adulto } from '../entities/domain';
 import { aviso, PerfilesService } from '../services/perfiles.service';
 import { Publico, Sesion, validar } from './http';
@@ -31,9 +31,15 @@ export class PerfilesController {
     return { perfil: await this.perfiles.actualizar(adulto, validar(uuid, id), validar(perfil, body)), aviso };
   }
 
+  @Get('autorizaciones')
+  autorizaciones(@Sesion() adulto: Adulto, @Query() query: unknown) {
+    const { perfilId } = validar(consultaPerfil, query);
+    return this.perfiles.autorizaciones(adulto, perfilId);
+  }
+
   @Get('consentimientos')
   async decisiones(@Sesion() adulto: Adulto, @Query() query: unknown) {
-    const { perfilId } = validar(consultaConsentimientos, query);
+    const { perfilId } = validar(consultaPerfil, query);
     return { decisiones: await this.perfiles.decisiones(adulto, perfilId), aviso };
   }
 

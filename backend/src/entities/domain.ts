@@ -38,3 +38,12 @@ export interface Episodio extends ABC {
   valoradaEn: Date | null;
 }
 export interface Conteo { tecnica: string; efectividad: Efectividad; cantidad: number }
+
+// Entradas de los casos de uso. El adaptador HTTP convierte y valida los DTO.
+export type Credenciales = { correo: string; clave: string };
+export type Alta = Credenciales & Pick<Adulto, 'rol'>;
+export type CambioPerfil = Pick<Perfil, 'alias' | 'edad'>;
+export type NuevoPerfil = CambioPerfil & { consentimiento: { version: string; decision: 'ACEPTAR' } };
+export type Decision = Omit<Consentimiento, 'momento' | 'autorizanteId'>;
+export type Seleccion = ABC & Pick<Episodio, 'perfilId'>;
+export type Paginacion = { limite: number; desde: number };
