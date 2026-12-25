@@ -41,7 +41,12 @@ output "public_security_group_id" {
   value       = aws_security_group.public.id
 }
 
+output "backend_security_group_id" {
+  description = "ID del Security Group de backend (solo tráfico interno desde public_sg)."
+  value       = aws_security_group.backend.id
+}
+
 output "data_security_group_id" {
-  description = "ID del Security Group de datos (solo tráfico interno desde public_sg)."
+  description = "ID del Security Group de datos (solo tráfico interno desde backend_sg)."
   value       = aws_security_group.data.id
 }

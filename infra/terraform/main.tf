@@ -132,27 +132,54 @@ resource "aws_security_group" "public" {
   }
 }
 
-# 8. Security Group de datos: segunda capa (defensa en profundidad) sobre la subred privada.
-#    Solo acepta conexiones desde ohana-public-sg, nunca desde Internet (0.0.0.0/0).
+# 8. Security Group de backend: recibe tráfico interno únicamente desde public-sg.
+resource "aws_security_group" "backend" {
+  name        = "${local.name_prefix}-backend-sg"
+  description = "Acceso interno para la API de backend desde el tier publico."
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    description     = "API NestJS solo desde el tier publico"
+    from_port       = 3000
+    to_port         = 3000
+    protocol        = "tcp"
+    security_groups = [aws_security_group.public.id]
+  }
+
+  egress {
+    description = "Salida restringida a la red interna de la VPC"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = [var.vpc_cidr]
+  }
+
+  tags = {
+    Name = "${local.name_prefix}-backend-sg"
+  }
+}
+
+# 9. Security Group de datos: segunda capa (defensa en profundidad) sobre la subred privada.
+#    Solo acepta conexiones desde ohana-backend-sg, nunca desde Internet ni del tier publico.
 resource "aws_security_group" "data" {
   name        = "${local.name_prefix}-data-sg"
   description = "Acceso interno restringido para PostgreSQL y MinIO."
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "PostgreSQL solo desde el tier publico"
+    description     = "PostgreSQL solo desde el tier backend"
     from_port       = 5432
     to_port         = 5432
     protocol        = "tcp"
-    security_groups = [aws_security_group.public.id]
+    security_groups = [aws_security_group.backend.id]
   }
 
   ingress {
-    description     = "MinIO API solo desde el tier publico"
+    description     = "MinIO API solo desde el tier backend"
     from_port       = 9000
     to_port         = 9000
     protocol        = "tcp"
-    security_groups = [aws_security_group.public.id]
+    security_groups = [aws_security_group.backend.id]
   }
 
   egress {
