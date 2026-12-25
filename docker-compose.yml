@@ -1,0 +1,106 @@
+services:
+  # Base de datos relacional (solo accesible en red interna ohana_private)
+  postgresql:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Falta POSTGRES_USER en .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Falta POSTGRES_DB en .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    networks:
+      - ohana_private
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Almacenamiento de objetos compatible con S3 (solo red interna, cifrado SSE-S3 AES-256)
+  minio:
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Falta MINIO_ROOT_USER en .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Falta MINIO_ROOT_PASSWORD en .env}
+      # Formato requerido: <nombre-clave>:<clave-base64-de-32-bytes>
+      MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY:?Falta MINIO_KMS_SECRET_KEY en .env}
+      # Cifrado automático SSE-S3 (AES-256) en los objetos almacenados
+      MINIO_KMS_AUTO_ENCRYPTION: "on"
+    volumes:
+      - minio_data:/data
+    expose:
+      - "9000"
+      - "9001"
+    networks:
+      - ohana_private
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # API (puente entre ohana_public y ohana_private)
+  # Provisional hasta integrar backend/ (PR #1 / #2) y reemplazar por: build: ./backend
+  api:
+    image: node:22-alpine
+    restart: unless-stopped
+    command: >
+      node -e "const http = require('http');
+      http.createServer((req, res) => {
+        res.writeHead(200, {'Content-Type': 'application/json'});
+        res.end(JSON.stringify({status: 'ok', service: 'api-placeholder'}));
+      }).listen(3000, '0.0.0.0');"
+    environment:
+      NODE_ENV: development
+      POSTGRES_HOST: postgresql
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:?Falta POSTGRES_DB en .env}
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+    expose:
+      - "3000"
+    networks:
+      - ohana_public
+      - ohana_private
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Entrada pública web (único servicio con ports: hacia el host)
+  # Provisional hasta integrar frontend y reemplazar por: build: ./web
+  web:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    networks:
+      - ohana_public
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  minio_data:
+
+networks:
+  ohana_public:
+  ohana_private:
+    internal: true
