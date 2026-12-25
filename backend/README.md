@@ -4,7 +4,7 @@ Backend de [OH-2](https://arquitectura5.atlassian.net/browse/OH-2) para acompañ
 
 ## Verificación desde un clon limpio
 
-Se necesita Node.js 22.14 o superior y PostgreSQL con sus binarios de servidor. En Windows se buscan las versiones 18 a 14 en Program Files. En otros entornos configura `PG_BIN` o agrega los binarios al PATH. Ejecuta desde la raíz del repositorio.
+Se necesita Node.js 22.14 o superior y PostgreSQL 14 o superior con sus binarios de servidor. En Windows se buscan las versiones 18 a 14 en Program Files. En otros entornos configura `PG_BIN` o agrega los binarios al PATH. Ejecuta desde la raíz del repositorio.
 
 ```powershell
 Set-Location backend
@@ -48,7 +48,10 @@ La migración es explícita, transaccional y repetible. Mantén `migrations/` y 
 - La institución de transición usa `00000000-0000-4000-8000-000000000001`. Para otra institución, aprovisiona su registro y un curso de ingreso con `intake=true` y `age_segment='INFANTIL'`. Configura `OHANA_INSTITUTION_ID` en la instancia de Nest correspondiente. El esquema también admite cursos `ADOLESCENTE`. El alta por REST v1 conserva el rango de 3 a 8 años.
 - Para mantener el contrato HTTP se usa una instancia de la API por institución sobre una base compartida. El servidor toma la institución de su configuración y el actor de la sesión autenticada. Solo el backend de confianza debe disponer de la conexión de aplicación. Las variables de sesión no autentican clientes SQL independientes.
 - `003_rls.sql` activa y fuerza RLS en diez tablas. El adaptador usa `set_config(..., true)` con parámetros en cada transacción antes de ejecutar consultas. El contexto desaparece tras COMMIT o ROLLBACK. Véanse las referencias oficiales de PostgreSQL sobre [políticas RLS](https://www.postgresql.org/docs/17/ddl-rowsecurity.html) y [configuración transaccional](https://www.postgresql.org/docs/17/functions-admin.html).
-- El operador autorizado aprovisiona los roles y asignaciones institucionales fuera del autorregistro. Solo `DECE_INCLUSION` de la institución puede gestionar expedientes y pautas. El docente lee las pautas autorizadas del curso asignado que sean generales o de su materia. El rol público `PSICOLOGO` no otorga acceso clínico. Los roles institucionales nuevos no cambian los tres roles públicos de v1.
+- Al actualizar desde la primera revisión de OH-10, vuelve a ejecutar `npm run migrate` con el propietario y `OHANA_APP_ROLE`. La revisión 2 de `003_rls.sql` sustituye las políticas previas en la misma transacción. La función de consentimiento devuelve un booleano y usa una política de lectura del propietario separada de la del rol de aplicación para evitar recursión.
+- En PostgreSQL, `FAMILIA` y `REPRESENTANTE` acceden a sus propios estudiantes. `DOCENTE` requiere asignación al curso. `PSICOLOGO` necesita una delegación vigente posterior al consentimiento base. Al cambiar la versión del aviso, actualiza también la versión aceptada en `app_psychologist_consent` mediante una nueva revisión. NestJS comprueba la finalidad de cada operación.
+- El operador autorizado aprovisiona las cuentas profesionales y las asignaciones. Solo `DECE_INCLUSION` de la institución puede gestionar expedientes y pautas. El docente lee las pautas autorizadas del curso asignado que sean generales o de su materia. El rol `PSICOLOGO` carece de acceso clínico.
+- La API solo consulta y cierra la sesión correspondiente a la huella recibida. La depuración de sesiones vencidas queda a cargo del operador de mantenimiento con permisos administrativos. El inicio de sesión ya no ejecuta una limpieza global.
 - Las pruebas G1 a G4 verifican el esquema, el aislamiento en ambos sentidos, el control de pautas y expedientes y la continuidad ABC. También se comprueban el rollback ante un fallo, la actualización de una base histórica y dos instancias HTTP sobre la misma base.
 
 ## Contrato de integración
@@ -58,7 +61,7 @@ Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, 
 | Operación | Acceso y resultado |
 | --- | --- |
 | GET /avisos | Texto vigente, alcance, finalidades, acceso y retiro |
-| POST /auth/registro | Correo, clave de 12 a 128 caracteres y rol. Devuelve id y rol |
+| POST /auth/registro | Correo, clave de 12 a 128 caracteres y rol `FAMILIA`. Otros roles reciben HTTP 400. Devuelve id y rol |
 | POST /auth/login · POST /auth/logout | Correo y clave. El token opaco dura ocho horas. El cierre invalida esa sesión |
 | POST /ninos | FAMILIA crea un perfil con alias, edad entera de 3 a 8 y aceptación de REGISTRO_ABC |
 | GET /ninos | FAMILIA recupera sus perfiles con consentimiento vigente |

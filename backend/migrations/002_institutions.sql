@@ -93,14 +93,15 @@ ALTER TABLE consentimientos_lopdp
 ALTER TABLE registros_crisis_abc
   DROP CONSTRAINT registros_crisis_abc_perfil_id_fkey,
   DROP CONSTRAINT registros_crisis_abc_autor_id_fkey,
-  DROP COLUMN video_object_key,
+  -- Solo existe en las bases creadas por OH-2 antes de la separación del catálogo.
+  DROP COLUMN IF EXISTS video_object_key,
   ADD COLUMN institution_id uuid NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   ADD FOREIGN KEY (institution_id, perfil_id) REFERENCES students(institution_id, id),
   ADD FOREIGN KEY (institution_id, autor_id) REFERENCES users(institution_id, id);
 
--- Los valores de transición nunca son defaults de escritura de la aplicación.
-ALTER TABLE users ALTER COLUMN institution_id SET DEFAULT nullif(current_setting('app.current_institution_id', true),'')::uuid;
-ALTER TABLE students ALTER COLUMN institution_id SET DEFAULT nullif(current_setting('app.current_institution_id', true),'')::uuid;
-ALTER TABLE sesiones ALTER COLUMN institution_id SET DEFAULT nullif(current_setting('app.current_institution_id', true),'')::uuid;
-ALTER TABLE consentimientos_lopdp ALTER COLUMN institution_id SET DEFAULT nullif(current_setting('app.current_institution_id', true),'')::uuid;
-ALTER TABLE registros_crisis_abc ALTER COLUMN institution_id SET DEFAULT nullif(current_setting('app.current_institution_id', true),'')::uuid;
+-- La institución de transición solo sirve para migrar los datos anteriores.
+ALTER TABLE users ALTER COLUMN institution_id DROP DEFAULT;
+ALTER TABLE students ALTER COLUMN institution_id DROP DEFAULT;
+ALTER TABLE sesiones ALTER COLUMN institution_id DROP DEFAULT;
+ALTER TABLE consentimientos_lopdp ALTER COLUMN institution_id DROP DEFAULT;
+ALTER TABLE registros_crisis_abc ALTER COLUMN institution_id DROP DEFAULT;

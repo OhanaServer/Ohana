@@ -4,6 +4,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { join } from 'node:path';
+import { Pool } from 'pg';
 import { z } from 'zod';
 import { migrar } from '../src/migrate';
 import type { Rol } from '../src/entities/domain';
@@ -81,7 +82,20 @@ async function api(path: string, status: number, usuario?: Cuenta, body?: unknow
 async function registrar(rol: Rol) {
   const login = { correo: randomUUID() + '@example.test', clave: randomUUID() };
   const alta = z.strictObject({ id: z.uuid(), rol: z.string() }).parse(
-    await api('/auth/registro', 201, undefined, { ...login, rol }));
+    await api('/auth/registro', 201, undefined, { ...login, rol: 'FAMILIA' }));
+  if (rol !== 'FAMILIA') {
+    // Los roles profesionales y sus cursos solo se aprovisionan fuera de la API.
+    const admin = new Pool({ connectionString: db.url });
+    try {
+      await admin.query('UPDATE users SET role=$1 WHERE id=$2', [rol, alta.id]);
+      if (rol === 'DOCENTE') {
+        await admin.query(`INSERT INTO teacher_assignments (institution_id,teacher_id,course_id,subject)
+          SELECT institution_id,$1,id,'Arte' FROM courses WHERE intake`, [alta.id]);
+      }
+    } finally {
+      await admin.end();
+    }
+  }
   const usuario = cuenta.parse(await api('/auth/login', 200, undefined, login));
   assert.equal(usuario.rol, rol);
   assert.equal(usuario.id, alta.id);

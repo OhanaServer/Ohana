@@ -27,7 +27,6 @@ export class PgIdentidad implements IdentidadRepository {
 
   iniciar(id: string, huella: string, vence: Date) {
     return this.ejecutar(async sql => {
-      await sql.query('DELETE FROM sesiones WHERE vence <= now()');
       await sql.query('INSERT INTO sesiones (usuario_id,huella,vence) VALUES ($1,$2,$3)', [id, huella, vence]);
     }, { huella });
   }
