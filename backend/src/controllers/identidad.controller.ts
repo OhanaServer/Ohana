@@ -17,6 +17,11 @@ export class IdentidadController {
     return this.identidad.iniciar(validar(login, body));
   }
 
+  @Publico() @Post('institucional') @HttpCode(200)
+  institucional(@Body() body: unknown) {
+    return this.identidad.iniciar(validar(login, body), 'institucional');
+  }
+
   @Post('logout') @HttpCode(204)
   cerrar(@Req() req: { token: string }) {
     return this.identidad.cerrar(req.token);

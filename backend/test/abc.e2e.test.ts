@@ -9,6 +9,9 @@ import { z } from 'zod';
 import { migrar } from '../src/migrate';
 import type { Rol } from '../src/entities/domain';
 import { postgres } from './postgres';
+import { claveDePrueba } from './entorno';
+
+claveDePrueba();
 
 let db: Awaited<ReturnType<typeof postgres>>;
 let servidor: ChildProcess | undefined;

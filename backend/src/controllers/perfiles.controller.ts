@@ -37,6 +37,11 @@ export class PerfilesController {
     return this.perfiles.autorizaciones(adulto, perfilId);
   }
 
+  @Get('ninos/:id/pautas')
+  async pautas(@Sesion() adulto: Adulto, @Param('id') id: string) {
+    return { pautas: await this.perfiles.pautas(adulto, validar(uuid, id)) };
+  }
+
   @Get('consentimientos')
   async decisiones(@Sesion() adulto: Adulto, @Query() query: unknown) {
     const { perfilId } = validar(consultaPerfil, query);

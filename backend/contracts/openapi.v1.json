@@ -15,7 +15,8 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Token de POST /auth/login"
+        "bearerFormat": "JWT",
+        "description": "JWT emitido por POST /auth/login o POST /auth/institucional. El cierre revoca la sesión."
       }
     },
     "responses": {
@@ -407,7 +408,7 @@
     "/auth/login": {
       "post": {
         "operationId": "iniciarSesion",
-        "summary": "Iniciar sesión",
+        "summary": "Iniciar sesión de familia, docente o psicólogo",
         "security": [],
         "requestBody": {
           "required": true,
@@ -484,7 +485,108 @@
                 "example": {
                   "id": "00000000-0000-4000-8000-000000000003",
                   "rol": "FAMILIA",
-                  "token": "token-ficticio00000000000000000000000000000",
+                  "token": "cabecera.ejemplo.firma",
+                  "vence": "2026-01-10T18:00:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/auth/institucional": {
+      "post": {
+        "operationId": "iniciarSesionInstitucional",
+        "summary": "Autenticar representante, docente o DECE/Inclusión de esta institución. El servidor determina el rol.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "correo": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "clave": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128,
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "correo",
+                  "clave"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "correo": "familia@example.test",
+                "clave": "ejemplo-ficticio-123"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                    },
+                    "rol": {
+                      "type": "string",
+                      "enum": [
+                        "REPRESENTANTE",
+                        "DOCENTE",
+                        "DECE_INCLUSION"
+                      ]
+                    },
+                    "token": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "vence": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "rol",
+                    "token",
+                    "vence"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000003",
+                  "rol": "REPRESENTANTE",
+                  "token": "cabecera.ejemplo.firma",
                   "vence": "2026-01-10T18:00:00.000Z"
                 }
               }
@@ -586,14 +688,14 @@
                   "additionalProperties": false
                 },
                 "example": {
-                  "version": "1.0.0",
+                  "version": "1.1.0",
                   "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                   "finalidades": {
                     "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                    "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                    "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                    "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                   },
-                  "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                  "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                   "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                 }
               }
@@ -720,14 +822,14 @@
                     }
                   ],
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -803,7 +905,7 @@
                 "edad": 6,
                 "consentimiento": {
                   "decision": "ACEPTAR",
-                  "version": "1.0.0"
+                  "version": "1.1.0"
                 }
               }
             }
@@ -910,14 +1012,14 @@
                     "familiaId": "00000000-0000-4000-8000-000000000003"
                   },
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -1068,14 +1170,14 @@
                     "familiaId": "00000000-0000-4000-8000-000000000003"
                   },
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -1250,14 +1352,14 @@
                     "familiaId": "00000000-0000-4000-8000-000000000003"
                   },
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -1275,6 +1377,90 @@
           },
           "413": {
             "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/pautas": {
+      "get": {
+        "operationId": "pautasDeAula",
+        "summary": "Pautas autorizadas para el docente asignado y su materia con permiso vigente de INTERVENCION.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pautas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "materia": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "pauta": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "materia",
+                          "pauta"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "pautas"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "pautas": [
+                    {
+                      "materia": "Arte",
+                      "pauta": "Mostrar una imagen."
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -1430,20 +1616,20 @@
                       "destinatarioId": "00000000-0000-4000-8000-000000000006",
                       "finalidad": "HISTORIAL",
                       "decision": "ACEPTAR",
-                      "version": "1.0.0",
+                      "version": "1.1.0",
                       "autorizanteId": "00000000-0000-4000-8000-000000000003",
                       "momento": "2026-01-10T10:02:00.000Z"
                     }
                   ],
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -1525,7 +1711,7 @@
                 "destinatarioId": "00000000-0000-4000-8000-000000000006",
                 "finalidad": "HISTORIAL",
                 "decision": "ACEPTAR",
-                "version": "1.0.0"
+                "version": "1.1.0"
               }
             }
           }
@@ -1652,19 +1838,19 @@
                     "destinatarioId": "00000000-0000-4000-8000-000000000006",
                     "finalidad": "HISTORIAL",
                     "decision": "ACEPTAR",
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "autorizanteId": "00000000-0000-4000-8000-000000000003",
                     "momento": "2026-01-10T10:02:00.000Z"
                   },
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -1922,14 +2108,14 @@
                   "video": "/api/v1/videos/circulo.mp4",
                   "guia": "Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere.",
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -2189,14 +2375,14 @@
                     "valoradaEn": "2026-01-10T10:08:00.000Z"
                   },
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -2230,7 +2416,7 @@
     "/ninos/{id}/historial": {
       "get": {
         "operationId": "historial",
-        "summary": "Titular o psicólogo con permiso HISTORIAL. Orden descendente. Por defecto limite=25 y desde=0.",
+        "summary": "Titular, psicólogo o DECE/Inclusión con permiso HISTORIAL. Orden descendente. Por defecto limite=25 y desde=0.",
         "security": [
           {
             "bearer": []
@@ -2457,14 +2643,14 @@
                   "limite": 25,
                   "desde": 0,
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -2603,14 +2789,14 @@
                     }
                   ],
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
@@ -2732,14 +2918,14 @@
                     }
                   ],
                   "aviso": {
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                     "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
                     "finalidades": {
                       "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
-                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
-                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
                     },
-                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
                     "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
                   }
                 }
