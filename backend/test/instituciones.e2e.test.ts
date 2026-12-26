@@ -12,6 +12,10 @@ import { PgCrisis } from '../src/repositories/crisis.repository';
 import { conContexto, type ActorInstitucional } from '../src/repositories/database';
 import { PgPerfiles } from '../src/repositories/perfiles.repository';
 import { postgres } from './postgres';
+import { claveDePrueba } from './entorno';
+import { aviso } from '../src/services/perfiles.service';
+
+claveDePrueba();
 
 const tablas = ['institutions', 'courses', 'students', 'users', 'teacher_assignments',
   'clinical_records', 'classroom_guidelines'];
@@ -94,7 +98,7 @@ void test('OH-10 G1 | migraciones repetibles, siete tablas, claves compuestas y 
   const registro = await admin.query<{ archivo: string; revision: number }>(
     'SELECT archivo,revision FROM migraciones ORDER BY archivo');
   assert.deepEqual(registro.rows.map(r => r.archivo), ['001_core.sql','002_institutions.sql','003_rls.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 2]);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -257,12 +261,14 @@ void test('OH-10 RLS | una sesión vencida ajena no se puede consultar, renovar 
 
 void test('OH-10 RLS | psicología requiere delegación vigente posterior a la aceptación base', async () => {
   const decidir = (finalidad: 'REGISTRO_ABC' | 'INTERVENCION' | 'HISTORIAL', decision: 'ACEPTAR' | 'RETIRAR',
-    version = '1.0.0') => sesion(a, a.familia, sql => new PgPerfiles(sql).guardarConsentimiento({
+    version = aviso.version) => sesion(a, a.familia, sql => new PgPerfiles(sql).guardarConsentimiento({
     perfilId: a.estudiante, autorizanteId: a.familia.id, finalidad, decision, version,
     destinatarioId: finalidad === 'REGISTRO_ABC' ? a.familia.id : a.externo.id,
   }));
   await visibles(a.externo, []);
   await decidir('HISTORIAL', 'ACEPTAR', '0.9.0');
+  await visibles(a.externo, []);
+  await decidir('HISTORIAL', 'ACEPTAR', '1.0.0');
   await visibles(a.externo, []);
   await decidir('HISTORIAL', 'ACEPTAR');
   await visibles(a.externo, [a.estudiante]);
@@ -421,7 +427,7 @@ void test('API v1 | dos instituciones en la misma base aíslan cuentas, sesiones
       assert.equal(login.status, 200);
       const { token } = z.object({ token: z.string() }).parse(await login.json());
       const nuevo = await post('/ninos', { alias: 'Luz', edad: 6,
-        consentimiento: { version: '1.0.0', decision: 'ACEPTAR' } }, token);
+        consentimiento: { version: aviso.version, decision: 'ACEPTAR' } }, token);
       assert.equal(nuevo.status, 201);
       const { perfil } = z.object({ perfil: z.object({ id: z.uuid() }) }).parse(await nuevo.json());
       const fila = await admin.query('SELECT institution_id,course_id FROM students WHERE id=$1', [perfil.id]);

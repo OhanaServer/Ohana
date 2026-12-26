@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { roles, type Adulto, type Consentimiento, type Perfil } from '../entities/domain';
+import { roles, type Adulto, type Consentimiento, type Pauta, type Perfil } from '../entities/domain';
 import type { PerfilesRepository } from '../ports/output';
 
 const perfil = 'id, familia_id AS "familiaId", alias, edad';
@@ -8,6 +8,14 @@ const campos = `perfil_id AS "perfilId", autorizante_id AS "autorizanteId",
 
 export class PgPerfiles implements PerfilesRepository {
   constructor(private readonly sql: PoolClient) {}
+
+  async pautas(id: string) {
+    // RLS limita la lectura al curso y materia asignados en esta institución.
+    return (await this.sql.query<Pauta>(
+      `SELECT subject AS materia, guidance AS pauta FROM classroom_guidelines
+       WHERE student_id=$1 AND authorized ORDER BY subject NULLS FIRST, id`, [id],
+    )).rows;
+  }
 
   async listar(familia: string) {
     return (await this.sql.query<Perfil & Pick<Consentimiento, 'version' | 'decision'>>(

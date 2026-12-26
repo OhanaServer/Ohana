@@ -14,7 +14,7 @@ npm run build
 npm test
 ```
 
-`npm test` compila y ejecuta las cuatro suites de pruebas unitarias, ABC, instituciones con RLS y contrato OpenAPI. Para ejecutarlas por separado usa `npm run test:unit`, `npm run test:rls` o `npm run test:contract`. `npm run test:e2e` incluye ABC, instituciones y contratos.
+`npm test` compila y ejecuta las cuatro suites de pruebas unitarias, ABC, instituciones con RLS y contrato OpenAPI. Las pruebas generan una clave JWT aleatoria que solo dura la ejecución. El contrato incluye las pruebas HTTP de autenticación y autorización de OH-12. Para ejecutarlas por separado usa `npm run test:unit`, `npm run test:rls` o `npm run test:contract`. `npm run test:e2e` incluye ABC, instituciones y contratos.
 
 Las pruebas de integración crean clústeres temporales con contraseña aleatoria y escucha local. ABC e instituciones comprueban que las migraciones se puedan repetir. ABC también reinicia Nest sobre el mismo PostgreSQL. Al finalizar se detienen y eliminan los clústeres. `initdb` requiere un usuario del sistema sin privilegios de root.
 
@@ -37,6 +37,7 @@ $env:OHANA_APP_ROLE = 'ohana_app'
 npm run migrate
 Remove-Item Env:MIGRATION_DATABASE_URL
 $env:DATABASE_URL = Read-Host 'URL de ohana_app' -MaskInput
+$env:OHANA_JWT_SECRET = Read-Host 'Clave JWT en Base64' -MaskInput
 npm start
 ```
 
@@ -44,13 +45,21 @@ El migrador aplica permisos a `OHANA_APP_ROLE` y registra los archivos aplicados
 
 La migración es explícita, transaccional y repetible. Mantén `migrations/` y `assets/` junto a `dist/`. La API escucha en 127.0.0.1, con puerto 3000 o el definido en `PORT`. El [contrato OpenAPI 3.1](http://127.0.0.1:3000/api/v1/openapi.json) está disponible durante la ejecución. La ayuda pública y los MP4 no requieren sesión ni acceso a PostgreSQL durante la consulta.
 
+## [OH-12](https://arquitectura5.atlassian.net/browse/OH-12) · Sesiones y permisos
+
+`OHANA_JWT_SECRET` es obligatorio y debe contener al menos 32 bytes aleatorios codificados en Base64. Para una instancia de desarrollo se puede generar una clave temporal en PowerShell con `$env:OHANA_JWT_SECRET = node -p "require('node:crypto').randomBytes(32).toString('base64')"`. En despliegue usa el gestor de secretos. Conserva la clave entre reinicios para mantener las sesiones. Su rotación invalida los JWT anteriores. Las sesiones opacas de OH-11 requieren iniciar sesión de nuevo.
+
+Ambos inicios de sesión reciben únicamente correo y clave. El servidor toma la institución de `OHANA_INSTITUTION_ID` y el rol de la cuenta consultada por RLS. La respuesta conserva `id`, `rol`, `token` y `vence`. El JWT firmado con HS256 dura ocho horas e incluye `userId`, `institutionId`, `role`, `sub`, `jti`, `iss`, `aud`, `iat` y `exp`. La API verifica la firma y los campos, y contrasta la huella de la sesión y el rol actual en PostgreSQL en cada solicitud. Los permisos se consultan dentro de la transacción del perfil.
+
+Para [OH-30](https://arquitectura5.atlassian.net/browse/OH-30), lee `GET /avisos` y registra cada decisión en `POST /consentimientos`. El aviso 1.1.0 explica las pautas de aula y la delegación al DECE. La aceptación de REGISTRO_ABC de 1.0.0 conserva su alcance. Las delegaciones opcionales anteriores requieren una nueva aceptación explícita. La falta de una decisión vigente, RECHAZAR y RETIRAR impiden el uso, incluso con una sesión ya iniciada. La consulta de avisos, el catálogo y los videos locales siguen disponibles sin sesión.
+
 ## Instituciones y privacidad
 
 - `002_institutions.sql` convierte `usuarios` y `perfiles_ninos` en `users` y `students`, con referencias compuestas por institución. Crea además `institutions`, `courses`, `teacher_assignments`, `clinical_records` y `classroom_guidelines`. Conserva la relación con consentimientos, sesiones y episodios.
 - La institución de transición usa `00000000-0000-4000-8000-000000000001`. Para otra institución, aprovisiona su registro y un curso de ingreso con `intake=true` y `age_segment='INFANTIL'`. Configura `OHANA_INSTITUTION_ID` en la instancia de Nest correspondiente. El esquema también admite cursos `ADOLESCENTE`. El alta por REST v1 conserva el rango de 3 a 8 años.
 - Para mantener el contrato HTTP se usa una instancia de la API por institución sobre una base compartida. El servidor toma la institución de su configuración y el actor de la sesión autenticada. Solo el backend de confianza debe disponer de la conexión de aplicación. Las variables de sesión no autentican clientes SQL independientes.
 - `003_rls.sql` activa y fuerza RLS en diez tablas. El adaptador usa `set_config(..., true)` con parámetros en cada transacción antes de ejecutar consultas. El contexto desaparece tras COMMIT o ROLLBACK. Véanse las referencias oficiales de PostgreSQL sobre [políticas RLS](https://www.postgresql.org/docs/17/ddl-rowsecurity.html) y [configuración transaccional](https://www.postgresql.org/docs/17/functions-admin.html).
-- Al actualizar desde la primera revisión de OH-10, vuelve a ejecutar `npm run migrate` con el propietario y `OHANA_APP_ROLE`. La revisión 2 de `003_rls.sql` sustituye las políticas previas en la misma transacción. La función de consentimiento devuelve un booleano y usa una política de lectura del propietario separada de la del rol de aplicación para evitar recursión.
+- Al actualizar desde OH-10 u OH-11, vuelve a ejecutar `npm run migrate` con el propietario y `OHANA_APP_ROLE`. La revisión 3 de `003_rls.sql` sustituye las políticas previas en la misma transacción. La función de consentimiento devuelve un booleano y usa una política de lectura del propietario separada de la del rol de aplicación para evitar recursión.
 - En PostgreSQL, `FAMILIA` y `REPRESENTANTE` acceden a sus propios estudiantes. `DOCENTE` requiere asignación al curso. `PSICOLOGO` necesita una delegación vigente posterior al consentimiento base. Al cambiar la versión del aviso, actualiza también la versión aceptada en `app_psychologist_consent` mediante una nueva revisión. NestJS comprueba la finalidad de cada operación.
 - El operador autorizado aprovisiona las cuentas profesionales y las asignaciones. Solo `DECE_INCLUSION` de la institución puede gestionar expedientes y pautas. El docente lee las pautas autorizadas del curso asignado que sean generales o de su materia. El rol `PSICOLOGO` carece de acceso clínico.
 - La API solo consulta y cierra la sesión correspondiente a la huella recibida. La depuración de sesiones vencidas queda a cargo del operador de mantenimiento con permisos administrativos. El inicio de sesión ya no ejecuta una limpieza global.
@@ -74,8 +83,11 @@ Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, 
 | --- | --- |
 | GET /avisos | Texto vigente, alcance, finalidades, acceso y retiro |
 | POST /auth/registro | Correo, clave de 12 a 128 caracteres y rol `FAMILIA`. Otros roles reciben HTTP 400. Devuelve id y rol |
-| POST /auth/login · POST /auth/logout | Correo y clave. El token opaco dura ocho horas. El cierre invalida esa sesión |
-| POST /ninos | FAMILIA crea un perfil con alias, edad entera de 3 a 8 y aceptación de REGISTRO_ABC |
+| POST /auth/login | FAMILIA, DOCENTE y PSICOLOGO. Conserva los roles del contrato original |
+| POST /auth/institucional | REPRESENTANTE, DOCENTE y DECE_INCLUSION con cuenta aprovisionada |
+| POST /auth/logout | Invalida la sesión del JWT presentado |
+| GET /ninos/{id}/pautas | DOCENTE con INTERVENCION vigente. Solo pautas autorizadas de su curso, generales o de su materia |
+| POST /ninos | FAMILIA o REPRESENTANTE crea un perfil con alias, edad entera de 3 a 8 y aceptación de REGISTRO_ABC |
 | GET /ninos | FAMILIA recupera sus perfiles con consentimiento vigente |
 | GET, PUT /ninos/{id} | La familia titular consulta o actualiza alias y edad |
 | GET /consentimientos?perfilId={id} | Historial de decisiones para la familia titular, incluso después del retiro |
@@ -85,9 +97,9 @@ Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, 
 | GET /ninos/{id}/catalogo | Orden personalizado para quien puede intervenir |
 | POST /crisis | Registra las tres selecciones y devuelve episodioId, tecnica, video, guia y aviso |
 | PUT /ninos/{id}/crisis/{episodioId}/valoracion | El autor con acceso vigente cierra el episodio con SI, PARCIAL o NO. Repetir el valor es idempotente |
-| GET /ninos/{id}/historial | Titular o PSICOLOGO con permiso HISTORIAL. Orden descendente, desde=0 y limite=25 por defecto, máximo 100 |
+| GET /ninos/{id}/historial | Titular, PSICOLOGO o DECE_INCLUSION con permiso HISTORIAL. Orden descendente, desde=0 y limite=25 por defecto, máximo 100 |
 
-La sesión identifica al adulto. El rol por sí solo no otorga acceso a perfiles ajenos. INTERVENCION permite a un DOCENTE o PSICOLOGO asignado registrar y valorar episodios propios. HISTORIAL solo se delega a PSICOLOGO. El registro base se refiere al titular. Su retiro suspende el uso del perfil. Una nueva aceptación requiere volver a otorgar las delegaciones. La consulta de decisiones sigue disponible para gestionar el consentimiento. El sistema conserva las decisiones y los registros previos.
+La sesión identifica al adulto. El rol por sí solo no otorga acceso a perfiles ajenos. INTERVENCION permite a un DOCENTE o PSICOLOGO asignado registrar y valorar episodios propios. HISTORIAL se delega a una cuenta concreta de PSICOLOGO o DECE_INCLUSION de la institución. La API no expone expedientes clínicos. El registro base se refiere al titular. Su retiro suspende el uso del perfil. Una nueva aceptación requiere volver a otorgar las delegaciones. La consulta de decisiones sigue disponible para gestionar el consentimiento. El sistema conserva las decisiones y los registros previos.
 
 Los errores distinguen entrada inválida (400), autenticación (401), permisos (403), recurso ausente dentro de un perfil permitido (404) y conflicto (409). Un perfil inexistente produce el mismo 403 que uno ajeno. No se exponen alias, identificadores solicitados, contenido del episodio ni errores SQL en las denegaciones.
 
@@ -102,13 +114,13 @@ Lee primero GET /avisos. Usa su versión en los consentimientos. Registra un adu
 Crea el perfil y sustituye los UUID ilustrativos por los recibidos en cada operación.
 
 ```json
-{"alias":"Sol","edad":5,"consentimiento":{"version":"1.0.0","decision":"ACEPTAR"}}
+{"alias":"Sol","edad":5,"consentimiento":{"version":"1.1.0","decision":"ACEPTAR"}}
 ```
 
 Para delegar el historial a una cuenta de psicología, envía a POST /consentimientos
 
 ```json
-{"perfilId":"00000000-0000-4000-8000-000000000001","destinatarioId":"00000000-0000-4000-8000-000000000002","version":"1.0.0","finalidad":"HISTORIAL","decision":"ACEPTAR"}
+{"perfilId":"00000000-0000-4000-8000-000000000001","destinatarioId":"00000000-0000-4000-8000-000000000002","version":"1.1.0","finalidad":"HISTORIAL","decision":"ACEPTAR"}
 ```
 
 En POST /crisis, el encabezado opcional `Idempotency-Key` acepta un UUID v4. Usa la misma clave al reenviar el mismo episodio. La misma clave con otras selecciones en el mismo perfil y autor genera 409.

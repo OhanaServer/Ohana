@@ -6,7 +6,7 @@ import { conexion } from './repositories/database';
 const migraciones = [
   { archivo: '001_core.sql', revision: 1 },
   { archivo: '002_institutions.sql', revision: 1 },
-  { archivo: '003_rls.sql', revision: 2 },
+  { archivo: '003_rls.sql', revision: 3 },
 ];
 
 async function otorgarAcceso(client: PoolClient, rol: string) {
