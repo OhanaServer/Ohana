@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { iniciarSesion, type MotivoError, type Sesion } from './api/sesion'
 import { CampoTexto } from './componentes/CampoTexto'
 import { Icono } from './componentes/Icono'
 import { MarcoEntrada } from './componentes/MarcoEntrada'
 import { Mensaje } from './componentes/Mensaje'
+import type { Viaje } from './viaje'
 
 const MENSAJES: Record<MotivoError, string> = {
   credenciales: 'Correo o clave incorrectos',
@@ -15,6 +16,7 @@ const MENSAJES: Record<MotivoError, string> = {
 type Props = { vencida: boolean; onEntrar: (sesion: Sesion) => void }
 
 export function Login({ vencida, onEntrar }: Props) {
+  const { portada } = (useLocation().state ?? {}) as Viaje
   const [vacios, setVacios] = useState({ correo: false, clave: false })
   const [error, setError] = useState<MotivoError | null>(null)
   const [enviando, setEnviando] = useState(false)
@@ -54,7 +56,7 @@ export function Login({ vencida, onEntrar }: Props) {
   }
 
   return (
-    <MarcoEntrada accion={<Link className="enlace" to="/entrada"><Icono nombre="volver" />Volver a la entrada</Link>}>
+    <MarcoEntrada institucion accion={<Link className="enlace" to={portada ? '/' : '/entrada'}><Icono nombre="volver" />{portada ? 'Volver al inicio' : 'Volver a la entrada'}</Link>}>
       <h1 tabIndex={-1}>Inicia sesión</h1>
       <Mensaje texto={vencida ? 'Tu sesión terminó porque pasó el tiempo permitido. Vuelve a entrar para continuar.' : null} />
       <p className="entrada-texto">Usa el correo y la clave que te dio tu institución. Ohana abrirá el espacio de tu cuenta.</p>

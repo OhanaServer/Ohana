@@ -31,6 +31,12 @@ Para probar sin conexión, elige "Offline" en la pestaña Network de las herrami
 
 La sesión se guarda solo en memoria. Al recargar la página hay que volver a entrar.
 
+## Sin internet
+
+Después de abrir Ohana una vez, siguen funcionando la portada, `/crisis`, el aviso educativo, Modo Calma y A−/A+. Iniciar sesión necesita conexión, y las respuestas de `/api` nunca se guardan.
+
+Solo funciona en la versión compilada: `npm run build` y luego `npm run preview`. En un servidor real hace falta HTTPS. Cuando hay una versión nueva, se descarga al abrir la página y aparece la siguiente vez que se abre o se recarga.
+
 ## Dónde está cada cosa
 
 - `src/estilos/tokens.css`: colores, letra, espacios y Modo Calma.
@@ -39,6 +45,7 @@ La sesión se guarda solo en memoria. Al recargar la página hay que volver a en
 - `src/Portada.tsx`: textos y secciones de la portada.
 - `src/Entrada.tsx`: pantalla "¿Cómo entras hoy?". Su diseño está en `src/estilos/entrada.css`.
 - `src/Login.tsx` y `src/Espacio.tsx`: inicio de sesión y página provisional de cada rol.
+- `src/Paginas.tsx`: ayuda en crisis, recursos e historial.
 - `src/api/sesion.ts`: llamadas al backend. `src/api/prueba.ts`: cuentas ficticias.
 - `src/estilos/componentes.css`: diseño de los componentes para Login, DECE y Docente.
 - `src/componentes/`: Modo Calma, A−/A+, íconos, campo de texto, estado, tarjeta de estudiante y barra inferior.
@@ -47,4 +54,5 @@ La sesión se guarda solo en memoria. Al recargar la página hay que volver a en
 
 - Cambiar las imágenes de `src/imagenes/` por las originales exportadas de Figma. Las actuales son recortes de pantalla.
 - Usar el logo oficial.
-- Conectar los botones con las otras pantallas (OH-15).
+- **El equipo de Inclusión debe validar el texto de `/crisis`** antes de usarlo con familias o docentes.
+- Registro, voz y videos de la ayuda en crisis (OH-20).

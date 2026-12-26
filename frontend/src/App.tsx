@@ -5,7 +5,9 @@ import { BarraAjustes } from './componentes/BarraAjustes'
 import { Entrada } from './Entrada'
 import { Espacio } from './Espacio'
 import { Login } from './Login'
+import { Crisis, Historial, Recursos } from './Paginas'
 import { Portada } from './Portada'
+import type { Viaje } from './viaje'
 
 const RUTAS: Record<Rol, string> = {
   DOCENTE: '/docente',
@@ -16,6 +18,9 @@ const RUTAS: Record<Rol, string> = {
 const TITULOS: Record<string, string> = {
   '/': 'Ohana',
   '/entrada': '¿Cómo entras hoy? · Ohana',
+  '/crisis': 'Estoy en una crisis · Ohana',
+  '/recursos': 'Videos y juego para mi niño · Ohana',
+  '/historial': 'Historial y pasaporte QR · Ohana',
   '/login': 'Inicia sesión · Ohana',
   '/docente': 'Espacio docente · Ohana',
   '/inclusion': 'Espacio de Inclusión · Ohana',
@@ -23,11 +28,15 @@ const TITULOS: Record<string, string> = {
 }
 
 export function App() {
-  const { pathname } = useLocation()
+  const { pathname, state } = useLocation()
+  const viaje = (state ?? {}) as Viaje
   const anterior = useRef(pathname)
+  const elegidoEnPortada = useRef('')
   // La sesión vive solo en memoria: al recargar o cerrar la pestaña, se pierde.
   const [sesion, setSesion] = useState<Sesion | null>(null)
   const [vencida, setVencida] = useState(false)
+  // Página donde se cerró la sesión a mano: quien entre después no hereda lo que eligió la persona anterior.
+  const [cerradaEn, setCerradaEn] = useState('')
 
   useEffect(() => {
     if (!sesion) return
@@ -54,35 +63,61 @@ export function App() {
 
   function entrar(nueva: Sesion) {
     setVencida(false)
+    setCerradaEn('')
     setSesion(nueva)
   }
 
   function salir() {
     if (sesion) void cerrarSesion(sesion.token)
+    setCerradaEn(pathname)
     setSesion(null)
   }
 
+  function elegir(id: string) {
+    elegidoEnPortada.current = id
+    history.scrollRestoration = 'manual'
+  }
+
+  function pedirSesion(datos: Viaje) {
+    return <Navigate to="/login" replace state={cerradaEn === pathname ? null : { ...viaje, ...datos }} />
+  }
+
+  const botonSalir = <button className="boton secundario" onClick={salir}>Cerrar sesión</button>
+
   function espacio(rol: Rol) {
-    if (!sesion) return <Navigate to="/login" replace />
-    if (sesion.rol !== rol) return <Navigate to={RUTAS[sesion.rol]} replace />
-    return <Espacio rol={rol} onCerrar={salir} />
+    if (!sesion) return pedirSesion({ elegido: rol })
+    if (sesion.rol !== rol) return <Navigate to={RUTAS[sesion.rol]} replace state={{ elegido: rol } satisfies Viaje} />
+    return <Espacio rol={rol} salir={botonSalir} />
   }
 
   useEffect(() => {
     document.title = TITULOS[pathname] ?? 'Ohana'
+    // Al cambiar de pantalla, la posición la decide esta página y no el navegador.
+    if (pathname !== '/') history.scrollRestoration = 'manual'
     // Al cargar la página el foco no se mueve; solo al cambiar de pantalla.
     if (anterior.current === pathname) return
-    if (anterior.current === '/login') setVencida(false)
-    anterior.current = pathname
-    const titulo = document.querySelector('h1')
-    const mostrarTitulo = () => {
-      window.scrollTo({ top: 0, behavior: 'instant' })
-      titulo?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    if (anterior.current === '/login') {
+      setVencida(false)
+      setCerradaEn('')
     }
-    titulo?.focus({ preventScroll: true })
-    mostrarTitulo()
-    // Con el botón Atrás, el navegador puede recuperar después la posición anterior.
-    const cuadro = requestAnimationFrame(() => requestAnimationFrame(mostrarTitulo))
+    anterior.current = pathname
+    // Al volver a la portada, el foco regresa al acceso elegido. En las demás pantallas, va al título.
+    const acceso = pathname === '/' ? document.getElementById(elegidoEnPortada.current) : null
+    const objetivo = acceso ?? document.querySelector('h1')
+    const mostrar = () => {
+      if (!acceso) window.scrollTo({ top: 0, behavior: 'instant' })
+      objetivo?.scrollIntoView({ block: acceso ? 'center' : 'nearest', behavior: 'instant' })
+    }
+    objetivo?.focus({ preventScroll: true })
+    mostrar()
+    let cuadro = requestAnimationFrame(() => {
+      cuadro = requestAnimationFrame(() => {
+        // Con Adelante y Atrás, el navegador puede haber movido la página después.
+        mostrar()
+        // Dentro de la portada, Atrás sigue funcionando con enlaces como "Cómo funciona".
+        if (pathname === '/') history.scrollRestoration = 'auto'
+      })
+    })
     return () => cancelAnimationFrame(cuadro)
   }, [pathname])
 
@@ -91,9 +126,12 @@ export function App() {
       <a className="saltar" href="#contenido">Saltar al contenido</a>
       <BarraAjustes />
       <Routes>
-        <Route path="/" element={<Portada />} />
+        <Route path="/" element={<Portada onElegir={elegir} />} />
         <Route path="/entrada" element={<Entrada />} />
-        <Route path="/login" element={sesion ? <Navigate to={RUTAS[sesion.rol]} replace /> : <Login vencida={vencida} onEntrar={entrar} />} />
+        <Route path="/crisis" element={<Crisis />} />
+        <Route path="/recursos" element={<Recursos />} />
+        <Route path="/historial" element={sesion ? <Historial salir={botonSalir} /> : pedirSesion({ destino: '/historial' })} />
+        <Route path="/login" element={sesion ? <Navigate to={viaje.destino === '/historial' ? viaje.destino : RUTAS[sesion.rol]} replace state={{ elegido: viaje.elegido } satisfies Viaje} /> : <Login vencida={vencida} onEntrar={entrar} />} />
         <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
         <Route path={RUTAS.DECE_INCLUSION} element={espacio('DECE_INCLUSION')} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />

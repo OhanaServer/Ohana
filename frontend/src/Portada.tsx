@@ -1,17 +1,16 @@
 import { Link } from 'react-router'
-import { Aviso } from './componentes/Aviso'
 import { Icono } from './componentes/Icono'
-import { useAviso } from './componentes/useAviso'
 import crisis from './imagenes/crisis.webp'
 import historial from './imagenes/historial.webp'
 import lobo from './imagenes/lobo.webp'
 import logo from './imagenes/logo.webp'
 import videos from './imagenes/videos.webp'
+import type { Viaje } from './viaje'
 
 const ACCESOS = [
-  { id: 'crisis', titulo: 'Estoy en una crisis', imagen: crisis },
-  { id: 'videos', titulo: 'Videos y juego para mi niño', imagen: videos },
-  { id: 'historial', titulo: 'Historial y pasaporte QR', imagen: historial },
+  { id: 'crisis', ruta: '/crisis', titulo: 'Estoy en una crisis', imagen: crisis },
+  { id: 'videos', ruta: '/recursos', titulo: 'Videos y juego para mi niño', imagen: videos },
+  { id: 'historial', ruta: '/historial', titulo: 'Historial y pasaporte QR', imagen: historial },
 ]
 
 const PASOS = [
@@ -20,18 +19,21 @@ const PASOS = [
     titulo: 'Durante una crisis',
     texto: 'Abre una guía de calma con lo que funciona para ese niño. Cuéntalo con tu voz o con 4 toques si no puedes hablar.',
     enlace: 'Probar modo crisis',
+    ruta: '/crisis',
   },
   {
     icono: 'libro',
     titulo: 'En el aula',
     texto: 'Mira el pasaporte de cada niño, marca cómo le fue en cada actividad y avisa al equipo de Inclusión.',
     enlace: 'Ver vista docente',
+    ruta: '/docente',
   },
   {
     icono: 'personas',
     titulo: 'En Inclusión / DECE',
     texto: 'Reúne registros e informes, revisa lo que propone Ohana y firma antes de que llegue a la familia.',
     enlace: 'Ver vista Inclusión',
+    ruta: '/inclusion',
   },
 ] as const
 
@@ -42,9 +44,14 @@ const PRIVACIDAD = [
   ['Nada sale sin firma', 'Lo que propone Ohana es un borrador hasta que un profesional lo revisa y lo firma.'],
 ]
 
-export function Portada() {
-  // TODO (OH-15): cambiar estos avisos por la navegación real cuando existan las pantallas.
-  const { aviso, abrir, cerrar } = useAviso()
+/** onElegir recuerda el acceso pulsado, para devolverle el foco al volver. */
+export function Portada({ onElegir }: { onElegir: (id: string) => void }) {
+  const acceso = (id: string, ruta: string) => ({
+    id: `acceso-${id}`,
+    to: ruta,
+    state: { portada: true } satisfies Viaje,
+    onClick: () => onElegir(`acceso-${id}`),
+  })
 
   return (
     <>
@@ -55,7 +62,7 @@ export function Portada() {
             <a href="#como-funciona">Cómo funciona</a>
             <a href="#privacidad">Privacidad</a>
             <a href="#accesos">Para familias</a>
-            <Link className="boton secundario" to="/entrada">Iniciar sesión</Link>
+            <Link className="boton secundario" {...acceso('sesion', '/entrada')}>Iniciar sesión</Link>
           </nav>
         </div>
       </header>
@@ -68,7 +75,7 @@ export function Portada() {
               <h1 tabIndex={-1}>Cada estudiante, acompañado <span>a su ritmo.</span></h1>
               <p>Ohana conecta al docente, al equipo de Inclusión y a la familia para acompañar las crisis en el aula y el seguimiento de cada niña y niño, sin grabarlos nunca.</p>
               <div className="botones">
-                <Link className="boton" to="/entrada">Entrar a Ohana</Link>
+                <Link className="boton" {...acceso('entrar', '/entrada')}>Entrar a Ohana</Link>
                 <a className="boton secundario" href="#como-funciona">Ver cómo funciona</a>
               </div>
             </div>
@@ -80,18 +87,17 @@ export function Portada() {
           <div className="ancho">
             <div className="titulo-fila">
               <h2>Accesos rápidos</h2>
-              <button className="enlace" onClick={abrir('accesos', 'Espacio familiar')}>Espacio familiar <Icono nombre="flecha" /></button>
+              <Link className="enlace" {...acceso('familia', '/familia')}>Espacio familiar <Icono nombre="flecha" /></Link>
             </div>
             <div className="accesos">
               {ACCESOS.map((a) => (
-                <button key={a.id} className={`acceso ${a.id}`} onClick={abrir('accesos', a.titulo)}>
+                <Link key={a.id} className={`acceso ${a.id}`} {...acceso(a.id, a.ruta)}>
                   <span className="acceso-texto">{a.titulo}</span>
                   <span className="redondo"><Icono nombre="flecha" /></span>
                   <img src={a.imagen} alt="" />
-                </button>
+                </Link>
               ))}
             </div>
-            <Aviso seccion="accesos" aviso={aviso} onCerrar={cerrar} />
           </div>
         </section>
 
@@ -104,11 +110,10 @@ export function Portada() {
                   <Icono nombre={p.icono} />
                   <h3>{p.titulo}</h3>
                   <p>{p.texto}</p>
-                  <button className="enlace" onClick={abrir('pasos', p.enlace)}>{p.enlace} <Icono nombre="flecha" /></button>
+                  <Link className="enlace" {...acceso(p.icono, p.ruta)}>{p.enlace} <Icono nombre="flecha" /></Link>
                 </article>
               ))}
             </div>
-            <Aviso seccion="pasos" aviso={aviso} onCerrar={cerrar} />
           </div>
         </section>
 
