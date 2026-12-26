@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "api:tipos": "npx --yes openapi-typescript@7 ../backend/contracts/openapi.v1.json -o src/api/esquema.d.ts"
   },
   "dependencies": {
     "@fontsource/andika": "^5.3.1",

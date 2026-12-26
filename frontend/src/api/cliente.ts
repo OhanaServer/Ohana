@@ -1,0 +1,188 @@
+/**
+ * Cliente REST tipado de Ohana (OH-25).
+ *
+ * - Tipos generados desde backend/contracts/openapi.v1.json (npm run api:tipos).
+ * - Las lecturas se cancelan y una respuesta tardía nunca pisa al perfil vigente.
+ * - Las escrituras no se cancelan; al reintentar se conserva la misma Idempotency-Key.
+ * - Los errores llegan a la vista como un estado conocido, sin detalles internos ni datos del niño.
+ */
+import type { operations } from './esquema'
+
+type Json<O extends keyof operations, S extends number> =
+    operations[O]['responses'] extends Record<S, { content: { 'application/json': infer T } }> ? T : never
+type Cuerpo<O extends keyof operations> =
+    operations[O] extends { requestBody: { content: { 'application/json': infer T } } } ? T : never
+
+export type Perfiles = Json<'listarPerfiles', 200>
+export type Perfil = Json<'consultarPerfil', 200>
+export type Historial = Json<'historial', 200>
+export type NuevaCrisis = Cuerpo<'registrarCrisis'>
+export type CrisisRegistrada = Json<'registrarCrisis', 201>
+export type Efectividad = Cuerpo<'valorar'>['efectividad']
+
+/** Estados que puede mostrar la vista. Nunca incluyen el mensaje del servidor ni datos del niño. */
+export type TipoError =
+    | 'sin-sesion' // 401
+    | 'sin-permiso' // 403
+    | 'no-encontrado' // 404
+    | 'datos-invalidos' // 400, 413
+    | 'conflicto' // 409
+    | 'sin-conexion' // fallo de red
+    | 'servidor' // 5xx o respuesta inesperada
+
+export class ErrorApi extends Error {
+    readonly tipo: TipoError
+    readonly traceId?: string
+    constructor(tipo: TipoError, traceId?: string) {
+        super(MENSAJES[tipo])
+        this.name = 'ErrorApi'
+        this.tipo = tipo
+        this.traceId = traceId
+    }
+}
+
+export const MENSAJES: Record<TipoError, string> = {
+    'sin-sesion': 'Tu sesión terminó. Vuelve a iniciar sesión.',
+    'sin-permiso': 'No tienes permiso para ver esto.',
+    'no-encontrado': 'No encontramos lo que buscas.',
+    'datos-invalidos': 'Revisa los datos e inténtalo de nuevo.',
+    conflicto: 'Esto ya se había registrado.',
+    'sin-conexion': 'No hay conexión. Lo intentaremos de nuevo.',
+    servidor: 'Algo salió mal. Inténtalo en un momento.',
+}
+
+function tipoPorEstado(estado: number): TipoError {
+    if (estado === 401) return 'sin-sesion'
+    if (estado === 403) return 'sin-permiso'
+    if (estado === 404) return 'no-encontrado'
+    if (estado === 400 || estado === 413) return 'datos-invalidos'
+    if (estado === 409) return 'conflicto'
+    return 'servidor'
+}
+
+/** Solo se conserva el traceId del cuerpo de error; code y message no llegan a la vista. */
+async function leerTraceId(r: Response): Promise<string | undefined> {
+    try {
+        const cuerpo: unknown = await r.json()
+        const id = (cuerpo as { traceId?: unknown } | null)?.traceId
+        return typeof id === 'string' ? id : undefined
+    } catch {
+        return undefined
+    }
+}
+
+/** Referencia del episodio: se crea una vez y se reusa en cada reintento de la misma crisis. */
+export const nuevaClave = () => crypto.randomUUID()
+
+export type OpcionesCliente = {
+    base?: string
+    obtenerToken: () => string | null
+    fetch?: typeof fetch
+}
+
+type Peticion = {
+    metodo: 'GET' | 'POST' | 'PUT'
+    ruta: string
+    cuerpo?: unknown
+    cabeceras?: Record<string, string>
+    senal?: AbortSignal
+}
+
+export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch }: OpcionesCliente) {
+    async function pedir<T>({ metodo, ruta, cuerpo, cabeceras, senal }: Peticion): Promise<T> {
+        const token = obtenerToken()
+        let r: Response
+        try {
+            r = await f(base + ruta, {
+                method: metodo,
+                signal: senal,
+                headers: {
+                    Accept: 'application/json',
+                    ...(cuerpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    ...cabeceras,
+                },
+                body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+            })
+        } catch (e) {
+            if (e instanceof DOMException && e.name === 'AbortError') throw e
+            throw new ErrorApi('sin-conexion')
+        }
+        if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r))
+        if (r.status === 204) return undefined as T
+        try {
+            return (await r.json()) as T
+        } catch {
+            throw new ErrorApi('servidor')
+        }
+    }
+
+    const id = (valor: string) => encodeURIComponent(valor)
+
+    /**
+     * Lecturas con "la última gana": cada consulta nueva cancela la anterior del mismo canal
+     * y descarta su resultado si llegara igual. Devuelve null cuando la respuesta quedó vieja.
+     */
+    function canal() {
+        let vigente = 0
+        let control: AbortController | null = null
+        return async function <T>(leer: (senal: AbortSignal) => Promise<T>): Promise<T | null> {
+            control?.abort()
+            const turno = ++vigente
+            const propio = new AbortController()
+            control = propio
+            try {
+                const datos = await leer(propio.signal)
+                return turno === vigente ? datos : null
+            } catch (e) {
+                if (turno !== vigente || propio.signal.aborted) return null
+                throw e
+            }
+        }
+    }
+
+    return {
+        canal,
+
+        listarPerfiles: (senal?: AbortSignal) => pedir<Perfiles>({ metodo: 'GET', ruta: '/ninos', senal }),
+
+        consultarPerfil: (perfilId: string, senal?: AbortSignal) =>
+            pedir<Perfil>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}`, senal }),
+
+        historial: (perfilId: string, senal?: AbortSignal) =>
+            pedir<Historial>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/historial`, senal }),
+
+        /**
+         * Registra un episodio. Sin señal de cancelación: una escritura iniciada se confirma o falla.
+         * Reintenta ante fallos de red o 5xx con la MISMA clave, para que no se duplique el registro.
+         * La vista crea la clave una vez por episodio (nuevaClave) y la reusa si el docente reintenta.
+         */
+        async registrarCrisis(datos: NuevaCrisis, clave: string, opciones: { intentos?: number } = {}) {
+            const intentos = Math.max(1, opciones.intentos ?? 3)
+            for (let n = 1; ; n++) {
+                try {
+                    const r = await pedir<CrisisRegistrada>({
+                        metodo: 'POST',
+                        ruta: '/crisis',
+                        cuerpo: datos,
+                        cabeceras: { 'Idempotency-Key': clave },
+                    })
+                    return r
+                } catch (e) {
+                    const reintentable = e instanceof ErrorApi && (e.tipo === 'sin-conexion' || e.tipo === 'servidor')
+                    if (!reintentable || n >= intentos) throw e
+                    await new Promise((listo) => setTimeout(listo, 400 * 2 ** (n - 1)))
+                }
+            }
+        },
+
+        valorar: (perfilId: string, episodioId: string, efectividad: Efectividad) =>
+            pedir<unknown>({
+                metodo: 'PUT',
+                ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/valoracion`,
+                cuerpo: { efectividad },
+            }),
+    }
+}
+
+export type ClienteOhana = ReturnType<typeof crearCliente>
