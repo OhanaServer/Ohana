@@ -5,14 +5,14 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { IncomingMessage } from 'node:http';
 import type { ZodType } from 'zod';
-import type { Adulto } from '../entities/domain';
+import type { Adulto, ContextoAutenticado } from '../entities/domain';
 import { IdentidadService } from '../services/identidad.service';
 
 export const Publico = () => SetMetadata('publico', true);
-type Solicitud = IncomingMessage & { adulto: Adulto; token: string };
+type Solicitud = IncomingMessage & { auth: ContextoAutenticado; token: string };
 export const Sesion = createParamDecorator((_: unknown, ctx: ExecutionContext) => {
   const req = ctx.switchToHttp().getRequest<Solicitud>();
-  return req.adulto;
+  return { id: req.auth.userId, rol: req.auth.role } satisfies Adulto;
 });
 
 @Injectable()
@@ -22,9 +22,9 @@ export class SesionGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext) {
     if (this.reflector.get<boolean>('publico', ctx.getHandler())) return true;
     const req = ctx.switchToHttp().getRequest<Solicitud>();
-    const token = /^Bearer ([\w-]{43})$/i.exec(req.headers.authorization ?? '')?.[1];
-    if (!token) throw new UnauthorizedException();
-    req.adulto = await this.identidad.autenticar(token);
+    const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    if (!token || token.length > 2048) throw new UnauthorizedException();
+    req.auth = await this.identidad.autenticar(token);
     req.token = token;
     return true;
   }

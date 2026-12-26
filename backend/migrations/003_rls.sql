@@ -114,9 +114,9 @@ RETURN app_role() = 'PSICOLOGO' AND app_is_member() AND EXISTS (
     ORDER BY destinatario_id, finalidad, secuencia DESC
   )
   SELECT 1 FROM ultimas base JOIN ultimas permiso ON permiso.secuencia > base.secuencia
-  WHERE base.finalidad = 'REGISTRO_ABC' AND base.decision = 'ACEPTAR' AND base.version = '1.0.0'
+  WHERE base.finalidad = 'REGISTRO_ABC' AND base.decision = 'ACEPTAR' AND base.version IN ('1.0.0', '1.1.0')
     AND permiso.destinatario_id = app_user_id() AND permiso.decision = 'ACEPTAR'
-    AND permiso.version = base.version AND (uso IS NULL OR permiso.finalidad = uso)
+    AND permiso.version = '1.1.0' AND (uso IS NULL OR permiso.finalidad = uso)
 );
 REVOKE ALL ON FUNCTION app_psychologist_consent(uuid, uuid, text) FROM PUBLIC;
 

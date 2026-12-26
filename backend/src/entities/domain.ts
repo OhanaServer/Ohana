@@ -1,4 +1,6 @@
-export const roles = ['FAMILIA', 'DOCENTE', 'PSICOLOGO'] as const;
+export const rolesV1 = ['FAMILIA', 'DOCENTE', 'PSICOLOGO'] as const;
+export const rolesInstitucionales = ['REPRESENTANTE', 'DOCENTE', 'DECE_INCLUSION'] as const;
+export const roles = [...rolesV1, 'REPRESENTANTE', 'DECE_INCLUSION'] as const;
 export const finalidades = ['REGISTRO_ABC', 'INTERVENCION', 'HISTORIAL'] as const;
 export const decisiones = ['ACEPTAR', 'RECHAZAR', 'RETIRAR'] as const;
 export const valoraciones = ['SI', 'PARCIAL', 'NO'] as const;
@@ -10,8 +12,14 @@ export type Rol = typeof roles[number];
 export type Finalidad = typeof finalidades[number];
 export type Efectividad = typeof valoraciones[number];
 export interface Adulto { id: string; rol: Rol }
+export interface ContextoAutenticado { readonly userId: string; readonly institutionId: string; readonly role: Rol }
+export interface Pauta { materia: string | null; pauta: string }
 export interface Cuenta extends Adulto { clave: string }
 export interface Perfil { id: string; familiaId: string; alias: string; edad: number }
+export const tramos = ['INFANTIL', 'ADOLESCENTE'] as const;
+export interface Curso { id: string; nombre: string; age_segment: typeof tramos[number] }
+export interface Docente { id: string; nombre: string | null }
+export interface Estudiante { id: string; alias: string; cursoId: string; cursoNombre: string }
 export interface Consentimiento {
   perfilId: string;
   autorizanteId: string;

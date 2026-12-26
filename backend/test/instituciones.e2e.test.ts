@@ -12,6 +12,10 @@ import { PgCrisis } from '../src/repositories/crisis.repository';
 import { conContexto, type ActorInstitucional } from '../src/repositories/database';
 import { PgPerfiles } from '../src/repositories/perfiles.repository';
 import { postgres } from './postgres';
+import { claveDePrueba } from './entorno';
+import { aviso } from '../src/services/perfiles.service';
+
+claveDePrueba();
 
 const tablas = ['institutions', 'courses', 'students', 'users', 'teacher_assignments',
   'clinical_records', 'classroom_guidelines'];
@@ -93,8 +97,9 @@ after(async () => {
 void test('OH-10 G1 | migraciones repetibles, siete tablas, claves compuestas y asignaciones N:M únicas', async () => {
   const registro = await admin.query<{ archivo: string; revision: number }>(
     'SELECT archivo,revision FROM migraciones ORDER BY archivo');
-  assert.deepEqual(registro.rows.map(r => r.archivo), ['001_core.sql','002_institutions.sql','003_rls.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 2]);
+  assert.deepEqual(registro.rows.map(r => r.archivo),
+    ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql']);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -150,6 +155,24 @@ void test('OH-10 G2 | RLS aísla lecturas y escrituras en ambas direcciones y li
       assert.equal((await sql.query("UPDATE students SET alias='Otro' WHERE id=$1", [otra.estudiante])).rowCount, 0);
       assert.equal((await new PgPerfiles(sql).bloquear(otra.estudiante)), undefined);
     });
+  }
+});
+
+void test('OH-76 RLS | solo DECE de la institución ve la proyección de docentes, sin abrir users', async () => {
+  for (const [local, otra] of [[a, b], [b, a]] as const) {
+    await sesion(local, local.dece, async sql => {
+      const directorio = await sql.query<{ id: string }>('SELECT * FROM directory_teachers');
+      assert.deepEqual(directorio.fields.map(f => f.name), ['id', 'display_name']);
+      assert.deepEqual(directorio.rows.map(r => r.id).sort(), [local.docente.id, local.sinCurso.id].sort());
+      assert.equal((await sql.query("SELECT correo,clave FROM users WHERE role='DOCENTE'")).rowCount, 0);
+    });
+    for (const actor of [local.docente, local.familia, local.externo, otra.dece,
+      { ...local.docente, rol: 'DECE_INCLUSION' as const }]) {
+      await sesion(local, actor, async sql => {
+        assert.equal((await sql.query('SELECT * FROM directory_teachers')).rowCount, 0);
+      });
+    }
+    assert.equal((await app.query('SELECT * FROM directory_teachers')).rowCount, 0);
   }
 });
 
@@ -257,12 +280,14 @@ void test('OH-10 RLS | una sesión vencida ajena no se puede consultar, renovar 
 
 void test('OH-10 RLS | psicología requiere delegación vigente posterior a la aceptación base', async () => {
   const decidir = (finalidad: 'REGISTRO_ABC' | 'INTERVENCION' | 'HISTORIAL', decision: 'ACEPTAR' | 'RETIRAR',
-    version = '1.0.0') => sesion(a, a.familia, sql => new PgPerfiles(sql).guardarConsentimiento({
+    version = aviso.version) => sesion(a, a.familia, sql => new PgPerfiles(sql).guardarConsentimiento({
     perfilId: a.estudiante, autorizanteId: a.familia.id, finalidad, decision, version,
     destinatarioId: finalidad === 'REGISTRO_ABC' ? a.familia.id : a.externo.id,
   }));
   await visibles(a.externo, []);
   await decidir('HISTORIAL', 'ACEPTAR', '0.9.0');
+  await visibles(a.externo, []);
+  await decidir('HISTORIAL', 'ACEPTAR', '1.0.0');
   await visibles(a.externo, []);
   await decidir('HISTORIAL', 'ACEPTAR');
   await visibles(a.externo, [a.estudiante]);
@@ -421,7 +446,7 @@ void test('API v1 | dos instituciones en la misma base aíslan cuentas, sesiones
       assert.equal(login.status, 200);
       const { token } = z.object({ token: z.string() }).parse(await login.json());
       const nuevo = await post('/ninos', { alias: 'Luz', edad: 6,
-        consentimiento: { version: '1.0.0', decision: 'ACEPTAR' } }, token);
+        consentimiento: { version: aviso.version, decision: 'ACEPTAR' } }, token);
       assert.equal(nuevo.status, 201);
       const { perfil } = z.object({ perfil: z.object({ id: z.uuid() }) }).parse(await nuevo.json());
       const fila = await admin.query('SELECT institution_id,course_id FROM students WHERE id=$1', [perfil.id]);

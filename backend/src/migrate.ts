@@ -6,7 +6,8 @@ import { conexion } from './repositories/database';
 const migraciones = [
   { archivo: '001_core.sql', revision: 1 },
   { archivo: '002_institutions.sql', revision: 1 },
-  { archivo: '003_rls.sql', revision: 2 },
+  { archivo: '003_rls.sql', revision: 3 },
+  { archivo: '004_directorio.sql', revision: 1 },
 ];
 
 async function otorgarAcceso(client: PoolClient, rol: string) {
@@ -21,7 +22,7 @@ async function otorgarAcceso(client: PoolClient, rol: string) {
     GRANT USAGE ON SCHEMA ${app.esquema} TO ${app.nombre};
     ALTER POLICY consent_tenant ON consentimientos_lopdp TO ${app.nombre};
     GRANT EXECUTE ON FUNCTION app_psychologist_consent(uuid, uuid, text) TO ${app.nombre};
-    GRANT SELECT ON institutions, courses, teacher_assignments TO ${app.nombre};
+    GRANT SELECT ON institutions, courses, teacher_assignments, directory_teachers TO ${app.nombre};
     GRANT SELECT, INSERT ON users, consentimientos_lopdp TO ${app.nombre};
     GRANT SELECT, INSERT, DELETE ON sesiones TO ${app.nombre};
     GRANT SELECT, INSERT, UPDATE (alias, edad) ON students TO ${app.nombre};

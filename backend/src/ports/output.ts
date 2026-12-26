@@ -1,10 +1,20 @@
-import type { ABC, Adulto, Consentimiento, Conteo, Cuenta, Efectividad, Episodio, Perfil, Recurso, Rol } from '../entities/domain';
+import type {
+  ABC, Adulto, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Curso, Docente,
+  Efectividad, Episodio, Estudiante, Pauta, Perfil, Recurso, Rol,
+} from '../entities/domain';
 
 export const IDENTIDAD = Symbol('IdentidadRepository');
 export const TRANSACCIONES = Symbol('Transacciones');
 export const VIDEOS = Symbol('AlmacenamientoVideoPort');
+export const TOKENS = Symbol('Tokens');
+
+export interface Tokens {
+  emitir(contexto: ContextoAutenticado): Promise<{ token: string; vence: Date }>;
+  verificar(token: string): Promise<ContextoAutenticado>;
+}
 
 export interface IdentidadRepository {
+  readonly institucion: string;
   registrar(correo: string, clave: string, rol: Rol): Promise<Adulto | undefined>;
   buscar(correo: string): Promise<Cuenta | undefined>;
   iniciar(id: string, huella: string, vence: Date): Promise<void>;
@@ -13,6 +23,7 @@ export interface IdentidadRepository {
 }
 
 export interface PerfilesRepository {
+  pautas(id: string): Promise<Pauta[]>;
   listar(familia: string): Promise<(Perfil & Pick<Consentimiento, 'version' | 'decision'>)[]>;
   crear(familia: string, alias: string, edad: number): Promise<Perfil>;
   actualizar(id: string, alias: string, edad: number): Promise<Perfil>;
@@ -31,7 +42,19 @@ export interface CrisisRepository {
   historial(perfilId: string, limite: number, desde: number): Promise<Episodio[]>;
 }
 
-export interface Repositorios { perfiles: PerfilesRepository; crisis: CrisisRepository }
+export interface DirectorioRepository {
+  cursos(): Promise<Curso[]>;
+  docentes(): Promise<Docente[]>;
+  cursoVisible(id: string): Promise<boolean>;
+  estudiantes(cursoId?: string): Promise<Estudiante[]>;
+  asignados(): Promise<Estudiante[]>;
+}
+
+export interface Repositorios {
+  perfiles: PerfilesRepository;
+  crisis: CrisisRepository;
+  directorio: DirectorioRepository;
+}
 export interface Transacciones {
   ejecutar<T>(operacion: (repos: Repositorios) => Promise<T>): Promise<T>;
 }
