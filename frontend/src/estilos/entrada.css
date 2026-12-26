@@ -55,3 +55,20 @@
 .pasos-crisis { display: grid; gap: var(--e4); max-width: 34rem; margin: var(--e5) auto 0; padding: 0; list-style: none; counter-reset: paso; text-align: left; }
 .pasos-crisis li { display: flex; align-items: center; gap: min(var(--e4), 4vw); padding: min(var(--e4), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); font-size: 1.375rem; font-weight: 700; line-height: 1.3; counter-increment: paso; }
 .pasos-crisis li::before { content: counter(paso); display: grid; place-items: center; flex: none; width: min(2.75rem, 15vw); aspect-ratio: 1; line-height: 1; border-radius: 50%; background: var(--marca); color: var(--sobre-color); }
+
+/* Permisos y consentimiento */
+.espacio-accion { margin-top: var(--e5); }
+.nota { max-width: 40rem; margin: var(--e4) auto; padding: var(--e3) min(var(--e4), 4vw); border: 2px solid var(--atencion); border-radius: var(--radio); background: var(--atencion-fondo); color: var(--atencion); font-weight: 700; line-height: 1.4; }
+.permisos { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); max-width: 40rem; margin-inline: auto; text-align: left; }
+.permiso { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--e3); min-width: 0; margin: 0; padding: min(var(--e5), 4vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); }
+.permiso h2, .permiso legend { color: var(--texto); font-size: min(1.5rem, 6vw * var(--escala)); font-weight: 700; line-height: 1.2; }
+.permiso legend { float: left; width: 100%; padding: 0; } /* dentro del borde de la tarjeta */
+.permiso p { font-size: min(1.125rem, 5vw * var(--escala)); line-height: 1.5; } /* las palabras largas caben a 320 px y 200 % */
+.permiso .permiso-tipo { color: var(--info); font-size: 1rem; font-weight: 700; }
+.opcion { display: flex; align-items: center; gap: var(--e3); min-height: var(--toque); cursor: pointer; }
+.opcion input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--marca); }
+.decisiones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: var(--e3); width: 100%; }
+.decisiones .boton { gap: var(--e2); padding-inline: var(--e3); border-color: var(--marca); }
+.decisiones [aria-pressed='true'] { background: var(--marca); color: var(--sobre-color); }
+.permiso .interruptor { flex-wrap: wrap; padding: 0; cursor: not-allowed; }
+.permisos .login-error .boton { flex: none; }
