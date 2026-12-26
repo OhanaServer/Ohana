@@ -1,5 +1,5 @@
 /* Pantalla "¿Cómo entras hoy?". Todos los colores salen de tokens.css. */
-.entrada { position: relative; isolation: isolate; }
+.entrada { position: relative; isolation: isolate; min-height: 85vh; }
 
 /* Círculos de adorno, siempre detrás del contenido */
 .circulos { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
@@ -39,3 +39,10 @@
 .familia .rol-icono, .familia .enlace { color: var(--alerta); }
 
 .lopdp { display: flex; align-items: center; justify-content: center; gap: var(--e2); margin-top: var(--e5); color: var(--texto-suave); font-size: 1rem; }
+
+/* Inicio de sesión */
+.login { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e5); max-width: 30rem; margin: var(--e6) auto 0; padding: min(var(--e6), 5vw); border: 1px solid var(--borde-control); border-radius: 1.875rem; background: var(--superficie); text-align: left; }
+.campo + .enlace { text-decoration: underline; }
+.login-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); padding: min(var(--e3), 3vw); border: 2px solid var(--alerta); border-radius: var(--radio); background: var(--alerta-fondo); color: var(--alerta); font-weight: 700; line-height: 1.4; }
+.login-error span { flex: 1 1 8rem; } /* si no cabe junto al ícono, baja y no se parte */
+.boton[aria-disabled='true'] { cursor: progress; }

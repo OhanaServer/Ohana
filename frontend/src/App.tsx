@@ -1,17 +1,43 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
+import { cerrarSesion, type Rol, type Sesion } from './api/sesion'
 import { BarraAjustes } from './componentes/BarraAjustes'
 import { Entrada } from './Entrada'
+import { Espacio } from './Espacio'
+import { Login } from './Login'
 import { Portada } from './Portada'
+
+const RUTAS: Record<Rol, string> = {
+  DOCENTE: '/docente',
+  DECE_INCLUSION: '/inclusion',
+  REPRESENTANTE: '/familia',
+}
 
 const TITULOS: Record<string, string> = {
   '/': 'Ohana',
   '/entrada': '¿Cómo entras hoy? · Ohana',
+  '/login': 'Inicia sesión · Ohana',
+  '/docente': 'Espacio docente · Ohana',
+  '/inclusion': 'Espacio de Inclusión · Ohana',
+  '/familia': 'Espacio familiar · Ohana',
 }
 
 export function App() {
   const { pathname } = useLocation()
   const anterior = useRef(pathname)
+  // La sesión vive solo en memoria: al recargar o cerrar la pestaña, se pierde.
+  const [sesion, setSesion] = useState<Sesion | null>(null)
+
+  function salir() {
+    if (sesion) void cerrarSesion(sesion.token)
+    setSesion(null)
+  }
+
+  function espacio(rol: Rol) {
+    if (!sesion) return <Navigate to="/login" replace />
+    if (sesion.rol !== rol) return <Navigate to={RUTAS[sesion.rol]} replace />
+    return <Espacio rol={rol} onCerrar={salir} />
+  }
 
   useEffect(() => {
     document.title = TITULOS[pathname] ?? 'Ohana'
@@ -37,6 +63,10 @@ export function App() {
       <Routes>
         <Route path="/" element={<Portada />} />
         <Route path="/entrada" element={<Entrada />} />
+        <Route path="/login" element={sesion ? <Navigate to={RUTAS[sesion.rol]} replace /> : <Login onEntrar={setSesion} />} />
+        <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
+        <Route path={RUTAS.DECE_INCLUSION} element={espacio('DECE_INCLUSION')} />
+        <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <footer>

@@ -4,7 +4,7 @@
 .campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); }
 .campo label { font-weight: 700; }
 .campo p { font-size: 1rem; line-height: 1.4; }
-.campo input { width: 100%; min-height: var(--toque-grande); padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; }
+.campo input { scroll-margin-block: var(--e4); width: 100%; min-height: var(--toque-grande); padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; }
 .campo input[aria-invalid='true'] { border-color: var(--alerta); }
 .campo .campo-error { display: flex; gap: var(--e2); color: var(--alerta); font-weight: 700; }
 

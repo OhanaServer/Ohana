@@ -13,13 +13,33 @@ Portada pública en React, TypeScript y Vite, basada en el prototipo de Figma de
 
 Con `npm run dev` encendido, abre http://localhost:5173/muestra.html. Usa datos ficticios y no entra en la versión final.
 
+## Inicio de sesión
+
+La pantalla `/login` usa `POST /api/v1/auth/institucional` (contrato de OH-12). Con `npm run dev`, las llamadas van al backend en http://127.0.0.1:3000.
+
+### Modo de prueba, sin backend
+
+Escribe `npm run dev:prueba` y abre http://localhost:5173/login. Son cuentas ficticias y todas usan la clave `ejemplo-ficticio-123`:
+
+| Correo | Abre |
+| --- | --- |
+| docente@example.test | `/docente` |
+| inclusion@example.test | `/inclusion` |
+| familia@example.test | `/familia` |
+
+Para probar sin conexión, elige "Offline" en la pestaña Network de las herramientas del navegador. Este modo solo funciona en desarrollo: `npm run build` no incluye las cuentas.
+
+La sesión se guarda solo en memoria. Al recargar la página hay que volver a entrar.
+
 ## Dónde está cada cosa
 
 - `src/estilos/tokens.css`: colores, letra, espacios y Modo Calma.
 - `src/estilos/portada.css`: diseño de la portada.
-- `src/App.tsx`: rutas (`/` y `/entrada`), título de la pestaña, foco y pie.
+- `src/App.tsx`: rutas, sesión, título de la pestaña, foco y pie.
 - `src/Portada.tsx`: textos y secciones de la portada.
 - `src/Entrada.tsx`: pantalla "¿Cómo entras hoy?". Su diseño está en `src/estilos/entrada.css`.
+- `src/Login.tsx` y `src/Espacio.tsx`: inicio de sesión y página provisional de cada rol.
+- `src/api/sesion.ts`: llamadas al backend. `src/api/prueba.ts`: cuentas ficticias.
 - `src/estilos/componentes.css`: diseño de los componentes para Login, DECE y Docente.
 - `src/componentes/`: Modo Calma, A−/A+, íconos, campo de texto, estado, tarjeta de estudiante y barra inferior.
 

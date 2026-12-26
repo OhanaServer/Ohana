@@ -11,7 +11,8 @@ export function CampoTexto({ etiqueta, ayuda, error, ...input }: Props) {
     <div className="campo">
       <label htmlFor={id}>{etiqueta}</label>
       {ayuda && <p id={`${id}-ayuda`}>{ayuda}</p>}
-      <input {...input} id={id} aria-invalid={error ? true : undefined} aria-describedby={descripcion || undefined} />
+      {/* Al llegar con el teclado, el navegador podría dejar el campo cortado abajo. */}
+      <input onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })} {...input} id={id} aria-invalid={error ? true : undefined} aria-describedby={descripcion || undefined} />
       {error && <p id={`${id}-error`} className="campo-error"><Icono nombre="alerta" /><span>{error}</span></p>}
     </div>
   )
