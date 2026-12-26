@@ -2,7 +2,7 @@ import { Inject, Injectable, OnModuleDestroy, Scope, UnauthorizedException } fro
 import { REQUEST } from '@nestjs/core';
 import { Pool, type PoolClient } from 'pg';
 import { z } from 'zod';
-import type { Adulto } from '../entities/domain';
+import type { Adulto, ContextoAutenticado } from '../entities/domain';
 import { VIDEOS, type AlmacenamientoVideoPort, type Repositorios, type Transacciones } from '../ports/output';
 import { PgPerfiles } from './perfiles.repository';
 import { PgCrisis } from './crisis.repository';
@@ -14,7 +14,7 @@ export function conexion(connectionString = process.env.DATABASE_URL) {
   return pool;
 }
 
-export type ActorInstitucional = { id: string; rol: Adulto['rol'] | 'DECE_INCLUSION' | 'REPRESENTANTE' };
+export type ActorInstitucional = Adulto;
 
 export interface Contexto {
   institucion: string;
@@ -66,13 +66,14 @@ export class Database implements OnModuleDestroy {
 export class PgTransacciones implements Transacciones {
   constructor(
     private readonly db: Database,
-    @Inject(REQUEST) private readonly request: { adulto?: Adulto },
+    @Inject(REQUEST) private readonly request: { auth?: ContextoAutenticado },
     @Inject(VIDEOS) private readonly videos: AlmacenamientoVideoPort,
   ) {}
 
   ejecutar<T>(operacion: (repos: Repositorios) => Promise<T>) {
-    const actor = this.request.adulto;
-    if (!actor) throw new UnauthorizedException();
+    const auth = this.request.auth;
+    if (!auth || auth.institutionId !== this.db.institucion) throw new UnauthorizedException();
+    const actor = { id: auth.userId, rol: auth.role };
     return conContexto(this.db.pool, { institucion: this.db.institucion, actor }, client =>
       operacion({ perfiles: new PgPerfiles(client), crisis: new PgCrisis(client, this.videos) }));
   }

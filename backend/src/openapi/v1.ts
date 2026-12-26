@@ -1,12 +1,15 @@
 import { z } from 'zod';
 import { errores, type EstadoError } from '../controllers/errores';
 import * as dto from '../dtos/requests';
-import { roles, valoraciones } from '../entities/domain';
+import { rolesInstitucionales, rolesV1, valoraciones } from '../entities/domain';
 import { aviso } from '../services/perfiles.service';
 import * as ej from './ejemplos';
 
 const fecha = z.iso.datetime();
-const adulto = z.strictObject({ id: dto.uuid, rol: z.enum(roles) });
+const adulto = z.strictObject({ id: dto.uuid, rol: z.enum(rolesV1) });
+const sesion = adulto.extend({ token: z.string().min(1), vence: fecha });
+const institucional = sesion.extend({ rol: z.enum(rolesInstitucionales) });
+const pautas = z.strictObject({ pautas: z.array(z.strictObject({ materia: z.string().nullable(), pauta: z.string() })) });
 const avisos = z.strictObject({
   version: z.string(), alcance: z.string(), acceso: z.string(), retiro: z.string(),
   finalidades: z.strictObject({ REGISTRO_ABC: z.string(), INTERVENCION: z.string(), HISTORIAL: z.string() }),
@@ -89,15 +92,20 @@ export const documento = {
   },
   servers: [{ url: '/api/v1' }],
   components: {
-    securitySchemes: { bearer: { type: 'http', scheme: 'bearer', description: 'Token de POST /auth/login' } },
+    securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT',
+      description: 'JWT emitido por POST /auth/login o POST /auth/institucional. El cierre revoca la sesión.' } },
     responses: fallos,
   },
   paths: {
     '/auth/registro': { post: operacion('registrar', 'Registrar adulto', json(adulto, ej.adulto), {
       publico: true, body: json(dto.registro, { ...ej.login, rol: 'FAMILIA' }), status: 201, errores: [409],
     }) },
-    '/auth/login': { post: operacion('iniciarSesion', 'Iniciar sesión',
-      json(adulto.extend({ token: z.string().min(1), vence: fecha }), ej.sesion),
+    '/auth/login': { post: operacion('iniciarSesion', 'Iniciar sesión de familia, docente o psicólogo',
+      json(sesion, ej.sesion),
+      { publico: true, body: json(dto.login, ej.login), errores: [401] }) },
+    '/auth/institucional': { post: operacion('iniciarSesionInstitucional',
+      'Autenticar representante, docente o DECE/Inclusión de esta institución. El servidor determina el rol.',
+      json(institucional, { ...ej.sesion, rol: 'REPRESENTANTE' }),
       { publico: true, body: json(dto.login, ej.login), errores: [401] }) },
     '/auth/logout': { post: operacion('cerrarSesion', 'Cerrar la sesión actual', null, { status: 204 }) },
     '/avisos': { get: operacion('avisoVigente', 'Consultar versión, alcance, finalidades, acceso y retiro',
@@ -115,6 +123,9 @@ export const documento = {
       put: operacion('actualizarPerfil', 'Actualizar perfil familiar', json(ficha, ejemploFicha),
         { parametros: [id], body: json(dto.perfil, ej.datos) }),
     },
+    '/ninos/{id}/pautas': { get: operacion('pautasDeAula',
+      'Pautas autorizadas para el docente asignado y su materia con permiso vigente de INTERVENCION.',
+      json(pautas, { pautas: [{ materia: 'Arte', pauta: 'Mostrar una imagen.' }] }), { parametros: [id] }) },
     '/consentimientos': {
       get: operacion('consultarDecisiones', 'Consultar decisiones como titular, incluso tras un retiro',
         json(z.strictObject({ decisiones: z.array(constancia), aviso: avisos }), { decisiones: [ej.constancia], aviso }),
@@ -138,7 +149,7 @@ export const documento = {
       { body: json(dto.valoracion, { efectividad: 'PARCIAL' }), errores: [404, 409],
         parametros: [id, parametro('episodioId', 'path', dto.uuid, ej.episodioId, true)] }) },
     '/ninos/{id}/historial': { get: operacion('historial',
-      'Titular o psicólogo con permiso HISTORIAL. Orden descendente. Por defecto limite=25 y desde=0.',
+      'Titular, psicólogo o DECE/Inclusión con permiso HISTORIAL. Orden descendente. Por defecto limite=25 y desde=0.',
       json(historial, { episodios: [ej.episodio], limite: 25, desde: 0, aviso }),
       { parametros: [id, parametro('limite', 'query', dto.pagina.shape.limite.unwrap(), '25'),
         parametro('desde', 'query', dto.pagina.shape.desde.unwrap(), '0')] }) },

@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorDominio } from '../entities/errores';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import type { Alta, Credenciales } from '../entities/domain';
-import { IDENTIDAD, type IdentidadRepository } from '../ports/output';
+import { rolesInstitucionales, rolesV1, type Alta, type Credenciales, type Rol } from '../entities/domain';
+import { IDENTIDAD, TOKENS, type IdentidadRepository, type Tokens } from '../ports/output';
 
 function derivar(clave: string, sal: string) {
   return new Promise<Buffer>((resolve, reject) => {
@@ -17,7 +17,10 @@ function huella(token: string) {
 
 @Injectable()
 export class IdentidadService {
-  constructor(@Inject(IDENTIDAD) private readonly repo: IdentidadRepository) {}
+  constructor(
+    @Inject(IDENTIDAD) private readonly repo: IdentidadRepository,
+    @Inject(TOKENS) private readonly tokens: Tokens,
+  ) {}
 
   async registrar({ correo, clave, rol }: Alta) {
     const sal = randomBytes(16).toString('hex');
@@ -27,23 +30,27 @@ export class IdentidadService {
     return adulto;
   }
 
-  async iniciar({ correo, clave }: Credenciales) {
+  async iniciar({ correo, clave }: Credenciales, canal: 'v1' | 'institucional' = 'v1') {
     const cuenta = await this.repo.buscar(correo);
     const [sal, hash] = cuenta?.clave.split(':') ?? [];
     const prueba = await derivar(clave, sal ?? randomBytes(16).toString('hex'));
-    if (!cuenta || !hash || !timingSafeEqual(prueba, Buffer.from(hash, 'hex'))) {
+    const disponibles: readonly Rol[] = canal === 'v1' ? rolesV1 : rolesInstitucionales;
+    if (!cuenta || !hash || !timingSafeEqual(prueba, Buffer.from(hash, 'hex')) || !disponibles.includes(cuenta.rol)) {
       throw new ErrorDominio('sesion');
     }
-    const token = randomBytes(32).toString('base64url');
-    const vence = new Date(Date.now() + 8 * 3600_000);
+    const { token, vence } = await this.tokens.emitir({
+      userId: cuenta.id, role: cuenta.rol, institutionId: this.repo.institucion,
+    });
     await this.repo.iniciar(cuenta.id, huella(token), vence);
     return { id: cuenta.id, rol: cuenta.rol, token, vence };
   }
 
   async autenticar(token: string) {
+    const sesion = await this.tokens.verificar(token);
+    if (sesion.institutionId !== this.repo.institucion) throw new ErrorDominio('sesion');
     const adulto = await this.repo.autenticar(huella(token));
-    if (!adulto) throw new ErrorDominio('sesion');
-    return adulto;
+    if (!adulto || adulto.id !== sesion.userId || adulto.rol !== sesion.role) throw new ErrorDominio('sesion');
+    return sesion;
   }
 
   cerrar(token: string) { return this.repo.cerrar(huella(token)); }

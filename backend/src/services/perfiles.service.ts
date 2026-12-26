@@ -4,39 +4,47 @@ import type { Adulto, CambioPerfil, Consentimiento, Decision, Finalidad, NuevoPe
 import { TRANSACCIONES, type CrisisRepository, type PerfilesRepository, type Transacciones } from '../ports/output';
 
 export const aviso = {
-  version: '1.0.0',
+  version: '1.1.0',
   alcance: 'Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.',
   finalidades: {
     REGISTRO_ABC: 'Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.',
-    INTERVENCION: 'Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.',
-    HISTORIAL: 'Permitir al psicólogo elegido consultar el historial y las valoraciones.',
+    INTERVENCION: 'Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.',
+    HISTORIAL: 'Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones.',
   },
-  acceso: 'La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.',
+  acceso: 'La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.',
   retiro: 'Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible.',
 };
 
 type Uso = Exclude<Finalidad, 'REGISTRO_ABC'>;
 
+function representa(adulto: Adulto) {
+  return adulto.rol === 'FAMILIA' || adulto.rol === 'REPRESENTANTE';
+}
+
 function titular(adulto: Adulto, perfil: Perfil) {
-  return adulto.rol === 'FAMILIA' && adulto.id === perfil.familiaId;
+  return representa(adulto) && adulto.id === perfil.familiaId;
 }
 
 function admite(adulto: Adulto, uso: Uso) {
-  return adulto.rol === 'PSICOLOGO' || (uso === 'INTERVENCION' && adulto.rol === 'DOCENTE');
+  return adulto.rol === 'PSICOLOGO' || (uso === 'INTERVENCION' && adulto.rol === 'DOCENTE')
+    || (uso === 'HISTORIAL' && adulto.rol === 'DECE_INCLUSION');
 }
 
-function vigente(c: Pick<Consentimiento, 'version' | 'decision'>) {
-  return c.decision === 'ACEPTAR' && c.version === aviso.version;
+// El registro base no cambió en 1.1.0. Las delegaciones anteriores no se amplían.
+function registroVigente(c: Pick<Consentimiento, 'version' | 'decision'>) {
+  return c.decision === 'ACEPTAR' && (c.version === aviso.version || c.version === '1.0.0');
 }
 
 // El repositorio devuelve la última decisión por destinatario y finalidad, de reciente a antigua.
 export function permite(adulto: Adulto, perfil: Perfil, uso: Uso, ultimas: Consentimiento[]) {
-  const base = ultimas.findIndex(c => c.finalidad === 'REGISTRO_ABC' && c.destinatarioId === perfil.familiaId);
-  if (base < 0 || !vigente(ultimas[base]!)) return false;
+  const base = ultimas.findIndex(c => c.finalidad === 'REGISTRO_ABC' && c.destinatarioId === perfil.familiaId
+    && c.autorizanteId === perfil.familiaId && c.perfilId === perfil.id);
+  if (base < 0 || !registroVigente(ultimas[base]!)) return false;
   if (titular(adulto, perfil)) return true;
   // Al renovar el consentimiento base no se reactivan permisos anteriores.
-  return admite(adulto, uso) && ultimas.slice(0, base).some(c =>
-    c.destinatarioId === adulto.id && c.finalidad === uso && vigente(c));
+  const permiso = ultimas.slice(0, base).find(c => c.perfilId === perfil.id && c.autorizanteId === perfil.familiaId
+    && c.destinatarioId === adulto.id && c.finalidad === uso);
+  return admite(adulto, uso) && permiso?.decision === 'ACEPTAR' && permiso.version === aviso.version;
 }
 
 function validarPerfil(datos: CambioPerfil) {
@@ -52,15 +60,15 @@ export class PerfilesService {
   constructor(@Inject(TRANSACCIONES) private readonly db: Transacciones) {}
 
   listar(adulto: Adulto) {
-    if (adulto.rol !== 'FAMILIA') throw new ErrorDominio('permiso');
+    if (!representa(adulto)) throw new ErrorDominio('permiso');
     return this.db.ejecutar(async ({ perfiles }) => {
       const filas = await perfiles.listar(adulto.id);
-      return filas.filter(vigente).map(({ id, familiaId, alias, edad }) => ({ id, familiaId, alias, edad }));
+      return filas.filter(registroVigente).map(({ id, familiaId, alias, edad }) => ({ id, familiaId, alias, edad }));
     });
   }
 
   crear(adulto: Adulto, datos: NuevoPerfil) {
-    if (adulto.rol !== 'FAMILIA') throw new ErrorDominio('permiso');
+    if (!representa(adulto)) throw new ErrorDominio('permiso');
     validarPerfil(datos);
     validarVersion(datos.consentimiento.version);
     return this.db.ejecutar(async ({ perfiles }) => {
@@ -118,25 +126,37 @@ export class PerfilesService {
     });
   }
 
+  private async permisos(repo: PerfilesRepository, adulto: Adulto, id: string) {
+    const perfil = await repo.bloquear(id);
+    if (!perfil) throw new ErrorDominio('permiso');
+    const ultimas = await repo.decisiones(id, [perfil.familiaId, adulto.id]);
+    return {
+      intervencion: permite(adulto, perfil, 'INTERVENCION', ultimas),
+      historial: permite(adulto, perfil, 'HISTORIAL', ultimas),
+    };
+  }
+
   autorizaciones(adulto: Adulto, id: string) {
     return this.db.ejecutar(async ({ perfiles }) => {
-      const perfil = await perfiles.bloquear(id);
-      if (!perfil) throw new ErrorDominio('permiso');
-      const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
-      const intervencion = permite(adulto, perfil, 'INTERVENCION', ultimas);
-      const historial = permite(adulto, perfil, 'HISTORIAL', ultimas);
+      const { intervencion, historial } = await this.permisos(perfiles, adulto, id);
       if (!intervencion && !historial) throw new ErrorDominio('permiso');
       return { intervencion, historial };
+    });
+  }
+
+  pautas(adulto: Adulto, id: string) {
+    if (adulto.rol !== 'DOCENTE') throw new ErrorDominio('permiso');
+    return this.db.ejecutar(async ({ perfiles }) => {
+      if (!(await this.permisos(perfiles, adulto, id)).intervencion) throw new ErrorDominio('permiso');
+      return perfiles.pautas(id);
     });
   }
 
   // Mantener el bloqueo del perfil hasta terminar el caso de uso evita carreras con el retiro.
   autorizado<T>(adulto: Adulto, id: string, uso: Uso, fn: (repo: CrisisRepository) => Promise<T>) {
     return this.db.ejecutar(async ({ perfiles, crisis }) => {
-      const perfil = await perfiles.bloquear(id);
-      if (!perfil) throw new ErrorDominio('permiso');
-      const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
-      if (!permite(adulto, perfil, uso, ultimas)) throw new ErrorDominio('permiso');
+      const permisos = await this.permisos(perfiles, adulto, id);
+      if (!(uso === 'INTERVENCION' ? permisos.intervencion : permisos.historial)) throw new ErrorDominio('permiso');
       return fn(crisis);
     });
   }

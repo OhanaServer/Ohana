@@ -8,6 +8,8 @@ import { conContexto, Database } from './database';
 export class PgIdentidad implements IdentidadRepository {
   constructor(private readonly db: Database) {}
 
+  get institucion() { return this.db.institucion; }
+
   private ejecutar<T>(fn: (client: PoolClient) => Promise<T>, datos: { huella?: string; correo?: string }) {
     return conContexto(this.db.pool, { institucion: this.db.institucion, ...datos }, fn);
   }
