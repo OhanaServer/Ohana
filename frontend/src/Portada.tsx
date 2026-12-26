@@ -41,6 +41,8 @@ const DISPONIBLE = [
   'Portada para celular, tableta y computadora',
   'Modo Calma',
   'Tamaño de texto del 90 % al 200 %',
+  'Inicio de sesión por rol',
+  'Guía de ayuda en crisis',
 ]
 
 const PREVISTO = [
