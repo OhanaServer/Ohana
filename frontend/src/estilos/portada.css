@@ -1,0 +1,105 @@
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; }
+body { margin: 0; overflow-wrap: break-word; background: var(--superficie); }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { color: var(--marca); line-height: 1.2; }
+/* En pantallas angostas el título parte de un tamaño menor, y A+ lo sigue duplicando sin partir palabras */
+h2 { font-size: min(2rem, 6.5vw * var(--escala)); }
+h2.grande { font-size: min(2.375rem, 6.5vw * var(--escala)); }
+h3 { font-size: min(1.375rem, 6vw * var(--escala)); }
+section p { color: var(--texto-suave); }
+button { font: inherit; cursor: pointer; }
+section { padding-block: 4rem; scroll-margin-top: 1rem; }
+.crema { background: var(--fondo); }
+.ancho { width: min(78rem, 100% - 2 * clamp(1rem, 6.67vw, 6rem)); margin-inline: auto; }
+.icono { width: 1.25em; height: 1.25em; flex: none; }
+
+.saltar { position: absolute; left: var(--e4); top: -10rem; z-index: 10; padding: var(--e3) var(--e4); background: var(--superficie); color: var(--marca); }
+.saltar:focus { top: var(--e2); }
+
+/* Controles */
+.boton { display: inline-flex; align-items: center; justify-content: center; min-height: 3.25rem; padding: var(--e2) 1.625rem; border: 2px solid var(--marca); border-radius: 1rem; background: var(--marca); color: var(--sobre-color); font-size: 1.0625rem; font-weight: 700; text-align: center; text-decoration: none; }
+.boton.secundario { background: var(--superficie); color: var(--marca); border-color: var(--borde-control); }
+.boton:hover { text-decoration: underline; }
+.enlace { display: inline-flex; align-items: center; gap: var(--e2); min-height: var(--toque); padding: 0; border: 0; background: none; color: var(--marca); font-weight: 700; text-align: left; }
+.enlace:hover { text-decoration: underline; }
+
+/* Ajustes: Modo Calma, A- y A+ */
+.ajustes { background: var(--superficie); border-bottom: 1px solid var(--borde-control); font-size: 1rem; }
+.ajustes-fila { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--e1) var(--e3); padding-block: var(--e1); }
+.ajuste { min-width: var(--toque); min-height: var(--toque); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--marca); font-weight: 700; }
+.ajuste[aria-disabled='true'] { border-style: dashed; color: var(--texto-suave); }
+.interruptor { display: inline-flex; align-items: center; gap: var(--e2); min-height: var(--toque); border: 0; background: none; color: var(--texto); font-weight: 700; }
+.riel { position: relative; width: 3rem; height: 1.75rem; border: 2px solid var(--borde-control); border-radius: 9rem; }
+.riel::after { content: ''; position: absolute; inset: 3px auto 3px 3px; aspect-ratio: 1; border-radius: 50%; background: var(--borde-control); }
+[aria-checked='true'] .riel { background: var(--estable); border-color: var(--estable); }
+[aria-checked='true'] .riel::after { inset: 3px 3px 3px auto; background: var(--sobre-color); }
+
+/* Cabecera */
+.cabecera { border-bottom: 1px solid #ece6db; }
+.cabecera-fila { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e4); padding-block: 2.5rem; }
+.logo { display: inline-flex; align-items: center; gap: var(--e3); color: var(--marca); font-size: 1.75rem; font-weight: 700; }
+.logo img { width: 2.75rem; }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) 2.25rem; }
+nav a { display: inline-flex; align-items: center; min-height: var(--toque); color: var(--texto-suave); font-size: 1.0625rem; font-weight: 700; text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+
+/* Inicio */
+.inicio { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2.5rem; }
+.crema:has(.inicio) { padding-block: 3.5rem 4rem; }
+.inicio-texto { flex: 1 1 30rem; max-width: 40rem; }
+.inicio-texto > p:not(.etiqueta) { margin-block: 1.375rem; font-size: 1.25rem; line-height: 1.45; }
+.etiqueta { display: inline-block; padding: var(--e1) 0.875rem; border-radius: 9rem; background: var(--estable-fondo); color: var(--estable); font-size: 1rem; font-weight: 700; }
+h1 { margin-top: 1.5rem; max-width: 34rem; font-size: min(clamp(2.25rem, 0.6rem + 3.5vw * var(--escala), 3.75rem), 6.8vw * var(--escala)); line-height: 1.1; }
+h1 span { color: var(--verde-marca); }
+.botones { display: flex; flex-wrap: wrap; gap: var(--e4); }
+.lobo { display: block; flex: 0 1 32.5rem; width: 100%; height: auto; border-radius: 2.25rem; }
+
+/* Accesos */
+.titulo-fila { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--e5); margin-bottom: 1.25rem; }
+.accesos { container-type: inline-size; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--e5); }
+.acceso { display: grid; grid-template: 1fr auto / minmax(0, 1.1fr) minmax(0, 1fr); gap: var(--e4) 0; min-height: 14.375rem; padding: 0; overflow: hidden; border: 0; border-radius: 1.875rem; color: var(--marca); text-align: left; }
+.acceso-texto { padding: 1.75rem 0 0 1.75rem; font-size: 1.5rem; font-weight: 700; line-height: 1.25; }
+.acceso:hover .acceso-texto { text-decoration: underline; }
+.redondo { grid-row: 2; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin: 0 0 1.625rem 1.75rem; border-radius: 50%; background: var(--superficie); color: var(--marca); }
+.acceso img { grid-area: 1 / 2 / 3 / 3; align-self: center; justify-self: end; width: 100%; padding-right: 0.5rem; }
+.acceso.crisis { background: var(--marca); color: var(--sobre-color); }
+.acceso.crisis img { align-self: end; height: calc(100% - 1.75rem); padding: 0; object-fit: cover; object-position: 50% 100%; }
+.acceso.videos, .acceso.historial { border: 2px solid var(--borde-control); }
+.acceso.videos { background: var(--alerta-fondo); }
+.acceso.historial { background: var(--estable-fondo); }
+.acceso.historial img { width: 85%; }
+/* Si el texto no cabe al lado, la imagen va debajo. Aquí rem crece con A+ */
+@container (max-width: 19rem) {
+  .acceso { grid-template: auto auto / auto minmax(0, 1fr); }
+  .acceso-texto { grid-column: 1 / -1; padding: min(1.75rem, 5vw) min(1.75rem, 5vw) 0; }
+  .redondo { align-self: end; margin: 0 0 min(1.625rem, 5vw) min(1.75rem, 5vw); }
+  .acceso img, .acceso.crisis img { grid-area: 2 / 2; align-self: end; width: 100%; max-width: 12rem; height: auto; }
+}
+
+/* Cómo funciona */
+.pasos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 2.5rem; margin-top: 2rem; }
+.pasos article { display: flex; flex-direction: column; align-items: flex-start; gap: var(--e2); }
+.pasos article > .icono { width: 2rem; height: 2rem; color: var(--verde-marca); }
+.pasos p { line-height: 1.4; }
+
+/* Privacidad */
+.privacidad { background: var(--panel-privacidad); }
+.privacidad h2, .privacidad h3, .privacidad-titulo p { color: var(--sobre-color); }
+.privacidad-fila { display: flex; flex-wrap: wrap; align-items: center; gap: 2.5rem 3.5rem; }
+.privacidad-titulo { flex: 1 1 20rem; }
+.privacidad-titulo p { margin-bottom: var(--e3); font-size: 1rem; font-weight: 700; }
+.garantias { flex: 2 1 34rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--e4); }
+.garantias article { padding: 1.25rem min(1.375rem, 5vw); border-radius: 1.5rem; background: var(--tarjeta-privacidad); }
+.garantias h3 { margin-bottom: var(--e1); font-size: 1.1875rem; }
+.garantias p { color: var(--barra-texto); line-height: 1.4; }
+
+@media (max-width: 30rem) { .ancho { width: 90%; } }
+
+footer { padding-block: 2rem; background: var(--superficie); }
+footer p { max-width: 58ch; } /* unos 70 caracteres por línea */
+footer p + p { margin-top: var(--e2); color: var(--texto-suave); }
+.aviso { scroll-margin-block: var(--e4); }
+.aviso p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e4); width: fit-content; margin-block: var(--e4); padding: var(--e2) min(var(--e5), 5vw); border: 2px solid var(--marca); border-radius: var(--radio); background: var(--superficie); color: var(--texto); }
+
+:root[data-calma='si'] img { filter: saturate(0.7); }
