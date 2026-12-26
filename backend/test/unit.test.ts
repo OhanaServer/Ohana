@@ -4,7 +4,10 @@ import { nuevoPerfil, seleccion } from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
 import { aviso, permite } from '../src/services/perfiles.service';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { JwtService } from '@nestjs/jwt';
+import { configurarJwt, JwtStrategy } from '../src/auth/jwt.strategy';
+import { ErrorDominio } from '../src/entities/errores';
 
 const base: Recurso[] = ['A', 'B'].map(tecnica => ({ tecnica, guia: '', video: '' }));
 const perfil = { id: randomUUID(), familiaId: randomUUID(), alias: 'Sol', edad: 5 };
@@ -60,4 +63,66 @@ void test('El rol, la finalidad, la versión y el vínculo son necesarios', () =
 void test('Renovar el registro base no reactiva accesos anteriores', () => {
   assert.ok(!permite(psicologo, perfil, 'HISTORIAL', [registro, historial]));
   assert.ok(!permite(psicologo, perfil, 'HISTORIAL', [historial, { ...registro, decision: 'RETIRAR' }]));
+});
+
+void test('OH-12 G1 | la clave JWT es obligatoria y requiere 32 bytes como mínimo', () => {
+  const previa = process.env.OHANA_JWT_SECRET;
+  try {
+    delete process.env.OHANA_JWT_SECRET;
+    assert.throws(configurarJwt, /OHANA_JWT_SECRET/);
+    process.env.OHANA_JWT_SECRET = randomBytes(31).toString('base64');
+    assert.throws(configurarJwt, /OHANA_JWT_SECRET/);
+    process.env.OHANA_JWT_SECRET = randomBytes(32).toString('base64');
+    assert.equal(configurarJwt().secret.length, 32);
+  } finally {
+    if (previa === undefined) delete process.env.OHANA_JWT_SECRET;
+    else process.env.OHANA_JWT_SECRET = previa;
+  }
+});
+
+void test('OH-12 G1 | JWT válido identifica al actor y rechaza firma, algoritmo, vigencia o claims inválidos', async () => {
+  const jwt = new JwtService({ secret: randomBytes(32) });
+  const estrategia = new JwtStrategy(jwt);
+  const actor = { userId: randomUUID(), institutionId: randomUUID(), role: 'DOCENTE' as const };
+  const { token, vence } = await estrategia.emitir(actor);
+  assert.deepEqual(await estrategia.verificar(token), actor);
+  const payload = jwt.verify<{ exp: number; iat: number }>(token);
+  assert.equal(vence.getTime(), payload.exp * 1000);
+  const invalido = (valor: string) => assert.rejects(estrategia.verificar(valor),
+    (e: unknown) => e instanceof ErrorDominio && e.motivo === 'sesion');
+  await invalido(new JwtService({ secret: randomBytes(32) }).sign(payload));
+  await invalido(jwt.sign(payload, { algorithm: 'HS384' }));
+  await invalido(jwt.sign(payload, { noTimestamp: true }));
+  for (const cambio of [
+    { exp: payload.iat - 1 }, { exp: undefined }, { exp: payload.exp + 60 },
+    { iat: payload.iat + 300 }, { sub: randomUUID() }, { jti: undefined },
+    { iss: 'otro' }, { aud: 'otro' }, { userId: undefined }, { institutionId: 'invalido' },
+    { role: 'ADMIN' }, { role: undefined }, { extra: 'campo' },
+  ]) {
+    await invalido(jwt.sign(JSON.parse(JSON.stringify({ ...payload, ...cambio })) as object));
+  }
+});
+
+void test('OH-12 G2 | rol, finalidad, titular y perfil limitan cada delegación', () => {
+  const representante: Adulto = { id: perfil.familiaId, rol: 'REPRESENTANTE' };
+  const dece: Adulto = { id: randomUUID(), rol: 'DECE_INCLUSION' };
+  const docente: Adulto = { id: randomUUID(), rol: 'DOCENTE' };
+  assert.ok(permite(representante, perfil, 'HISTORIAL', [registro]));
+  assert.ok(!permite({ ...representante, id: randomUUID() }, perfil, 'HISTORIAL', [registro]));
+  const permiso = { ...historial, destinatarioId: dece.id };
+  assert.ok(permite(dece, perfil, 'HISTORIAL', [permiso, registro]));
+  for (const cambio of [{ autorizanteId: randomUUID() }, { perfilId: randomUUID() }, { version: '1.0.0' }]) {
+    assert.ok(!permite(dece, perfil, 'HISTORIAL', [{ ...permiso, ...cambio }, registro]));
+  }
+  assert.ok(!permite(docente, perfil, 'HISTORIAL', [{ ...permiso, destinatarioId: docente.id }, registro]));
+  assert.ok(!permite(dece, perfil, 'INTERVENCION', [{ ...permiso, finalidad: 'INTERVENCION' }, registro]));
+});
+
+void test('OH-12 G3 | la última decisión prevalece y una versión anterior no habilita usos nuevos', () => {
+  const anterior = { ...registro, version: '1.0.0' };
+  assert.ok(!permite(psicologo, perfil, 'HISTORIAL', [anterior]));
+  assert.ok(permite(psicologo, perfil, 'HISTORIAL', [historial, anterior]));
+  for (const decision of ['RETIRAR', 'RECHAZAR'] as const) {
+    assert.ok(!permite(psicologo, perfil, 'HISTORIAL', [{ ...historial, decision }, historial, anterior]));
+  }
 });

@@ -20,7 +20,7 @@ if (require.main === module) {
   iniciar(Number(process.env.PORT ?? 3000))
     .then(async app => console.log('Ohana v1.0.0 · ' + await app.getUrl() + '/api/v1/openapi.json'))
     .catch(() => {
-      console.error('No se pudo iniciar Ohana. Revisa DATABASE_URL, PORT y el catálogo local.');
+      console.error('No se pudo iniciar Ohana. Revisa OHANA_JWT_SECRET, DATABASE_URL, PORT y el catálogo local.');
       process.exitCode = 1;
     });
 }
