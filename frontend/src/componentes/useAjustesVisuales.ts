@@ -11,7 +11,7 @@ function leer(): Ajustes {
     const guardado = JSON.parse(localStorage.getItem(CLAVE) ?? '{}')
     return {
       calma: guardado.calma === true,
-      paso: ESCALAS[guardado.paso] ? guardado.paso : NORMAL,
+      paso: Number.isInteger(guardado.paso) && guardado.paso >= 0 && guardado.paso < ESCALAS.length ? guardado.paso : NORMAL,
     }
   } catch {
     return { calma: false, paso: NORMAL }

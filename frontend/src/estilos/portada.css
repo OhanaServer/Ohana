@@ -5,7 +5,7 @@ h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { color: var(--marca); line-height: 1.2; }
 /* En pantallas angostas el título parte de un tamaño menor, y A+ lo sigue duplicando sin partir palabras */
 h2 { font-size: min(2rem, 6.5vw * var(--escala)); }
-h2.grande { font-size: min(2.375rem, 6.5vw * var(--escala)); }
+h2.grande { font-size: min(2.375rem, 6vw * var(--escala)); }
 h3 { font-size: min(1.375rem, 6vw * var(--escala)); }
 section p { color: var(--texto-suave); }
 button { font: inherit; cursor: pointer; }
@@ -60,6 +60,7 @@ h1 span { color: var(--verde-marca); }
 .accesos { container-type: inline-size; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--e5); }
 .acceso { display: grid; grid-template: 1fr auto / minmax(0, 1.1fr) minmax(0, 1fr); gap: var(--e4) 0; min-height: 14.375rem; padding: 0; overflow: hidden; border: 0; border-radius: 1.875rem; color: var(--marca); text-align: left; }
 .acceso-texto { padding: 1.75rem 0 0 1.75rem; font-size: 1.5rem; font-weight: 700; line-height: 1.25; }
+.proximamente { display: inline-block; margin-top: var(--e2); padding: 0 var(--e2); border-radius: 9rem; background: var(--superficie); color: var(--marca); font-size: 1rem; line-height: 1.75; }
 .acceso:hover .acceso-texto { text-decoration: underline; }
 .redondo { grid-row: 2; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin: 0 0 1.625rem 1.75rem; border-radius: 50%; background: var(--superficie); color: var(--marca); }
 .acceso img { grid-area: 1 / 2 / 3 / 3; align-self: center; justify-self: end; width: 100%; padding-right: 0.5rem; }
@@ -81,7 +82,9 @@ h1 span { color: var(--verde-marca); }
 .pasos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 2.5rem; margin-top: 2rem; }
 .pasos article { display: flex; flex-direction: column; align-items: flex-start; gap: var(--e2); }
 .pasos article > .icono { width: 2rem; height: 2rem; color: var(--verde-marca); }
-.pasos p { line-height: 1.4; }
+.pasos p, .pasos li { line-height: 1.4; }
+.pasos ul { display: grid; gap: var(--e2); margin: 0; padding-left: 1.25rem; color: var(--texto-suave); }
+.bajo-titulo { margin-top: var(--e3); }
 
 /* Privacidad */
 .privacidad { background: var(--panel-privacidad); }
@@ -91,13 +94,14 @@ h1 span { color: var(--verde-marca); }
 .privacidad-titulo p { margin-bottom: var(--e3); font-size: 1rem; font-weight: 700; }
 .garantias { flex: 2 1 34rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--e4); }
 .garantias article { padding: 1.25rem min(1.375rem, 5vw); border-radius: 1.5rem; background: var(--tarjeta-privacidad); }
-.garantias h3 { margin-bottom: var(--e1); font-size: 1.1875rem; }
+.garantias h3 { margin-bottom: var(--e1); font-size: min(1.1875rem, 5vw * var(--escala)); }
 .garantias p { color: var(--barra-texto); line-height: 1.4; }
 
 @media (max-width: 30rem) { .ancho { width: 90%; } }
 
 footer { padding-block: 2rem; background: var(--superficie); }
 footer p { max-width: 58ch; } /* unos 70 caracteres por línea */
+footer p:first-child { font-size: 1.25rem; font-weight: 700; }
 footer p + p { margin-top: var(--e2); color: var(--texto-suave); }
 .aviso { scroll-margin-block: var(--e4); }
 .aviso p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e4); width: fit-content; margin-block: var(--e4); padding: var(--e2) min(var(--e5), 5vw); border: 2px solid var(--marca); border-radius: var(--radio); background: var(--superficie); color: var(--texto); }
