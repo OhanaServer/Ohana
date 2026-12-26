@@ -1,0 +1,9 @@
+/* Solo para la página de muestra. */
+.muestra { width: min(70rem, 100% - 2 * min(1.5rem, 5vw)); margin-inline: auto; padding-block: var(--e6); }
+.muestra section { padding-block: var(--e6) 0; }
+.muestra h1 { margin: 0 0 var(--e2); font-size: 2rem; }
+.muestra h2 { margin-bottom: var(--e4); font-size: 1.5rem; }
+.muestra form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e5); max-width: 32rem; }
+.muestra form .boton { justify-self: start; }
+.muestra ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--e4); margin: 0; padding: 0; list-style: none; }
+.muestra .estados { display: flex; flex-wrap: wrap; gap: var(--e3); }

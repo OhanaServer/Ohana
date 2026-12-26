@@ -1,0 +1,66 @@
+:root {
+  --fondo: #FBF8F3;
+  --superficie: #FFFFFF;
+  --texto: #1F2A3A;
+  --texto-suave: #55606E;
+  --marca: #143C66;
+  --borde-control: #7C8591;
+  --estable: #2F5D51;
+  --estable-fondo: #E3EFE9;
+  --alerta: #9A4528;
+  --alerta-fondo: #FBE8E1;
+  --atencion: #7D500E;
+  --atencion-fondo: #FDEFD5;
+  --info: #2C6288;
+  --info-fondo: #E5EFF8;
+  --barra: #0A2238;
+  --crisis: #A84F2E;
+  --sobre-color: #FFFFFF;
+  --barra-texto: #C9D5E0;
+  --foco-barra: #FFD98A;
+  /* Colores de Figma que solo se usan en adornos o texto grande */
+  --verde-marca: #3F6F62;
+  --panel-privacidad: #143C66;
+  --tarjeta-privacidad: #264B72;
+  --foco: var(--marca);
+  --letra: "Andika", system-ui, sans-serif;
+  --escala: 1; /* A-/A+: 0.9, 1, 1.15, 1.3, 1.5, 2 */
+  --e1: 0.25rem; --e2: 0.5rem; --e3: 0.75rem; --e4: 1rem;
+  --e5: 1.5rem; --e6: 2rem; --e7: 3rem;
+  --radio: 0.75rem; --radio-tarjeta: 1.25rem;
+  --toque: 2.75rem; /* 44 px */ --toque-grande: 3.5rem; /* 56 px */
+}
+:root[data-calma="si"] {
+  --fondo: #EFEDE7;
+  --superficie: #F7F5F0;
+  --texto: #36414D;
+  --texto-suave: #535D68;
+  --marca: #3A5570;
+  --borde-control: #77808A;
+  --estable: #40594F;
+  --estable-fondo: #E2E8E2;
+  --alerta: #7A4A39;
+  --alerta-fondo: #EFE3DC;
+  --atencion: #6B5227;
+  --atencion-fondo: #EFE7D6;
+  --info: #435E74;
+  --info-fondo: #E1E7EB;
+  --barra: #33414F;
+  --crisis: #85513F;
+  --sobre-color: #F7F5F0;
+  --barra-texto: #D5DBE0;
+  --foco-barra: #EBD9AE;
+  --verde-marca: #40594F;
+  --panel-privacidad: #33414F;
+  --tarjeta-privacidad: #43515F;
+}
+html { font-size: calc(100% * var(--escala)); }
+body { font: 1.125rem/1.6 var(--letra); color: var(--texto); background: var(--fondo); }
+:focus-visible { outline: 3px solid var(--foco); outline-offset: 3px; }
+.fondo-oscuro :focus-visible { outline-color: var(--foco-barra); }
+:root[data-calma="si"], :root[data-calma="si"] *, :root[data-calma="si"] *::before, :root[data-calma="si"] *::after {
+  animation: none !important; transition: none !important; scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

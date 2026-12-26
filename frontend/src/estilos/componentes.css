@@ -1,0 +1,32 @@
+/* Componentes para Login, DECE y Docente. Todos los colores salen de tokens.css. */
+
+/* Campo de texto */
+.campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); }
+.campo label { font-weight: 700; }
+.campo p { font-size: 1rem; line-height: 1.4; }
+.campo input { width: 100%; min-height: var(--toque-grande); padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; }
+.campo input[aria-invalid='true'] { border-color: var(--alerta); }
+.campo .campo-error { display: flex; gap: var(--e2); color: var(--alerta); font-weight: 700; }
+
+/* Estado */
+.estado { display: inline-flex; align-items: center; gap: var(--e2); padding: var(--e1) var(--e3); border: 2px solid; border-radius: 9rem; font-size: 1rem; font-weight: 700; }
+.estado.estable { background: var(--estable-fondo); color: var(--estable); }
+.estado.atencion { background: var(--atencion-fondo); color: var(--atencion); }
+.estado.alerta { background: var(--alerta-fondo); color: var(--alerta); }
+
+/* Tarjeta de estudiante */
+.tarjeta-estudiante { display: flex; flex-direction: column; align-items: flex-start; gap: var(--e2); height: 100%; padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); }
+.tarjeta-estudiante p { line-height: 1.4; }
+.tarjeta-estudiante .enlace { margin-top: auto; }
+
+/* Barra inferior: queda a la vista, salvo si ocupa más de un cuarto de la pantalla */
+.barra-inferior { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e1) var(--e4); padding: var(--e2) min(var(--e4), 4vw); background: var(--barra); }
+.barra-inferior nav { gap: 0 var(--e4); }
+.barra-inferior nav a { flex-direction: column; justify-content: center; min-width: var(--toque); line-height: 1.2; color: var(--barra-texto); font-size: 1rem; }
+.barra-inferior nav a[aria-current] { color: var(--sobre-color); text-decoration: underline; text-underline-offset: 0.3em; }
+.boton-crisis { display: inline-flex; flex: 0 1 auto; align-items: center; justify-content: center; gap: var(--e2); min-height: var(--toque-grande); padding: var(--e2) var(--e4); border: 2px solid var(--sobre-color); border-radius: 1rem; background: var(--crisis); color: var(--sobre-color); font-weight: 700; line-height: 1.2; }
+.boton-crisis:hover { text-decoration: underline; }
+.barra-inferior.suelta { position: static; }
+/* Evita que la barra fija tape el control que tiene el foco */
+html:has(.barra-inferior:not(.suelta)) { scroll-padding-bottom: calc(25vh + var(--e2)); }
+@media (max-width: 30rem) { .boton-crisis { flex-grow: 1; } }
