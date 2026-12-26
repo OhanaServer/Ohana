@@ -1,10 +1,10 @@
 # Ohana · API v1.0.0
 
-Backend de [OH-2](https://arquitectura5.atlassian.net/browse/OH-2) para acompañamiento educativo. El primer recorrido funciona con NestJS, PostgreSQL y dos recursos locales. Usa exclusivamente datos ficticios para las pruebas.
+Backend de [OH-2](https://arquitectura5.atlassian.net/browse/OH-2) para acompañamiento educativo, con aislamiento institucional de [OH-10](https://arquitectura5.atlassian.net/browse/OH-10). El primer recorrido funciona con NestJS, PostgreSQL y dos recursos locales. Usa exclusivamente datos ficticios para las pruebas.
 
 ## Verificación desde un clon limpio
 
-Se necesita Node.js 22.14 o superior y PostgreSQL con sus binarios de servidor. En Windows se buscan las versiones 18 a 14 en Program Files. En otros entornos configura `PG_BIN` o agrega los binarios al PATH. Ejecuta desde la raíz del repositorio.
+Se necesita Node.js 22.14 o superior y PostgreSQL 14 o superior con sus binarios de servidor. En Windows se buscan las versiones 18 a 14 en Program Files. En otros entornos configura `PG_BIN` o agrega los binarios al PATH. Ejecuta desde la raíz del repositorio.
 
 ```powershell
 Set-Location backend
@@ -14,20 +14,45 @@ npm run build
 npm test
 ```
 
-`npm test` compila y ejecuta ambas suites. Para separarlas usa `npm run test:unit` y `npm run test:e2e`. Las pruebas crean un clúster temporal con contraseña aleatoria y escucha local. Aplican dos veces la migración, inician Nest en otro proceso y cambian de proceso sobre el mismo PostgreSQL. Al finalizar detienen el clúster y eliminan su directorio. `initdb` requiere un usuario del sistema sin privilegios de root.
+`npm test` compila y ejecuta las tres suites. Para separarlas usa `npm run test:unit`, `npm run test:e2e` o `npm run test:rls` (solo OH-10). Las pruebas crean un clúster temporal con contraseña aleatoria y escucha local. Aplican dos veces la migración, inician Nest en otro proceso y cambian de proceso sobre el mismo PostgreSQL. Al finalizar detienen el clúster y eliminan su directorio. `initdb` requiere un usuario del sistema sin privilegios de root.
 
-Como alternativa, define `TEST_DATABASE_URL` con una conexión PostgreSQL de pruebas que permita crear esquemas. La suite crea y elimina su propio esquema aleatorio. Nunca usa el valor de `DATABASE_URL` de la aplicación para las pruebas.
+La alternativa externa requiere dos conexiones a la misma base exclusiva de pruebas. `TEST_DATABASE_URL` aprovisiona los esquemas y los datos ficticios, por lo que necesita crear esquemas y cargar datos con RLS forzada. `TEST_APP_DATABASE_URL` debe corresponder a un usuario independiente sin privilegios especiales. Las suites usan esquemas aleatorios y los eliminan al finalizar. Las comprobaciones de aislamiento y la API utilizan la conexión restringida. El servidor temporal automático incluye ambos usuarios.
 
 ## Ejecución local
 
-Prepara una base PostgreSQL vacía y configura `DATABASE_URL` en el entorno de la terminal. En PowerShell puedes usar `$env:DATABASE_URL = Read-Host 'Conexión PostgreSQL' -MaskInput` con una URL de la forma `postgresql://usuario:clave@127.0.0.1:5432/ohana`. Evita credenciales en archivos versionados. Desde `backend/`, después de compilar, ejecuta
+Usa dos cuentas distintas en una base dedicada. El propietario ejecuta migraciones. La cuenta de ejecución debe tener LOGIN, sin SUPERUSER, BYPASSRLS, propiedad de tablas, permisos DDL o pertenencia al rol propietario. El administrador puede crearla una vez desde psql, asignando la contraseña mediante la orden interactiva.
+
+```sql
+CREATE ROLE ohana_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+\password ohana_app
+```
+
+Desde `backend/`, después de compilar, configura las conexiones en PowerShell 7. Utiliza el formato `postgresql://usuario:clave@127.0.0.1:5432/ohana`. Mantén las credenciales fuera del repositorio.
 
 ```powershell
+$env:MIGRATION_DATABASE_URL = Read-Host 'URL del propietario' -MaskInput
+$env:OHANA_APP_ROLE = 'ohana_app'
 npm run migrate
+Remove-Item Env:MIGRATION_DATABASE_URL
+$env:DATABASE_URL = Read-Host 'URL de ohana_app' -MaskInput
 npm start
 ```
 
+El migrador aplica permisos a `OHANA_APP_ROLE` y registra los archivos aplicados en `migraciones`. Ante un error revierte el lote completo. La actualización de una base de OH-2 conserva los UUID y asigna los registros históricos a una institución de transición. Antes de actualizar datos reales, valida que pertenezcan a una sola institución y prepara un respaldo. La reversión de una actualización ya confirmada requiere restaurar el respaldo. No se incluye un script que elimine datos institucionales.
+
 La migración es explícita, transaccional y repetible. Mantén `migrations/` y `assets/` junto a `dist/`. La API escucha en 127.0.0.1, con puerto 3000 o el definido en `PORT`. El [contrato OpenAPI 3.1](http://127.0.0.1:3000/api/v1/openapi.json) está disponible durante la ejecución. La ayuda pública y los MP4 no requieren sesión ni acceso a PostgreSQL durante la consulta.
+
+## Instituciones y privacidad
+
+- `002_institutions.sql` convierte `usuarios` y `perfiles_ninos` en `users` y `students`, con referencias compuestas por institución. Crea además `institutions`, `courses`, `teacher_assignments`, `clinical_records` y `classroom_guidelines`. Conserva la relación con consentimientos, sesiones y episodios.
+- La institución de transición usa `00000000-0000-4000-8000-000000000001`. Para otra institución, aprovisiona su registro y un curso de ingreso con `intake=true` y `age_segment='INFANTIL'`. Configura `OHANA_INSTITUTION_ID` en la instancia de Nest correspondiente. El esquema también admite cursos `ADOLESCENTE`. El alta por REST v1 conserva el rango de 3 a 8 años.
+- Para mantener el contrato HTTP se usa una instancia de la API por institución sobre una base compartida. El servidor toma la institución de su configuración y el actor de la sesión autenticada. Solo el backend de confianza debe disponer de la conexión de aplicación. Las variables de sesión no autentican clientes SQL independientes.
+- `003_rls.sql` activa y fuerza RLS en diez tablas. El adaptador usa `set_config(..., true)` con parámetros en cada transacción antes de ejecutar consultas. El contexto desaparece tras COMMIT o ROLLBACK. Véanse las referencias oficiales de PostgreSQL sobre [políticas RLS](https://www.postgresql.org/docs/17/ddl-rowsecurity.html) y [configuración transaccional](https://www.postgresql.org/docs/17/functions-admin.html).
+- Al actualizar desde la primera revisión de OH-10, vuelve a ejecutar `npm run migrate` con el propietario y `OHANA_APP_ROLE`. La revisión 2 de `003_rls.sql` sustituye las políticas previas en la misma transacción. La función de consentimiento devuelve un booleano y usa una política de lectura del propietario separada de la del rol de aplicación para evitar recursión.
+- En PostgreSQL, `FAMILIA` y `REPRESENTANTE` acceden a sus propios estudiantes. `DOCENTE` requiere asignación al curso. `PSICOLOGO` necesita una delegación vigente posterior al consentimiento base. Al cambiar la versión del aviso, actualiza también la versión aceptada en `app_psychologist_consent` mediante una nueva revisión. NestJS comprueba la finalidad de cada operación.
+- El operador autorizado aprovisiona las cuentas profesionales y las asignaciones. Solo `DECE_INCLUSION` de la institución puede gestionar expedientes y pautas. El docente lee las pautas autorizadas del curso asignado que sean generales o de su materia. El rol `PSICOLOGO` carece de acceso clínico.
+- La API solo consulta y cierra la sesión correspondiente a la huella recibida. La depuración de sesiones vencidas queda a cargo del operador de mantenimiento con permisos administrativos. El inicio de sesión ya no ejecuta una limpieza global.
+- Las pruebas G1 a G4 verifican el esquema, el aislamiento en ambos sentidos, el control de pautas y expedientes y la continuidad ABC. También se comprueban el rollback ante un fallo, la actualización de una base histórica y dos instancias HTTP sobre la misma base.
 
 ## Contrato de integración
 
@@ -36,7 +61,7 @@ Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, 
 | Operación | Acceso y resultado |
 | --- | --- |
 | GET /avisos | Texto vigente, alcance, finalidades, acceso y retiro |
-| POST /auth/registro | Correo, clave de 12 a 128 caracteres y rol. Devuelve id y rol |
+| POST /auth/registro | Correo, clave de 12 a 128 caracteres y rol `FAMILIA`. Otros roles reciben HTTP 400. Devuelve id y rol |
 | POST /auth/login · POST /auth/logout | Correo y clave. El token opaco dura ocho horas. El cierre invalida esa sesión |
 | POST /ninos | FAMILIA crea un perfil con alias, edad entera de 3 a 8 y aceptación de REGISTRO_ABC |
 | GET /ninos | FAMILIA recupera sus perfiles con consentimiento vigente |
@@ -87,7 +112,7 @@ Usa la ruta relativa de `video` para recuperar el MP4. La guía está dirigida a
 
 ## Arquitectura y decisiones
 
-Los controladores validan los DTO con Zod. Los servicios resuelven autorización, versión del aviso, idempotencia y prioridad. Los puertos en `src/ports/output.ts` separan identidad, transacciones, perfiles, crisis y AlmacenamientoVideoPort. Sus adaptadores usan consultas parametrizadas con pg y un catálogo en memoria cargado desde disco al iniciar. PostgreSQL conserva claves de video, sin binarios, disparadores ni procedimientos de negocio. La lectura de permisos y cada operación protegida comparten una transacción y un bloqueo sobre el perfil para coordinarse con el retiro.
+Los controladores validan los DTO con Zod. Los servicios resuelven autorización, versión del aviso, idempotencia y prioridad. Los puertos en `src/ports/output.ts` separan identidad, transacciones, perfiles, crisis y AlmacenamientoVideoPort. Sus adaptadores usan consultas parametrizadas con pg y un catálogo en memoria cargado desde disco al iniciar. PostgreSQL conserva la técnica del episodio. El adaptador reconstruye la referencia del MP4 desde el catálogo local. Al actualizar el catálogo conserva una entrada por técnica histórica. El esquema final carece de columnas de video, binarios, disparadores y procedimientos de negocio. La lectura de permisos y cada operación protegida comparten una transacción y un bloqueo sobre el perfil para coordinarse con el retiro.
 
 El orden base es CIRCULO y luego HORIZONTE. Para v1 se eligió la media por técnica y perfil de SI (+2), PARCIAL (+1) y NO (−1). Sin valoraciones la prioridad es cero. Los episodios pendientes no cuentan. En empate prevalece el orden base. El cálculo se repite con los conteos persistidos en cada consulta. Las tres observaciones ABC se conservan sin inferir causas ni generar predicciones clínicas.
 

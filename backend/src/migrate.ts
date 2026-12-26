@@ -1,22 +1,56 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { PoolClient } from 'pg';
 import { conexion } from './repositories/database';
 
-export async function migrar() {
-  const pool = conexion();
+const migraciones = [
+  { archivo: '001_core.sql', revision: 1 },
+  { archivo: '002_institutions.sql', revision: 1 },
+  { archivo: '003_rls.sql', revision: 2 },
+];
+
+async function otorgarAcceso(client: PoolClient, rol: string) {
+  const { rows } = await client.query<{ esquema: string; nombre: string }>(
+    `SELECT quote_ident(current_schema()) AS esquema, quote_ident(rolname) AS nombre
+     FROM pg_roles WHERE rolname=$1 AND NOT rolsuper AND NOT rolbypassrls
+       AND NOT pg_has_role(rolname, current_user, 'MEMBER')`, [rol],
+  );
+  const app = rows[0];
+  if (!app) throw new Error('Configura un rol de aplicación separado y sin BYPASSRLS');
+  await client.query(`
+    GRANT USAGE ON SCHEMA ${app.esquema} TO ${app.nombre};
+    ALTER POLICY consent_tenant ON consentimientos_lopdp TO ${app.nombre};
+    GRANT EXECUTE ON FUNCTION app_psychologist_consent(uuid, uuid, text) TO ${app.nombre};
+    GRANT SELECT ON institutions, courses, teacher_assignments TO ${app.nombre};
+    GRANT SELECT, INSERT ON users, consentimientos_lopdp TO ${app.nombre};
+    GRANT SELECT, INSERT, DELETE ON sesiones TO ${app.nombre};
+    GRANT SELECT, INSERT, UPDATE (alias, edad) ON students TO ${app.nombre};
+    GRANT SELECT, INSERT, UPDATE (efectividad, valorada_en) ON registros_crisis_abc TO ${app.nombre};
+    GRANT SELECT, INSERT, UPDATE, DELETE ON clinical_records, classroom_guidelines TO ${app.nombre};
+  `);
+}
+
+export async function migrar(url = process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL,
+  rol = process.env.OHANA_APP_ROLE) {
+  const pool = conexion(url);
   try {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(43527002)');
       await client.query('CREATE TABLE IF NOT EXISTS migraciones (archivo text PRIMARY KEY)');
-      for (const archivo of ['001_core.sql']) {
-        const aplicada = await client.query('SELECT 1 FROM migraciones WHERE archivo=$1', [archivo]);
+      // Las bases que ya aplicaron OH-10 deben sustituir las políticas anteriores una sola vez.
+      await client.query('ALTER TABLE migraciones ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1');
+      for (const { archivo, revision } of migraciones) {
+        const aplicada = await client.query('SELECT 1 FROM migraciones WHERE archivo=$1 AND revision >= $2',
+          [archivo, revision]);
         if (aplicada.rowCount) continue;
         const sql = await readFile(join(__dirname, '../../migrations', archivo), 'utf8');
         await client.query(sql);
-        await client.query('INSERT INTO migraciones VALUES ($1)', [archivo]);
+        await client.query(`INSERT INTO migraciones (archivo,revision) VALUES ($1,$2)
+          ON CONFLICT (archivo) DO UPDATE SET revision=EXCLUDED.revision`, [archivo, revision]);
       }
+      if (rol) await otorgarAcceso(client, rol);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -30,8 +64,8 @@ export async function migrar() {
 }
 
 if (require.main === module) {
-  migrar().catch(() => {
-    console.error('No se pudo migrar. Revisa DATABASE_URL, conectividad y permisos DDL.');
+  migrar().then(() => console.log('Migraciones verificadas', migraciones.map(m => m.archivo).join(', '))).catch(() => {
+    console.error('No se pudo migrar. Revisa MIGRATION_DATABASE_URL, OHANA_APP_ROLE y permisos DDL.');
     process.exitCode = 1;
   });
 }

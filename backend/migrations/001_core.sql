@@ -43,7 +43,6 @@ CREATE TABLE registros_crisis_abc (
   conducta text NOT NULL,
   consecuencia text NOT NULL,
   tecnica text NOT NULL,
-  video_object_key text NOT NULL,
   efectividad text CHECK (efectividad IN ('SI','PARCIAL','NO')),
   valorada_en timestamptz,
   UNIQUE (perfil_id, autor_id, clave_reenvio)

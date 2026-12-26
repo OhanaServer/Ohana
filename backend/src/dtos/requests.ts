@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { antecedentes, conductas, consecuencias, decisiones, finalidades, roles, valoraciones } from '../entities/domain';
+import { antecedentes, conductas, consecuencias, decisiones, finalidades, valoraciones } from '../entities/domain';
 
 export const uuid = z.uuidv4().toLowerCase();
 const credenciales = {
   correo: z.email().max(254).toLowerCase(),
   clave: z.string().min(12).max(128).regex(/\S/),
 };
-export const registro = z.strictObject({ ...credenciales, rol: z.enum(roles) });
+export const registro = z.strictObject({ ...credenciales, rol: z.literal('FAMILIA') });
 export const login = z.strictObject(credenciales);
 export const perfil = z.strictObject({
   alias: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{M} -]+$/u),

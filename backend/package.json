@@ -10,9 +10,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/main.js",
     "migrate": "node dist/src/migrate.js",
-    "test": "npm run build && node --test dist/test/unit.test.js dist/test/abc.e2e.test.js",
+    "test": "npm run build && node --test dist/test/unit.test.js dist/test/abc.e2e.test.js dist/test/instituciones.e2e.test.js",
+    "test:rls": "npm run build && node --test dist/test/instituciones.e2e.test.js",
     "test:unit": "npm run build && node --test dist/test/unit.test.js",
-    "test:e2e": "npm run build && node --test dist/test/abc.e2e.test.js"
+    "test:e2e": "npm run build && node --test dist/test/abc.e2e.test.js dist/test/instituciones.e2e.test.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.0",
