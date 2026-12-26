@@ -1,2 +1,20 @@
-.idea
+# Estado y caché local de Terraform (nunca versionar: pueden contener datos sensibles)
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Variables de entorno locales y carpetas del IDE
 .env
+.env.*
+!.env.example
+.idea/
