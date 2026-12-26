@@ -74,3 +74,12 @@
 .confirmar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3); width: 100%; }
 .permiso .interruptor { flex-wrap: wrap; padding: 0; cursor: not-allowed; }
 .permisos .login-error .boton { max-width: 100%; }
+
+/* Directorio de estudiantes */
+.directorio { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); text-align: left; overflow-wrap: break-word; }
+.directorio h2 { color: var(--texto); font-size: min(1.5rem, 6vw * var(--escala)); line-height: 1.2; scroll-margin-block: var(--e5); }
+.directorio .campo { max-width: 24rem; }
+.directorio select { width: 100%; min-height: var(--toque-grande); padding: var(--e2); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; font-size: min(1.125rem, 4.5vw * var(--escala)); scroll-margin-block: var(--e4); }
+.directorio [role='status'] { font-weight: 700; }
+.directorio ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: var(--e4); margin: 0; padding: 0; list-style: none; }
+.directorio h3 { margin: 0; color: var(--texto); }
