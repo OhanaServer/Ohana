@@ -3,6 +3,8 @@ import type { ServerResponse } from 'node:http';
 import { pagina, seleccion, uuid, valoracion } from '../dtos/requests';
 import type { Adulto } from '../entities/domain';
 import { CrisisService } from '../services/crisis.service';
+import { aviso } from '../services/perfiles.service';
+import { catalogoHttp, episodioHttp, recursoHttp } from './crisis.mapper';
 import { Publico, Sesion, validar } from './http';
 
 @Controller()
@@ -10,27 +12,35 @@ export class CrisisController {
   constructor(private readonly crisis: CrisisService) {}
 
   @Publico() @Get('catalogo')
-  ayuda() { return this.crisis.ayuda(); }
+  ayuda() { return catalogoHttp(this.crisis.ayuda()); }
 
   @Get('ninos/:id/catalogo')
-  catalogo(@Sesion() adulto: Adulto, @Param('id') id: string) {
-    return this.crisis.catalogo(adulto, validar(uuid, id));
+  async catalogo(@Sesion() adulto: Adulto, @Param('id') id: string) {
+    return catalogoHttp(await this.crisis.catalogo(adulto, validar(uuid, id)));
   }
 
   @Post('crisis')
-  registrar(@Sesion() adulto: Adulto, @Body() body: unknown, @Headers('idempotency-key') clave?: string) {
-    return this.crisis.registrar(adulto, validar(seleccion, body), validar(uuid.optional(), clave));
+  async registrar(@Sesion() adulto: Adulto, @Body() body: unknown, @Headers('idempotency-key') clave?: string) {
+    const { episodioId, recurso } = await this.crisis.registrar(adulto, validar(seleccion, body),
+      validar(uuid.optional(), clave));
+    return { episodioId, ...recursoHttp(recurso), aviso };
   }
 
   @Put('ninos/:id/crisis/:episodioId/valoracion')
-  valorar(@Sesion() adulto: Adulto, @Param('id') id: string, @Param('episodioId') episodio: string,
+  async valorar(@Sesion() adulto: Adulto, @Param('id') id: string, @Param('episodioId') episodio: string,
     @Body() body: unknown) {
-    return this.crisis.valorar(adulto, validar(uuid, id), validar(uuid, episodio), validar(valoracion, body).efectividad);
+    const valorado = await this.crisis.valorar(adulto, validar(uuid, id), validar(uuid, episodio),
+      validar(valoracion, body).efectividad);
+    return { episodio: episodioHttp(valorado), aviso };
   }
 
   @Get('ninos/:id/historial')
-  historial(@Sesion() adulto: Adulto, @Param('id') id: string, @Query() query: unknown) {
-    return this.crisis.historial(adulto, validar(uuid, id), validar(pagina, query));
+  async historial(@Sesion() adulto: Adulto, @Param('id') id: string, @Query() query: unknown) {
+    const datos = validar(pagina, query);
+    const limite = Number(datos.limite ?? 25);
+    const desde = Number(datos.desde ?? 0);
+    const episodios = await this.crisis.historial(adulto, validar(uuid, id), { limite, desde });
+    return { episodios: episodios.map(episodioHttp), limite, desde, aviso };
   }
 
   @Publico() @Get('videos/:clave')

@@ -1,0 +1,2816 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ohana · Core ABC",
+    "version": "2.0.0",
+    "description": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional. Ejemplos ficticios. Un perfil ajeno o inexistente produce la misma denegación."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token de POST /auth/login"
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Revisa los datos enviados.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "ENTRADA_INVALIDA"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Revisa los datos enviados."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "ENTRADA_INVALIDA",
+              "message": "Revisa los datos enviados.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "Inicia sesión para continuar.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "NO_AUTENTICADO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Inicia sesión para continuar."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "NO_AUTENTICADO",
+              "message": "Inicia sesión para continuar.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
+      "Error403": {
+        "description": "No tienes permiso para esta operación.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "ACCESO_DENEGADO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "No tienes permiso para esta operación."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "ACCESO_DENEGADO",
+              "message": "No tienes permiso para esta operación.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "Recurso no disponible.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "NO_ENCONTRADO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Recurso no disponible."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "NO_ENCONTRADO",
+              "message": "Recurso no disponible.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "La solicitud entra en conflicto con el estado actual.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "CONFLICTO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "La solicitud entra en conflicto con el estado actual."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "CONFLICTO",
+              "message": "La solicitud entra en conflicto con el estado actual.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "La solicitud supera el tamaño permitido.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "CUERPO_EXCESIVO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "La solicitud supera el tamaño permitido."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "CUERPO_EXCESIVO",
+              "message": "La solicitud supera el tamaño permitido.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
+      "Error416": {
+        "description": "Intervalo no disponible.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "RANGO_INVALIDO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Intervalo no disponible."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "RANGO_INVALIDO",
+              "message": "Intervalo no disponible.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
+      "Error500": {
+        "description": "No se pudo completar la solicitud.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "ERROR_INTERNO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "No se pudo completar la solicitud."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "ERROR_INTERNO",
+              "message": "No se pudo completar la solicitud.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/auth/registro": {
+      "post": {
+        "operationId": "registrar",
+        "summary": "Registrar adulto",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "correo": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "clave": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128,
+                    "pattern": "\\S"
+                  },
+                  "rol": {
+                    "type": "string",
+                    "const": "FAMILIA"
+                  }
+                },
+                "required": [
+                  "correo",
+                  "clave",
+                  "rol"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "correo": "familia@example.test",
+                "clave": "ejemplo-ficticio-123",
+                "rol": "FAMILIA"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                    },
+                    "rol": {
+                      "type": "string",
+                      "enum": [
+                        "FAMILIA",
+                        "DOCENTE",
+                        "PSICOLOGO"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "rol"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000003",
+                  "rol": "FAMILIA"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "operationId": "iniciarSesion",
+        "summary": "Iniciar sesión",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "correo": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "clave": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128,
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "correo",
+                  "clave"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "correo": "familia@example.test",
+                "clave": "ejemplo-ficticio-123"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                    },
+                    "rol": {
+                      "type": "string",
+                      "enum": [
+                        "FAMILIA",
+                        "DOCENTE",
+                        "PSICOLOGO"
+                      ]
+                    },
+                    "token": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "vence": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "rol",
+                    "token",
+                    "vence"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000003",
+                  "rol": "FAMILIA",
+                  "token": "token-ficticio00000000000000000000000000000",
+                  "vence": "2026-01-10T18:00:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "operationId": "cerrarSesion",
+        "summary": "Cerrar la sesión actual",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sesión cerrada, sin cuerpo"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/avisos": {
+      "get": {
+        "operationId": "avisoVigente",
+        "summary": "Consultar versión, alcance, finalidades, acceso y retiro",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "alcance": {
+                      "type": "string"
+                    },
+                    "acceso": {
+                      "type": "string"
+                    },
+                    "retiro": {
+                      "type": "string"
+                    },
+                    "finalidades": {
+                      "type": "object",
+                      "properties": {
+                        "REGISTRO_ABC": {
+                          "type": "string"
+                        },
+                        "INTERVENCION": {
+                          "type": "string"
+                        },
+                        "HISTORIAL": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "REGISTRO_ABC",
+                        "INTERVENCION",
+                        "HISTORIAL"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "alcance",
+                    "acceso",
+                    "retiro",
+                    "finalidades"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "version": "1.0.0",
+                  "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                  "finalidades": {
+                    "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                    "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                    "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                  },
+                  "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                  "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/ninos": {
+      "get": {
+        "operationId": "listarPerfiles",
+        "summary": "Listar perfiles propios vigentes",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "perfiles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "alias": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40,
+                            "pattern": "^[\\p{L}\\p{M} -]+$"
+                          },
+                          "edad": {
+                            "type": "integer",
+                            "minimum": 3,
+                            "maximum": 8
+                          },
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "familiaId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          }
+                        },
+                        "required": [
+                          "alias",
+                          "edad",
+                          "id",
+                          "familiaId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "perfiles",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "perfiles": [
+                    {
+                      "alias": "Sol",
+                      "edad": 6,
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "familiaId": "00000000-0000-4000-8000-000000000003"
+                    }
+                  ],
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crearPerfil",
+        "summary": "Crear un perfil con aceptación de REGISTRO_ABC",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "^[\\p{L}\\p{M} -]+$"
+                  },
+                  "edad": {
+                    "type": "integer",
+                    "minimum": 3,
+                    "maximum": 8
+                  },
+                  "consentimiento": {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 20
+                      },
+                      "decision": {
+                        "type": "string",
+                        "const": "ACEPTAR"
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "decision"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "alias",
+                  "edad",
+                  "consentimiento"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "alias": "Sol",
+                "edad": 6,
+                "consentimiento": {
+                  "decision": "ACEPTAR",
+                  "version": "1.0.0"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "perfil": {
+                      "type": "object",
+                      "properties": {
+                        "alias": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "^[\\p{L}\\p{M} -]+$"
+                        },
+                        "edad": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 8
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "familiaId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "required": [
+                        "alias",
+                        "edad",
+                        "id",
+                        "familiaId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "perfil",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "perfil": {
+                    "alias": "Sol",
+                    "edad": 6,
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "familiaId": "00000000-0000-4000-8000-000000000003"
+                  },
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/ninos/{id}": {
+      "get": {
+        "operationId": "consultarPerfil",
+        "summary": "Consultar perfil familiar",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "perfil": {
+                      "type": "object",
+                      "properties": {
+                        "alias": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "^[\\p{L}\\p{M} -]+$"
+                        },
+                        "edad": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 8
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "familiaId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "required": [
+                        "alias",
+                        "edad",
+                        "id",
+                        "familiaId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "perfil",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "perfil": {
+                    "alias": "Sol",
+                    "edad": 6,
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "familiaId": "00000000-0000-4000-8000-000000000003"
+                  },
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "put": {
+        "operationId": "actualizarPerfil",
+        "summary": "Actualizar perfil familiar",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "^[\\p{L}\\p{M} -]+$"
+                  },
+                  "edad": {
+                    "type": "integer",
+                    "minimum": 3,
+                    "maximum": 8
+                  }
+                },
+                "required": [
+                  "alias",
+                  "edad"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "alias": "Sol",
+                "edad": 6
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "perfil": {
+                      "type": "object",
+                      "properties": {
+                        "alias": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "^[\\p{L}\\p{M} -]+$"
+                        },
+                        "edad": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 8
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "familiaId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "required": [
+                        "alias",
+                        "edad",
+                        "id",
+                        "familiaId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "perfil",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "perfil": {
+                    "alias": "Sol",
+                    "edad": 6,
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "familiaId": "00000000-0000-4000-8000-000000000003"
+                  },
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/consentimientos": {
+      "get": {
+        "operationId": "consultarDecisiones",
+        "summary": "Consultar decisiones como titular, incluso tras un retiro",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "perfilId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "decisiones": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "perfilId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "finalidad": {
+                            "type": "string",
+                            "enum": [
+                              "REGISTRO_ABC",
+                              "INTERVENCION",
+                              "HISTORIAL"
+                            ]
+                          },
+                          "destinatarioId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "decision": {
+                            "type": "string",
+                            "enum": [
+                              "ACEPTAR",
+                              "RECHAZAR",
+                              "RETIRAR"
+                            ]
+                          },
+                          "version": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 20
+                          },
+                          "autorizanteId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "momento": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "perfilId",
+                          "finalidad",
+                          "destinatarioId",
+                          "decision",
+                          "version",
+                          "autorizanteId",
+                          "momento"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "decisiones",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "decisiones": [
+                    {
+                      "perfilId": "00000000-0000-4000-8000-000000000001",
+                      "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                      "finalidad": "HISTORIAL",
+                      "decision": "ACEPTAR",
+                      "version": "1.0.0",
+                      "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                      "momento": "2026-01-10T10:02:00.000Z"
+                    }
+                  ],
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "post": {
+        "operationId": "decidir",
+        "summary": "Aceptar, rechazar o retirar por finalidad, destinatario y versión del aviso",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "perfilId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                  },
+                  "finalidad": {
+                    "type": "string",
+                    "enum": [
+                      "REGISTRO_ABC",
+                      "INTERVENCION",
+                      "HISTORIAL"
+                    ]
+                  },
+                  "destinatarioId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "ACEPTAR",
+                      "RECHAZAR",
+                      "RETIRAR"
+                    ]
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "perfilId",
+                  "finalidad",
+                  "destinatarioId",
+                  "decision",
+                  "version"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "perfilId": "00000000-0000-4000-8000-000000000001",
+                "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                "finalidad": "HISTORIAL",
+                "decision": "ACEPTAR",
+                "version": "1.0.0"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "constancia": {
+                      "type": "object",
+                      "properties": {
+                        "perfilId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "finalidad": {
+                          "type": "string",
+                          "enum": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ]
+                        },
+                        "destinatarioId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "decision": {
+                          "type": "string",
+                          "enum": [
+                            "ACEPTAR",
+                            "RECHAZAR",
+                            "RETIRAR"
+                          ]
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 20
+                        },
+                        "autorizanteId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "momento": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        }
+                      },
+                      "required": [
+                        "perfilId",
+                        "finalidad",
+                        "destinatarioId",
+                        "decision",
+                        "version",
+                        "autorizanteId",
+                        "momento"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "constancia",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "constancia": {
+                    "perfilId": "00000000-0000-4000-8000-000000000001",
+                    "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                    "finalidad": "HISTORIAL",
+                    "decision": "ACEPTAR",
+                    "version": "1.0.0",
+                    "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                    "momento": "2026-01-10T10:02:00.000Z"
+                  },
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/autorizaciones": {
+      "get": {
+        "operationId": "consultarAutorizaciones",
+        "summary": "Consultar solo los permisos efectivos de la sesión. Sin permisos vigentes se devuelve 403.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "perfilId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "intervencion": {
+                      "type": "boolean"
+                    },
+                    "historial": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "intervencion",
+                    "historial"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "intervencion": false,
+                  "historial": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/crisis": {
+      "post": {
+        "operationId": "registrarCrisis",
+        "summary": "Registrar ABC con permiso INTERVENCION. Reutilizar Idempotency-Key con datos distintos devuelve 409.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000004"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "perfilId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                  },
+                  "antecedente": {
+                    "type": "string",
+                    "enum": [
+                      "RUIDO",
+                      "CAMBIO",
+                      "ESPERA",
+                      "OTRO"
+                    ]
+                  },
+                  "conducta": {
+                    "type": "string",
+                    "enum": [
+                      "LLANTO",
+                      "SE_CUBRE_LOS_OIDOS",
+                      "SE_ALEJA",
+                      "OTRA"
+                    ]
+                  },
+                  "consecuencia": {
+                    "type": "string",
+                    "enum": [
+                      "PAUSA",
+                      "MENOS_RUIDO",
+                      "ACOMPANAMIENTO",
+                      "OTRA"
+                    ]
+                  }
+                },
+                "required": [
+                  "perfilId",
+                  "antecedente",
+                  "conducta",
+                  "consecuencia"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "perfilId": "00000000-0000-4000-8000-000000000001",
+                "antecedente": "RUIDO",
+                "conducta": "LLANTO",
+                "consecuencia": "PAUSA"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tecnica": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "video": {
+                      "type": "string",
+                      "pattern": "^\\/api\\/v1\\/videos\\/[\\w.-]+\\.mp4$"
+                    },
+                    "guia": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "episodioId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tecnica",
+                    "video",
+                    "guia",
+                    "episodioId",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "episodioId": "00000000-0000-4000-8000-000000000002",
+                  "tecnica": "CIRCULO",
+                  "video": "/api/v1/videos/circulo.mp4",
+                  "guia": "Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere.",
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/crisis/{episodioId}/valoracion": {
+      "put": {
+        "operationId": "valorar",
+        "summary": "Valorar el episodio propio. Un episodio ausente o de otro autor en un perfil permitido devuelve 404.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "episodioId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000002"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "efectividad": {
+                    "type": "string",
+                    "enum": [
+                      "SI",
+                      "PARCIAL",
+                      "NO"
+                    ]
+                  }
+                },
+                "required": [
+                  "efectividad"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "efectividad": "PARCIAL"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "episodio": {
+                      "type": "object",
+                      "properties": {
+                        "perfilId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "antecedente": {
+                          "type": "string",
+                          "enum": [
+                            "RUIDO",
+                            "CAMBIO",
+                            "ESPERA",
+                            "OTRO"
+                          ]
+                        },
+                        "conducta": {
+                          "type": "string",
+                          "enum": [
+                            "LLANTO",
+                            "SE_CUBRE_LOS_OIDOS",
+                            "SE_ALEJA",
+                            "OTRA"
+                          ]
+                        },
+                        "consecuencia": {
+                          "type": "string",
+                          "enum": [
+                            "PAUSA",
+                            "MENOS_RUIDO",
+                            "ACOMPANAMIENTO",
+                            "OTRA"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "momento": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "tecnica": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "video": {
+                          "type": "string",
+                          "pattern": "^\\/api\\/v1\\/videos\\/[\\w.-]+\\.mp4$"
+                        },
+                        "efectividad": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "SI",
+                                "PARCIAL",
+                                "NO"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "valoradaEn": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "perfilId",
+                        "antecedente",
+                        "conducta",
+                        "consecuencia",
+                        "id",
+                        "momento",
+                        "tecnica",
+                        "video",
+                        "efectividad",
+                        "valoradaEn"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "episodio",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "episodio": {
+                    "perfilId": "00000000-0000-4000-8000-000000000001",
+                    "antecedente": "RUIDO",
+                    "conducta": "LLANTO",
+                    "consecuencia": "PAUSA",
+                    "id": "00000000-0000-4000-8000-000000000002",
+                    "momento": "2026-01-10T10:05:00.000Z",
+                    "tecnica": "CIRCULO",
+                    "video": "/api/v1/videos/circulo.mp4",
+                    "efectividad": "PARCIAL",
+                    "valoradaEn": "2026-01-10T10:08:00.000Z"
+                  },
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/historial": {
+      "get": {
+        "operationId": "historial",
+        "summary": "Titular o psicólogo con permiso HISTORIAL. Orden descendente. Por defecto limite=25 y desde=0.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9][0-9]?|100)$"
+            },
+            "example": "25"
+          },
+          {
+            "name": "desde",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,8})$"
+            },
+            "example": "0"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "episodios": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "perfilId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "antecedente": {
+                            "type": "string",
+                            "enum": [
+                              "RUIDO",
+                              "CAMBIO",
+                              "ESPERA",
+                              "OTRO"
+                            ]
+                          },
+                          "conducta": {
+                            "type": "string",
+                            "enum": [
+                              "LLANTO",
+                              "SE_CUBRE_LOS_OIDOS",
+                              "SE_ALEJA",
+                              "OTRA"
+                            ]
+                          },
+                          "consecuencia": {
+                            "type": "string",
+                            "enum": [
+                              "PAUSA",
+                              "MENOS_RUIDO",
+                              "ACOMPANAMIENTO",
+                              "OTRA"
+                            ]
+                          },
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "momento": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "tecnica": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "video": {
+                            "type": "string",
+                            "pattern": "^\\/api\\/v1\\/videos\\/[\\w.-]+\\.mp4$"
+                          },
+                          "efectividad": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "SI",
+                                  "PARCIAL",
+                                  "NO"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "valoradaEn": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "perfilId",
+                          "antecedente",
+                          "conducta",
+                          "consecuencia",
+                          "id",
+                          "momento",
+                          "tecnica",
+                          "video",
+                          "efectividad",
+                          "valoradaEn"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "limite": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100
+                    },
+                    "desde": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "episodios",
+                    "limite",
+                    "desde",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "episodios": [
+                    {
+                      "perfilId": "00000000-0000-4000-8000-000000000001",
+                      "antecedente": "RUIDO",
+                      "conducta": "LLANTO",
+                      "consecuencia": "PAUSA",
+                      "id": "00000000-0000-4000-8000-000000000002",
+                      "momento": "2026-01-10T10:05:00.000Z",
+                      "tecnica": "CIRCULO",
+                      "video": "/api/v1/videos/circulo.mp4",
+                      "efectividad": "PARCIAL",
+                      "valoradaEn": "2026-01-10T10:08:00.000Z"
+                    }
+                  ],
+                  "limite": 25,
+                  "desde": 0,
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/catalogo": {
+      "get": {
+        "operationId": "catalogoPerfil",
+        "summary": "Consultar el orden de técnicas con permiso INTERVENCION",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "recursos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tecnica": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "video": {
+                            "type": "string",
+                            "pattern": "^\\/api\\/v1\\/videos\\/[\\w.-]+\\.mp4$"
+                          },
+                          "guia": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "tecnica",
+                          "video",
+                          "guia"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "recursos",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "recursos": [
+                    {
+                      "tecnica": "CIRCULO",
+                      "video": "/api/v1/videos/circulo.mp4",
+                      "guia": "Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere."
+                    }
+                  ],
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/catalogo": {
+      "get": {
+        "operationId": "catalogo",
+        "summary": "Ayuda local sin registro",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "recursos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tecnica": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "video": {
+                            "type": "string",
+                            "pattern": "^\\/api\\/v1\\/videos\\/[\\w.-]+\\.mp4$"
+                          },
+                          "guia": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "tecnica",
+                          "video",
+                          "guia"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "recursos",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "recursos": [
+                    {
+                      "tecnica": "CIRCULO",
+                      "video": "/api/v1/videos/circulo.mp4",
+                      "guia": "Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere."
+                    }
+                  ],
+                  "aviso": {
+                    "version": "1.0.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios.",
+                      "HISTORIAL": "Permitir al psicólogo elegido consultar el historial y las valoraciones."
+                    },
+                    "acceso": "La familia titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/videos/{clave}": {
+      "get": {
+        "operationId": "videoLocal",
+        "summary": "Reproducir video local",
+        "security": [],
+        "parameters": [
+          {
+            "name": "clave",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "circulo.mp4"
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "bytes=0-23"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MP4 local",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "MP4 local",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "416": {
+            "$ref": "#/components/responses/Error416"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    }
+  }
+}

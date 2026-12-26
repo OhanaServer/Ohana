@@ -20,7 +20,7 @@ export const consentimiento = z.strictObject({
   perfilId: uuid, finalidad: z.enum(finalidades), destinatarioId: uuid,
   decision: z.enum(decisiones), version,
 });
-export const consultaConsentimientos = z.strictObject({ perfilId: uuid });
+export const consultaPerfil = z.strictObject({ perfilId: uuid });
 export const seleccion = z.strictObject({
   perfilId: uuid,
   antecedente: z.enum(antecedentes),
@@ -32,11 +32,3 @@ export const pagina = z.strictObject({
   limite: z.string().regex(/^([1-9][0-9]?|100)$/).optional(),
   desde: z.string().regex(/^(0|[1-9][0-9]{0,8})$/).optional(),
 });
-
-export type Registro = z.infer<typeof registro>;
-export type Login = z.infer<typeof login>;
-export type NuevoPerfil = z.infer<typeof nuevoPerfil>;
-export type CambioPerfil = z.infer<typeof perfil>;
-export type Decision = z.infer<typeof consentimiento>;
-export type Seleccion = z.infer<typeof seleccion>;
-export type Pagina = z.infer<typeof pagina>;

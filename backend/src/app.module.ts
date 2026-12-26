@@ -1,7 +1,8 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { CrisisController } from './controllers/crisis.controller';
-import { ErroresHttp, SesionGuard } from './controllers/http';
+import { ErroresHttp } from './controllers/errores';
+import { SesionGuard } from './controllers/http';
 import { IdentidadController } from './controllers/identidad.controller';
 import { PerfilesController } from './controllers/perfiles.controller';
 import { OpenApiController } from './controllers/openapi.controller';

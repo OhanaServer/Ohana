@@ -1,6 +1,6 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
-import type { CambioPerfil, Decision, NuevoPerfil } from '../dtos/requests';
-import type { Adulto, Consentimiento, Finalidad, Perfil } from '../entities/domain';
+import { Inject, Injectable } from '@nestjs/common';
+import { ErrorDominio } from '../entities/errores';
+import type { Adulto, CambioPerfil, Consentimiento, Decision, Finalidad, NuevoPerfil, Perfil } from '../entities/domain';
 import { TRANSACCIONES, type CrisisRepository, type PerfilesRepository, type Transacciones } from '../ports/output';
 
 export const aviso = {
@@ -40,11 +40,11 @@ export function permite(adulto: Adulto, perfil: Perfil, uso: Uso, ultimas: Conse
 }
 
 function validarPerfil(datos: CambioPerfil) {
-  if (!Number.isInteger(datos.edad) || datos.edad < 3 || datos.edad > 8) throw new BadRequestException();
+  if (!Number.isInteger(datos.edad) || datos.edad < 3 || datos.edad > 8) throw new ErrorDominio('datos');
 }
 
 function validarVersion(version: string) {
-  if (version !== aviso.version) throw new ConflictException();
+  if (version !== aviso.version) throw new ErrorDominio('conflicto');
 }
 
 @Injectable()
@@ -52,7 +52,7 @@ export class PerfilesService {
   constructor(@Inject(TRANSACCIONES) private readonly db: Transacciones) {}
 
   listar(adulto: Adulto) {
-    if (adulto.rol !== 'FAMILIA') throw new ForbiddenException();
+    if (adulto.rol !== 'FAMILIA') throw new ErrorDominio('permiso');
     return this.db.ejecutar(async ({ perfiles }) => {
       const filas = await perfiles.listar(adulto.id);
       return filas.filter(vigente).map(({ id, familiaId, alias, edad }) => ({ id, familiaId, alias, edad }));
@@ -60,7 +60,7 @@ export class PerfilesService {
   }
 
   crear(adulto: Adulto, datos: NuevoPerfil) {
-    if (adulto.rol !== 'FAMILIA') throw new ForbiddenException();
+    if (adulto.rol !== 'FAMILIA') throw new ErrorDominio('permiso');
     validarPerfil(datos);
     validarVersion(datos.consentimiento.version);
     return this.db.ejecutar(async ({ perfiles }) => {
@@ -76,7 +76,7 @@ export class PerfilesService {
   private gestionar<T>(adulto: Adulto, id: string, fn: (r: PerfilesRepository, p: Perfil) => Promise<T>) {
     return this.db.ejecutar(async ({ perfiles }) => {
       const perfil = await perfiles.bloquear(id);
-      if (!perfil || !titular(adulto, perfil)) throw new ForbiddenException();
+      if (!perfil || !titular(adulto, perfil)) throw new ErrorDominio('permiso');
       return fn(perfiles, perfil);
     });
   }
@@ -84,7 +84,7 @@ export class PerfilesService {
   consultar(adulto: Adulto, id: string) {
     return this.gestionar(adulto, id, async (repo, perfil) => {
       const ultimas = await repo.decisiones(id, [adulto.id]);
-      if (!permite(adulto, perfil, 'INTERVENCION', ultimas)) throw new ForbiddenException();
+      if (!permite(adulto, perfil, 'INTERVENCION', ultimas)) throw new ErrorDominio('permiso');
       return perfil;
     });
   }
@@ -93,7 +93,7 @@ export class PerfilesService {
     validarPerfil(datos);
     return this.gestionar(adulto, id, async (repo, perfil) => {
       const ultimas = await repo.decisiones(id, [adulto.id]);
-      if (!permite(adulto, perfil, 'INTERVENCION', ultimas)) throw new ForbiddenException();
+      if (!permite(adulto, perfil, 'INTERVENCION', ultimas)) throw new ErrorDominio('permiso');
       return repo.actualizar(id, datos.alias, datos.edad);
     });
   }
@@ -108,13 +108,25 @@ export class PerfilesService {
       validarVersion(version);
       const ultimas = await repo.decisiones(perfilId, [adulto.id, destinatarioId]);
       if (finalidad === 'REGISTRO_ABC') {
-        if (destinatarioId !== adulto.id) throw new BadRequestException();
+        if (destinatarioId !== adulto.id) throw new ErrorDominio('datos');
       } else {
         const destino = await repo.adulto(destinatarioId);
-        if (!destino || !admite(destino, finalidad)) throw new BadRequestException();
-        if (decision === 'ACEPTAR' && !permite(adulto, perfil, finalidad, ultimas)) throw new ForbiddenException();
+        if (!destino || !admite(destino, finalidad)) throw new ErrorDominio('datos');
+        if (decision === 'ACEPTAR' && !permite(adulto, perfil, finalidad, ultimas)) throw new ErrorDominio('permiso');
       }
       return repo.guardarConsentimiento({ ...datos, autorizanteId: adulto.id });
+    });
+  }
+
+  autorizaciones(adulto: Adulto, id: string) {
+    return this.db.ejecutar(async ({ perfiles }) => {
+      const perfil = await perfiles.bloquear(id);
+      if (!perfil) throw new ErrorDominio('permiso');
+      const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
+      const intervencion = permite(adulto, perfil, 'INTERVENCION', ultimas);
+      const historial = permite(adulto, perfil, 'HISTORIAL', ultimas);
+      if (!intervencion && !historial) throw new ErrorDominio('permiso');
+      return { intervencion, historial };
     });
   }
 
@@ -122,9 +134,9 @@ export class PerfilesService {
   autorizado<T>(adulto: Adulto, id: string, uso: Uso, fn: (repo: CrisisRepository) => Promise<T>) {
     return this.db.ejecutar(async ({ perfiles, crisis }) => {
       const perfil = await perfiles.bloquear(id);
-      if (!perfil) throw new ForbiddenException();
+      if (!perfil) throw new ErrorDominio('permiso');
       const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
-      if (!permite(adulto, perfil, uso, ultimas)) throw new ForbiddenException();
+      if (!permite(adulto, perfil, uso, ultimas)) throw new ErrorDominio('permiso');
       return fn(crisis);
     });
   }

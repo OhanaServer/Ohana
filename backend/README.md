@@ -1,4 +1,4 @@
-# Ohana · API v1.0.0
+# Ohana · API REST v1
 
 Backend de [OH-2](https://arquitectura5.atlassian.net/browse/OH-2) para acompañamiento educativo, con aislamiento institucional de [OH-10](https://arquitectura5.atlassian.net/browse/OH-10). El primer recorrido funciona con NestJS, PostgreSQL y dos recursos locales. Usa exclusivamente datos ficticios para las pruebas.
 
@@ -14,7 +14,9 @@ npm run build
 npm test
 ```
 
-`npm test` compila y ejecuta las tres suites. Para separarlas usa `npm run test:unit`, `npm run test:e2e` o `npm run test:rls` (solo OH-10). Las pruebas crean un clúster temporal con contraseña aleatoria y escucha local. Aplican dos veces la migración, inician Nest en otro proceso y cambian de proceso sobre el mismo PostgreSQL. Al finalizar detienen el clúster y eliminan su directorio. `initdb` requiere un usuario del sistema sin privilegios de root.
+`npm test` compila y ejecuta las cuatro suites de pruebas unitarias, ABC, instituciones con RLS y contrato OpenAPI. Para ejecutarlas por separado usa `npm run test:unit`, `npm run test:rls` o `npm run test:contract`. `npm run test:e2e` incluye ABC, instituciones y contratos.
+
+Las pruebas de integración crean clústeres temporales con contraseña aleatoria y escucha local. ABC e instituciones comprueban que las migraciones se puedan repetir. ABC también reinicia Nest sobre el mismo PostgreSQL. Al finalizar se detienen y eliminan los clústeres. `initdb` requiere un usuario del sistema sin privilegios de root.
 
 La alternativa externa requiere dos conexiones a la misma base exclusiva de pruebas. `TEST_DATABASE_URL` aprovisiona los esquemas y los datos ficticios, por lo que necesita crear esquemas y cargar datos con RLS forzada. `TEST_APP_DATABASE_URL` debe corresponder a un usuario independiente sin privilegios especiales. Las suites usan esquemas aleatorios y los eliminan al finalizar. Las comprobaciones de aislamiento y la API utilizan la conexión restringida. El servidor temporal automático incluye ambos usuarios.
 
@@ -54,6 +56,16 @@ La migración es explícita, transaccional y repetible. Mantén `migrations/` y 
 - La API solo consulta y cierra la sesión correspondiente a la huella recibida. La depuración de sesiones vencidas queda a cargo del operador de mantenimiento con permisos administrativos. El inicio de sesión ya no ejecuta una limpieza global.
 - Las pruebas G1 a G4 verifican el esquema, el aislamiento en ambos sentidos, el control de pautas y expedientes y la continuidad ABC. También se comprueban el rollback ante un fallo, la actualización de una base histórica y dos instancias HTTP sobre la misma base.
 
+## Publicar y verificar el contrato de OH-11
+
+La entrega v2.0.0 conserva el prefijo `/api/v1`. El [documento versionado](contracts/openapi.v1.json) y `GET /api/v1/openapi.json` publican la misma especificación OpenAPI 3.1 con ejemplos ficticios. La versión del aviso de consentimiento se consulta en `GET /api/v1/avisos` y evoluciona por separado.
+
+Desde `backend/`, ejecuta `npm run test:contract`. La prueba compara el documento HTTP con el archivo, valida su estructura con Swagger Parser, comprueba rutas, métodos y autenticación contra NestJS, y valida los ejemplos y respuestas HTTP con Ajv y PostgreSQL temporal. Verifica también errores de sesión, permisos, entrada y recursos ausentes, incluida la ocultación de fallos SQL.
+
+Para publicar una ampliación compatible, modifica los DTO y la definición en `src/openapi/`, añade la prueba HTTP y ejecuta `npm run openapi:export`. Revisa el diferencial del JSON y vuelve a ejecutar las pruebas. El chequeo nunca regenera su propia referencia.
+
+El job `api` de `CI Ohana` ejecuta las pruebas con PostgreSQL 16 y una cuenta `ohana_app` sin privilegios de propietario ni BYPASSRLS. Para comprobar la compatibilidad, recupera el JSON de la base del PR cuando ya existe. `OPENAPI_BASE` permite repetir esa comparación localmente con la ruta a una copia previa. Se admiten operaciones nuevas y cambios de ejemplos. Las firmas de las operaciones ya publicadas quedan protegidas, incluidos parámetros, cuerpos, seguridad y respuestas. Conserva v1 y publica los cambios incompatibles con una versión de ruta independiente.
+
 ## Contrato de integración
 
 Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, sin campos extra. En las rutas protegidas usa `Authorization: Bearer <token>`. Los identificadores son UUID v4. Las respuestas de error tienen exclusivamente `code`, `message` y `traceId`.
@@ -68,6 +80,7 @@ Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, 
 | GET, PUT /ninos/{id} | La familia titular consulta o actualiza alias y edad |
 | GET /consentimientos?perfilId={id} | Historial de decisiones para la familia titular, incluso después del retiro |
 | POST /consentimientos | La familia titular registra ACEPTAR, RECHAZAR o RETIRAR por destinatario y finalidad |
+| GET /autorizaciones?perfilId={id} | Devuelve únicamente los permisos efectivos `intervencion` e `historial` de la sesión. Sin permiso vigente devuelve 403. Cada operación vuelve a verificar el acceso. |
 | GET /catalogo · GET /videos/{clave} | Ayuda pública y MP4 locales, con rangos de bytes |
 | GET /ninos/{id}/catalogo | Orden personalizado para quien puede intervenir |
 | POST /crisis | Registra las tres selecciones y devuelve episodioId, tecnica, video, guia y aviso |
@@ -120,4 +133,4 @@ Los MP4 sintéticos originales duran ocho segundos, sin audio ni datos personale
 
 ## Límites de esta entrega
 
-Las cuentas declaran su rol y la familia crea y administra sus perfiles. La acreditación profesional, representación legal y verificación del correo quedan pendientes para producción. La edad se registra en años cumplidos y la actualiza la familia. Se usa scrypt para las claves y se persiste solo la huella del token de sesión. El despliegue público requiere revisar controles operativos, límites de solicitudes, transporte seguro, conservación, borrado y canales de derechos. El aviso de ejemplo y los controles de privacidad no acreditan cumplimiento jurídico de la LOPDP.
+La familia crea y administra sus perfiles. Las cuentas profesionales requieren aprovisionamiento por el operador autorizado. La acreditación profesional, representación legal y verificación del correo quedan pendientes para producción. La edad se registra en años cumplidos y la actualiza la familia. Se usa scrypt para las claves y se persiste solo la huella del token de sesión. El despliegue público requiere revisar controles operativos, límites de solicitudes, transporte seguro, conservación, borrado y canales de derechos. El aviso de ejemplo y los controles de privacidad no acreditan cumplimiento jurídico de la LOPDP.

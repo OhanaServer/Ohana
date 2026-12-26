@@ -1,6 +1,7 @@
-import { ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { ErrorDominio } from '../entities/errores';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import type { Login, Registro } from '../dtos/requests';
+import type { Alta, Credenciales } from '../entities/domain';
 import { IDENTIDAD, type IdentidadRepository } from '../ports/output';
 
 function derivar(clave: string, sal: string) {
@@ -18,20 +19,20 @@ function huella(token: string) {
 export class IdentidadService {
   constructor(@Inject(IDENTIDAD) private readonly repo: IdentidadRepository) {}
 
-  async registrar({ correo, clave, rol }: Registro) {
+  async registrar({ correo, clave, rol }: Alta) {
     const sal = randomBytes(16).toString('hex');
     const hash = (await derivar(clave, sal)).toString('hex');
     const adulto = await this.repo.registrar(correo, `${sal}:${hash}`, rol);
-    if (!adulto) throw new ConflictException();
+    if (!adulto) throw new ErrorDominio('conflicto');
     return adulto;
   }
 
-  async iniciar({ correo, clave }: Login) {
+  async iniciar({ correo, clave }: Credenciales) {
     const cuenta = await this.repo.buscar(correo);
     const [sal, hash] = cuenta?.clave.split(':') ?? [];
     const prueba = await derivar(clave, sal ?? randomBytes(16).toString('hex'));
     if (!cuenta || !hash || !timingSafeEqual(prueba, Buffer.from(hash, 'hex'))) {
-      throw new UnauthorizedException();
+      throw new ErrorDominio('sesion');
     }
     const token = randomBytes(32).toString('base64url');
     const vence = new Date(Date.now() + 8 * 3600_000);
@@ -41,7 +42,7 @@ export class IdentidadService {
 
   async autenticar(token: string) {
     const adulto = await this.repo.autenticar(huella(token));
-    if (!adulto) throw new UnauthorizedException();
+    if (!adulto) throw new ErrorDominio('sesion');
     return adulto;
   }
 
