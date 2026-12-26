@@ -28,7 +28,7 @@
   --e1: 0.25rem; --e2: 0.5rem; --e3: 0.75rem; --e4: 1rem;
   --e5: 1.5rem; --e6: 2rem; --e7: 3rem;
   --radio: 0.75rem; --radio-tarjeta: 1.25rem;
-  --toque: 2.75rem; /* 44 px */ --toque-grande: 3.5rem; /* 56 px */
+  --toque: max(44px, 2.75rem); /* nunca menos de 44 px */ --toque-grande: 3.5rem; /* 56 px */
 }
 :root[data-calma="si"] {
   --fondo: #EFEDE7;

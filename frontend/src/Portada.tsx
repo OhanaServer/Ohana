@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { BarraAjustes } from './componentes/BarraAjustes'
 import { Icono } from './componentes/Icono'
 import crisis from './imagenes/crisis.webp'
@@ -38,14 +38,42 @@ const PRIVACIDAD = [
   ['Nunca se graba a un niño', 'Solo se escucha la voz del adulto y el audio se borra apenas se transcribe.'],
   ['Bóveda con doble verificación', 'Los informes clínicos solo los abre el equipo de Inclusión, con un código extra.'],
   ['La familia decide', 'Ve quién revisó los datos de su hijo y puede quitar el acceso cuando quiera.'],
-  // TODO: confirmar en Figma el final de esta frase.
   ['Nada sale sin firma', 'Lo que propone Ohana es un borrador hasta que un profesional lo revisa y lo firma.'],
 ]
 
+type Seccion = 'cabecera' | 'inicio' | 'accesos' | 'pasos'
+type Pendiente = { seccion: Seccion; pantalla: string; boton: HTMLButtonElement }
+
+/** Aviso dentro de la sección del botón pulsado. El role="status" está siempre para que el lector de pantalla lo anuncie. */
+function Aviso({ seccion, aviso, onCerrar }: { seccion: Seccion; aviso: Pendiente | null; onCerrar: () => void }) {
+  const caja = useRef<HTMLDivElement>(null)
+  const visible = aviso?.seccion === seccion ? aviso : null
+
+  useEffect(() => {
+    if (visible) caja.current?.scrollIntoView({ block: 'nearest' })
+  }, [visible])
+
+  return (
+    <div ref={caja} className="aviso" role="status">
+      {visible && (
+        <p>
+          <span>“{visible.pantalla}” todavía no está hecha.</span>
+          <button className="enlace" onClick={onCerrar}>Cerrar</button>
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function Portada() {
   // TODO (OH-15): cambiar estos avisos por la navegación real cuando existan las pantallas.
-  const [aviso, setAviso] = useState('')
-  const pendiente = (pantalla: string) => () => setAviso(`“${pantalla}” todavía no está hecha.`)
+  const [aviso, setAviso] = useState<Pendiente | null>(null)
+  const pendiente = (seccion: Seccion, pantalla: string) => (e: MouseEvent<HTMLButtonElement>) =>
+    setAviso({ seccion, pantalla, boton: e.currentTarget })
+  const cerrar = () => {
+    aviso?.boton.focus()
+    setAviso(null)
+  }
 
   return (
     <>
@@ -59,9 +87,10 @@ export function Portada() {
             <a href="#como-funciona">Cómo funciona</a>
             <a href="#privacidad">Privacidad</a>
             <a href="#accesos">Para familias</a>
-            <button className="boton secundario" onClick={pendiente('Iniciar sesión')}>Iniciar sesión</button>
+            <button className="boton secundario" onClick={pendiente('cabecera', 'Iniciar sesión')}>Iniciar sesión</button>
           </nav>
         </div>
+        <div className="ancho"><Aviso seccion="cabecera" aviso={aviso} onCerrar={cerrar} /></div>
       </header>
 
       <main id="contenido">
@@ -72,9 +101,10 @@ export function Portada() {
               <h1>Cada estudiante, acompañado <span>a su ritmo.</span></h1>
               <p>Ohana conecta al docente, al equipo de Inclusión y a la familia para acompañar las crisis en el aula y el seguimiento de cada niña y niño, sin grabarlos nunca.</p>
               <div className="botones">
-                <button className="boton" onClick={pendiente('Entrar a Ohana')}>Entrar a Ohana</button>
+                <button className="boton" onClick={pendiente('inicio', 'Entrar a Ohana')}>Entrar a Ohana</button>
                 <a className="boton secundario" href="#como-funciona">Ver cómo funciona</a>
               </div>
+              <Aviso seccion="inicio" aviso={aviso} onCerrar={cerrar} />
             </div>
             <img className="lobo" src={lobo} width="920" height="788" alt="Un lobo sonriente leyendo un libro en el campo" />
           </div>
@@ -84,17 +114,18 @@ export function Portada() {
           <div className="ancho">
             <div className="titulo-fila">
               <h2>Accesos rápidos</h2>
-              <button className="enlace" onClick={pendiente('Espacio familiar')}>Espacio familiar <Icono nombre="flecha" /></button>
+              <button className="enlace" onClick={pendiente('accesos', 'Espacio familiar')}>Espacio familiar <Icono nombre="flecha" /></button>
             </div>
             <div className="accesos">
               {ACCESOS.map((a) => (
-                <button key={a.id} className={`acceso ${a.id}`} onClick={pendiente(a.titulo)}>
+                <button key={a.id} className={`acceso ${a.id}`} onClick={pendiente('accesos', a.titulo)}>
                   <span className="acceso-texto">{a.titulo}</span>
                   <span className="redondo"><Icono nombre="flecha" /></span>
                   <img src={a.imagen} alt="" />
                 </button>
               ))}
             </div>
+            <Aviso seccion="accesos" aviso={aviso} onCerrar={cerrar} />
           </div>
         </section>
 
@@ -107,10 +138,11 @@ export function Portada() {
                   <Icono nombre={p.icono} />
                   <h3>{p.titulo}</h3>
                   <p>{p.texto}</p>
-                  <button className="enlace" onClick={pendiente(p.enlace)}>{p.enlace} <Icono nombre="flecha" /></button>
+                  <button className="enlace" onClick={pendiente('pasos', p.enlace)}>{p.enlace} <Icono nombre="flecha" /></button>
                 </article>
               ))}
             </div>
+            <Aviso seccion="pasos" aviso={aviso} onCerrar={cerrar} />
           </div>
         </section>
 
@@ -130,13 +162,11 @@ export function Portada() {
       </main>
 
       <footer>
-        <p className="ancho">Ohana ofrece orientación educativa y apoyo visual. No realiza diagnósticos ni sustituye una evaluación profesional.</p>
-        <p className="ancho">Ohana · Proyecto de la Universidad Central del Ecuador · Prototipo con datos ficticios</p>
+        <div className="ancho">
+          <p>Ohana ofrece orientación educativa y apoyo visual. No realiza diagnósticos ni sustituye una evaluación profesional.</p>
+          <p>Ohana · Proyecto de la Universidad Central del Ecuador · Prototipo con datos ficticios</p>
+        </div>
       </footer>
-
-      <div className="aviso" role="status">
-        {aviso && <p>{aviso} <button className="enlace" onClick={() => setAviso('')}>Cerrar</button></p>}
-      </div>
     </>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 
 const ESCALAS = [0.9, 1, 1.15, 1.3, 1.5, 2]
 const NORMAL = 1
@@ -23,7 +23,8 @@ export function useAjustesVisuales() {
   const [ajustes, setAjustes] = useState(leer)
   const { calma, paso } = ajustes
 
-  useEffect(() => {
+  // Antes de pintar, para que Modo Calma no parpadee al cargar.
+  useLayoutEffect(() => {
     const raiz = document.documentElement
     raiz.dataset.calma = calma ? 'si' : 'no'
     raiz.style.setProperty('--escala', String(ESCALAS[paso]))

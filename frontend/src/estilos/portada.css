@@ -97,8 +97,9 @@ h1 span { color: var(--verde-marca); }
 @media (max-width: 30rem) { .ancho { width: 90%; } }
 
 footer { padding-block: 2rem; background: var(--superficie); }
+footer p { max-width: 58ch; } /* unos 70 caracteres por línea */
 footer p + p { margin-top: var(--e2); color: var(--texto-suave); }
-.aviso { position: fixed; inset: auto 0 var(--e4); display: flex; justify-content: center; padding-inline: var(--e4); pointer-events: none; }
-.aviso p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e4); padding: var(--e2) var(--e5); border: 2px solid var(--marca); border-radius: var(--radio); background: var(--superficie); pointer-events: auto; }
+.aviso { scroll-margin-block: var(--e4); }
+.aviso p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e4); width: fit-content; margin-block: var(--e4); padding: var(--e2) min(var(--e5), 5vw); border: 2px solid var(--marca); border-radius: var(--radio); background: var(--superficie); color: var(--texto); }
 
 :root[data-calma='si'] img { filter: saturate(0.7); }
