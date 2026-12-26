@@ -17,7 +17,7 @@ async function pedir(ruta: string, opciones: RequestInit): Promise<Response> {
 function esSesion(datos: unknown): datos is Sesion {
   const s = datos as Partial<Sesion> | null
   return typeof s?.id === 'string' && typeof s.token === 'string' && s.token !== ''
-    && typeof s.vence === 'string' && ROLES.some((rol) => rol === s.rol)
+    && typeof s.vence === 'string' && !Number.isNaN(Date.parse(s.vence)) && ROLES.some((rol) => rol === s.rol)
 }
 
 /** No distingue qué dato falló ni si la cuenta existe. Nunca escribe la clave ni el token en la consola. */

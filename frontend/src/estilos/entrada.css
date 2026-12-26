@@ -46,3 +46,7 @@
 .login-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); padding: min(var(--e3), 3vw); border: 2px solid var(--alerta); border-radius: var(--radio); background: var(--alerta-fondo); color: var(--alerta); font-weight: 700; line-height: 1.4; }
 .login-error span { flex: 1 1 8rem; } /* si no cabe junto al ícono, baja y no se parte */
 .boton[aria-disabled='true'] { cursor: progress; }
+
+/* Mensaje al llegar a una pantalla */
+.mensaje { max-width: 34rem; margin-inline: auto; scroll-margin-block: var(--e4); }
+.mensaje p { margin-block: var(--e4); padding: var(--e3) min(var(--e4), 4vw); border: 2px solid var(--info); border-radius: var(--radio); background: var(--info-fondo); color: var(--info); font-weight: 700; line-height: 1.4; }

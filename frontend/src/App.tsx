@@ -27,6 +27,35 @@ export function App() {
   const anterior = useRef(pathname)
   // La sesión vive solo en memoria: al recargar o cerrar la pestaña, se pierde.
   const [sesion, setSesion] = useState<Sesion | null>(null)
+  const [vencida, setVencida] = useState(false)
+
+  useEffect(() => {
+    if (!sesion) return
+    const limite = Date.parse(sesion.vence)
+    let espera = 0
+    // Se revisa cada minuto y al volver a la pestaña, por si el equipo estuvo suspendido.
+    const revisar = () => {
+      clearTimeout(espera)
+      const falta = limite - Date.now()
+      if (falta > 0) {
+        espera = window.setTimeout(revisar, Math.min(falta, 60_000))
+        return
+      }
+      setVencida(true)
+      setSesion(null)
+    }
+    revisar()
+    document.addEventListener('visibilitychange', revisar)
+    return () => {
+      clearTimeout(espera)
+      document.removeEventListener('visibilitychange', revisar)
+    }
+  }, [sesion])
+
+  function entrar(nueva: Sesion) {
+    setVencida(false)
+    setSesion(nueva)
+  }
 
   function salir() {
     if (sesion) void cerrarSesion(sesion.token)
@@ -43,6 +72,7 @@ export function App() {
     document.title = TITULOS[pathname] ?? 'Ohana'
     // Al cargar la página el foco no se mueve; solo al cambiar de pantalla.
     if (anterior.current === pathname) return
+    if (anterior.current === '/login') setVencida(false)
     anterior.current = pathname
     const titulo = document.querySelector('h1')
     const mostrarTitulo = () => {
@@ -63,7 +93,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Portada />} />
         <Route path="/entrada" element={<Entrada />} />
-        <Route path="/login" element={sesion ? <Navigate to={RUTAS[sesion.rol]} replace /> : <Login onEntrar={setSesion} />} />
+        <Route path="/login" element={sesion ? <Navigate to={RUTAS[sesion.rol]} replace /> : <Login vencida={vencida} onEntrar={entrar} />} />
         <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
         <Route path={RUTAS.DECE_INCLUSION} element={espacio('DECE_INCLUSION')} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
