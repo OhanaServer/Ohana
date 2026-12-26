@@ -1,0 +1,41 @@
+/* Pantalla "¿Cómo entras hoy?". Todos los colores salen de tokens.css. */
+.entrada { position: relative; isolation: isolate; }
+
+/* Círculos de adorno, siempre detrás del contenido */
+.circulos { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
+.circulos span { position: absolute; aspect-ratio: 1; border-radius: 50%; }
+.circulos :nth-child(1) { width: 43vw; left: -14vw; top: -18vw; background: var(--estable-fondo); }
+.circulos :nth-child(2) { width: 17vw; right: 3vw; top: 6vw; background: var(--atencion-fondo); }
+.circulos :nth-child(3) { width: 11vw; left: 8vw; bottom: 3vw; background: var(--alerta-fondo); }
+.circulos :nth-child(4) { width: 46vw; right: -16vw; bottom: -16vw; background: var(--info-fondo); }
+
+.entrada-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e3) var(--e5); padding-block: var(--e6); }
+.entrada-cabecera .logo { margin-right: auto; line-height: 1.2; }
+.logo small { display: block; color: var(--texto-suave); font-size: 1rem; font-weight: 400; }
+.institucion { display: inline-flex; align-items: center; gap: var(--e2); padding: var(--e2) var(--e4); border: 1px solid var(--borde-control); border-radius: 1.5rem; background: var(--superficie); color: var(--marca); font-size: 1rem; font-weight: 700; }
+
+.entrada-contenido { padding-block: var(--e5) var(--e7); text-align: center; }
+.entrada-contenido .etiqueta { display: inline-flex; align-items: center; gap: var(--e2); border-radius: 1.5rem; }
+.entrada-contenido h1 { max-width: none; margin: var(--e4) auto; color: var(--texto); }
+.entrada-texto { max-width: 34rem; margin-inline: auto; color: var(--texto-suave); }
+
+.roles { container-type: inline-size; margin-top: var(--e6); text-align: left; }
+.roles ul { display: grid; gap: var(--e4); margin: 0; padding: 0; list-style: none; }
+@container (min-width: 40rem) { .roles ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.rol { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: var(--e3); padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: 1.875rem; background: var(--superficie); }
+.rol h2 { color: var(--texto); font-size: min(1.5rem, 6vw * var(--escala)); }
+.rol p { color: var(--texto-suave); line-height: 1.4; }
+.rol-icono { display: grid; place-items: center; width: 3.5rem; height: 3.5rem; border-radius: 1.125rem; }
+.rol-icono .icono { width: 1.75rem; height: 1.75rem; }
+/* Toda la tarjeta se puede pulsar */
+.rol .enlace { margin-top: auto; }
+.rol .enlace::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.rol:hover .enlace { text-decoration: underline; }
+.docente .rol-icono { background: var(--info-fondo); }
+.docente .rol-icono, .docente .enlace { color: var(--info); }
+.inclusion .rol-icono { background: var(--estable-fondo); }
+.inclusion .rol-icono, .inclusion .enlace { color: var(--estable); }
+.familia .rol-icono { background: var(--alerta-fondo); }
+.familia .rol-icono, .familia .enlace { color: var(--alerta); }
+
+.lopdp { display: flex; align-items: center; justify-content: center; gap: var(--e2); margin-top: var(--e5); color: var(--texto-suave); font-size: 1rem; }

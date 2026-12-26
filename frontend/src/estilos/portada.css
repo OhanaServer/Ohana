@@ -21,7 +21,7 @@ section { padding-block: 4rem; scroll-margin-top: 1rem; }
 .boton { display: inline-flex; align-items: center; justify-content: center; min-height: 3.25rem; padding: var(--e2) 1.625rem; border: 2px solid var(--marca); border-radius: 1rem; background: var(--marca); color: var(--sobre-color); font-size: 1.0625rem; font-weight: 700; text-align: center; text-decoration: none; }
 .boton.secundario { background: var(--superficie); color: var(--marca); border-color: var(--borde-control); }
 .boton:hover { text-decoration: underline; }
-.enlace { display: inline-flex; align-items: center; gap: var(--e2); min-height: var(--toque); padding: 0; border: 0; background: none; color: var(--marca); font-weight: 700; text-align: left; }
+.enlace { display: inline-flex; align-items: center; gap: var(--e2); min-height: var(--toque); padding: 0; border: 0; background: none; color: var(--marca); font-weight: 700; text-align: left; text-decoration: none; }
 .enlace:hover { text-decoration: underline; }
 
 /* Ajustes: Modo Calma, A- y A+ */

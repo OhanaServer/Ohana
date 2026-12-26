@@ -17,7 +17,9 @@ Con `npm run dev` encendido, abre http://localhost:5173/muestra.html. Usa datos 
 
 - `src/estilos/tokens.css`: colores, letra, espacios y Modo Calma.
 - `src/estilos/portada.css`: diseño de la portada.
-- `src/Portada.tsx`: textos y secciones.
+- `src/App.tsx`: rutas (`/` y `/entrada`), título de la pestaña, foco y pie.
+- `src/Portada.tsx`: textos y secciones de la portada.
+- `src/Entrada.tsx`: pantalla "¿Cómo entras hoy?". Su diseño está en `src/estilos/entrada.css`.
 - `src/estilos/componentes.css`: diseño de los componentes para Login, DECE y Docente.
 - `src/componentes/`: Modo Calma, A−/A+, íconos, campo de texto, estado, tarjeta de estudiante y barra inferior.
 
