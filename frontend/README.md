@@ -33,9 +33,21 @@ La sesión se guarda solo en memoria. Al recargar la página hay que volver a en
 
 ## Permisos y consentimiento (OH-30)
 
-`/consentimiento` solo abre con la cuenta de familia. Los textos y la versión del aviso vienen de `GET /avisos`, y los niños de `GET /ninos`. En el modo de prueba son ficticios: Sol y Mar.
+`/consentimiento` solo abre con la cuenta de familia. Los textos y la versión del aviso vienen de `GET /avisos`, y los niños de `GET /ninos`.
 
-Por ahora es solo la pantalla: las decisiones no se guardan.
+- **Niño nuevo:** Aceptar lo crea con `POST /ninos`. Rechazar no envía nada.
+- **Retirar o volver a aceptar el permiso base:** `POST /consentimientos`.
+- **Fecha de la decisión:** `POST /ninos` no la devuelve, así que se lee con `GET /consentimientos`.
+
+En el modo de prueba los niños son ficticios (Sol y Mar) y los cambios duran hasta recargar la página. Para ver cada error, acepta el permiso de un niño nuevo con uno de estos alias:
+
+| Alias | Imita |
+| --- | --- |
+| error datos | 400 |
+| error sesion | 401 |
+| error permiso | 403 |
+| error aviso | 409, y el aviso cambia de versión |
+| error servidor | 500 |
 
 ## Sin internet
 
@@ -62,7 +74,7 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - Cambiar las imágenes de `src/imagenes/` por las originales exportadas de Figma. Las actuales son recortes de pantalla.
 - Usar el logo oficial.
 - **El equipo de Inclusión debe validar el texto de `/crisis`** antes de usarlo con familias o docentes.
-- Guardar las decisiones de `/consentimiento` y poder retirarlas (OH-30).
+- **Backend:** `GET /ninos` no devuelve a los niños con el permiso base retirado. Al salir de `/consentimiento` o recargar, la familia ya no puede volver a aceptarlo. Falta una forma de listarlos (OH-30).
 - Elegir a la persona de los permisos opcionales: la API no tiene una ruta para listar docentes ni DECE (OH-30).
 - Validar los textos del aviso y las bases legales antes de producción (OH-30).
 - Registro, voz y videos de la ayuda en crisis (OH-20).

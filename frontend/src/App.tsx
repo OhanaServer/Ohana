@@ -40,6 +40,12 @@ export function App() {
   // Página donde se cerró la sesión a mano: quien entre después no hereda lo que eligió la persona anterior.
   const [cerradaEn, setCerradaEn] = useState('')
 
+  /** La sesión venció o el servidor ya no la acepta. */
+  function terminarSesion() {
+    setVencida(true)
+    setSesion(null)
+  }
+
   useEffect(() => {
     if (!sesion) return
     const limite = Date.parse(sesion.vence)
@@ -52,8 +58,7 @@ export function App() {
         espera = window.setTimeout(revisar, Math.min(falta, 60_000))
         return
       }
-      setVencida(true)
-      setSesion(null)
+      terminarSesion()
     }
     revisar()
     document.addEventListener('visibilitychange', revisar)
@@ -96,7 +101,7 @@ export function App() {
     if (!sesion) return pedirSesion({ elegido: 'REPRESENTANTE', destino: '/consentimiento' })
     // Los otros roles van a su propio espacio, con el mensaje que lo explica.
     if (sesion.rol !== 'REPRESENTANTE') return espacio('REPRESENTANTE')
-    return <Consentimiento token={sesion.token} salir={botonSalir} />
+    return <Consentimiento sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
   useEffect(() => {
