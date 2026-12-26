@@ -53,5 +53,5 @@
 
 /* Ayuda en crisis */
 .pasos-crisis { display: grid; gap: var(--e4); max-width: 34rem; margin: var(--e5) auto 0; padding: 0; list-style: none; counter-reset: paso; text-align: left; }
-.pasos-crisis li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e4); padding: min(var(--e4), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); font-size: 1.375rem; font-weight: 700; line-height: 1.3; counter-increment: paso; }
-.pasos-crisis li::before { content: counter(paso); display: grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--marca); color: var(--sobre-color); }
+.pasos-crisis li { display: flex; align-items: center; gap: min(var(--e4), 4vw); padding: min(var(--e4), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); font-size: 1.375rem; font-weight: 700; line-height: 1.3; counter-increment: paso; }
+.pasos-crisis li::before { content: counter(paso); display: grid; place-items: center; flex: none; width: min(2.75rem, 15vw); aspect-ratio: 1; line-height: 1; border-radius: 50%; background: var(--marca); color: var(--sobre-color); }
