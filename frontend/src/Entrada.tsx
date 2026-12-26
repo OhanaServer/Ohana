@@ -9,21 +9,21 @@ const ROLES = [
     rol: 'DOCENTE',
     icono: 'casa',
     titulo: 'Soy docente',
-    texto: 'Veo a mis estudiantes, su pasaporte y tengo ayuda inmediata si alguien se desregula.',
+    texto: 'Veré la información autorizada de mis estudiantes asignados.',
   },
   {
     id: 'inclusion',
     rol: 'DECE_INCLUSION',
     icono: 'personas',
-    titulo: 'Equipo de Inclusión',
-    texto: 'Reviso registros, actualizo pasaportes y acompaño a docentes y familias. (O el DECE si no hay departamento.)',
+    titulo: 'DECE / Departamento de Inclusión',
+    texto: 'Reuniré las observaciones del aula y revisaré los apoyos antes de compartirlos.',
   },
   {
     id: 'familia',
     rol: 'REPRESENTANTE',
     icono: 'corazon',
     titulo: 'Soy familia',
-    texto: 'Veo cómo le fue a mi hijo, recibo la guía para casa y decido quién ve sus datos.',
+    texto: 'Recibiré la guía para casa y decidiré sobre los permisos de los datos.',
   },
 ] as const
 
@@ -48,7 +48,7 @@ export function Entrada() {
         </ul>
       </div>
 
-      <p className="lopdp"><Icono nombre="candado" /><span>Cada quien ve solo lo que le corresponde. Datos protegidos según la LOPDP.</span></p>
+      <p className="lopdp"><Icono nombre="candado" /><span>Cada persona entra con el rol que le da su institución. Prototipo con datos ficticios.</span></p>
     </MarcoEntrada>
   )
 }
