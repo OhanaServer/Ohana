@@ -707,6 +707,335 @@
         }
       }
     },
+    "/cursos": {
+      "get": {
+        "operationId": "listarCursos",
+        "summary": "DECE_INCLUSION · Cursos y tramos de la institución.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cursos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "nombre": {
+                            "type": "string"
+                          },
+                          "age_segment": {
+                            "type": "string",
+                            "enum": [
+                              "INFANTIL",
+                              "ADOLESCENTE"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "nombre",
+                          "age_segment"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "cursos"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "cursos": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000007",
+                      "nombre": "Inicial 2",
+                      "age_segment": "INFANTIL"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/docentes": {
+      "get": {
+        "operationId": "listarDocentes",
+        "summary": "DECE_INCLUSION · Docentes de la institución. El nombre es null si aún no se ha registrado.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "docentes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "nombre": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "nombre"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "docentes"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "docentes": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000008",
+                      "nombre": "Docente Azul"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/estudiantes": {
+      "get": {
+        "operationId": "listarEstudiantes",
+        "summary": "DECE_INCLUSION · Todos los cursos o solo el indicado. Curso ajeno o inexistente devuelve 403.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursoId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000007"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "estudiantes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "alias": {
+                            "type": "string"
+                          },
+                          "cursoId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "cursoNombre": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "alias",
+                          "cursoId",
+                          "cursoNombre"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "estudiantes"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "estudiantes": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "alias": "Sol",
+                      "cursoId": "00000000-0000-4000-8000-000000000007",
+                      "cursoNombre": "Inicial 2"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/docentes/me/estudiantes": {
+      "get": {
+        "operationId": "listarEstudiantesAsignados",
+        "summary": "DOCENTE · Estudiantes de los cursos asignados a la sesión, sin duplicar por materia. No admite parámetros.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "estudiantes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "alias": {
+                            "type": "string"
+                          },
+                          "cursoId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "cursoNombre": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "alias",
+                          "cursoId",
+                          "cursoNombre"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "estudiantes"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "estudiantes": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "alias": "Sol",
+                      "cursoId": "00000000-0000-4000-8000-000000000007",
+                      "cursoNombre": "Inicial 2"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
     "/ninos": {
       "get": {
         "operationId": "listarPerfiles",

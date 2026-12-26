@@ -6,6 +6,7 @@ import type { Adulto, ContextoAutenticado } from '../entities/domain';
 import { VIDEOS, type AlmacenamientoVideoPort, type Repositorios, type Transacciones } from '../ports/output';
 import { PgPerfiles } from './perfiles.repository';
 import { PgCrisis } from './crisis.repository';
+import { PgDirectorio } from './directorio.repository';
 
 export function conexion(connectionString = process.env.DATABASE_URL) {
   if (!connectionString) throw new Error('Configura DATABASE_URL');
@@ -75,6 +76,10 @@ export class PgTransacciones implements Transacciones {
     if (!auth || auth.institutionId !== this.db.institucion) throw new UnauthorizedException();
     const actor = { id: auth.userId, rol: auth.role };
     return conContexto(this.db.pool, { institucion: this.db.institucion, actor }, client =>
-      operacion({ perfiles: new PgPerfiles(client), crisis: new PgCrisis(client, this.videos) }));
+      operacion({
+        perfiles: new PgPerfiles(client),
+        crisis: new PgCrisis(client, this.videos),
+        directorio: new PgDirectorio(client),
+      }));
   }
 }

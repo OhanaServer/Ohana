@@ -16,6 +16,10 @@ export interface ContextoAutenticado { readonly userId: string; readonly institu
 export interface Pauta { materia: string | null; pauta: string }
 export interface Cuenta extends Adulto { clave: string }
 export interface Perfil { id: string; familiaId: string; alias: string; edad: number }
+export const tramos = ['INFANTIL', 'ADOLESCENTE'] as const;
+export interface Curso { id: string; nombre: string; age_segment: typeof tramos[number] }
+export interface Docente { id: string; nombre: string | null }
+export interface Estudiante { id: string; alias: string; cursoId: string; cursoNombre: string }
 export interface Consentimiento {
   perfilId: string;
   autorizanteId: string;
