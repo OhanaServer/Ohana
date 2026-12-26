@@ -22,6 +22,7 @@ export function Espacio({ rol, salir }: { rol: Rol; salir: ReactNode }) {
       <h1 tabIndex={-1}>{titulo}</h1>
       <Mensaje texto={otro ? `Tu cuenta es ${cuenta}, por eso abrimos el ${titulo}.` : null} />
       <p className="entrada-texto">{texto} Esta página es provisional.</p>
+      {rol === 'REPRESENTANTE' && <p className="espacio-accion"><Link className="boton" to="/consentimiento">Ver los permisos</Link></p>}
     </MarcoEntrada>
   )
 }
