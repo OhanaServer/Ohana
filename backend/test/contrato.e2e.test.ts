@@ -41,12 +41,12 @@ async function registrar() {
   return cuenta.parse(await api.enviar('POST', '/auth/login', 200, { body: login }));
 }
 
-async function aprovisionar(rol: 'REPRESENTANTE' | 'DOCENTE' | 'DECE_INCLUSION') {
+async function aprovisionar(rol: 'REPRESENTANTE' | 'DOCENTE' | 'DECE_INCLUSION', cliente = api) {
   const login = { correo: randomUUID() + '@example.test', clave: randomUUID() };
-  const alta = await api.enviar('POST', '/auth/registro', 201, { body: { ...login, rol: 'FAMILIA' } });
+  const alta = await cliente.enviar('POST', '/auth/registro', 201, { body: { ...login, rol: 'FAMILIA' } });
   const { id } = z.object({ id: z.uuid() }).parse(alta);
   await admin.query('UPDATE users SET role=$1 WHERE id=$2', [rol, id]);
-  const resultado = await api.enviar('POST', '/auth/institucional', 200, { body: login });
+  const resultado = await cliente.enviar('POST', '/auth/institucional', 200, { body: login });
   return cuenta.extend({ id: z.literal(id), rol: z.literal(rol) }).parse(resultado);
 }
 
@@ -131,6 +131,10 @@ void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas 
   const id = await crearPerfil();
   await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
   await api.enviar('GET', pautas, 200, { path: { id }, token: docente.token });
+  for (const ruta of ['/cursos', '/docentes', '/estudiantes']) {
+    await api.enviar('GET', ruta, 200, { token: dece.token });
+  }
+  await api.enviar('GET', '/docentes/me/estudiantes', 200, { token: docente.token });
   api.verificarCobertura();
 });
 
@@ -341,4 +345,93 @@ void test('OH-12 G3 | decisiones versionadas, retiro inmediato con el mismo JWT 
   await api.enviar('GET', '/avisos', 200);
   await api.enviar('GET', '/catalogo', 200);
   await api.enviar('GET', '/videos/{clave}', 200, { path: { clave: 'circulo.mp4' } });
+});
+
+void test('OH-76 | directorio escolar con dos instituciones en la misma base', async t => {
+  const institucion = randomUUID();
+  await admin.query("INSERT INTO institutions (id,name) VALUES ($1,'Directorio de prueba')", [institucion]);
+  const anterior = process.env.OHANA_INSTITUTION_ID;
+  t.after(() => { process.env.OHANA_INSTITUTION_ID = anterior; });
+  process.env.OHANA_INSTITUTION_ID = institucion;
+  const segunda = await iniciar(0);
+  t.after(() => segunda.close());
+  const url = await segunda.getUrl();
+  const cliente = new ClienteContrato(url, api.spec);
+  const inclusion = await aprovisionar('DECE_INCLUSION', cliente);
+  const profesor = await aprovisionar('DOCENTE', cliente);
+  const titular = await aprovisionar('REPRESENTANTE', cliente);
+  const otro = randomUUID();
+  const inicial = { id: randomUUID(), nombre: 'Inicial 2', age_segment: 'INFANTIL' };
+  const superior = { id: randomUUID(), nombre: 'Superior', age_segment: 'ADOLESCENTE' };
+  const vacio = { id: randomUUID(), nombre: 'Tercero', age_segment: 'INFANTIL' };
+  for (const curso of [inicial, superior, vacio]) {
+    await admin.query('INSERT INTO courses (institution_id,id,name,age_segment) VALUES ($1,$2,$3,$4)',
+      [institucion, curso.id, curso.nombre, curso.age_segment]);
+  }
+  await admin.query("UPDATE users SET display_name='Docente Azul' WHERE id=$1", [profesor.id]);
+  await admin.query(`INSERT INTO users (institution_id,id,role,correo,clave)
+    VALUES ($1,$2,'DOCENTE','otro@example.test','ficticia')`, [institucion, otro]);
+  const sol = { id: randomUUID(), alias: 'Sol', cursoId: inicial.id, cursoNombre: inicial.nombre };
+  const luna = { id: randomUUID(), alias: 'Luna', cursoId: superior.id, cursoNombre: superior.nombre };
+  await admin.query(`INSERT INTO students (institution_id,familia_id,id,course_id,alias,edad)
+    VALUES ($1,$2,$3,$4,'Sol',4), ($1,$2,$5,$6,'Luna',14)`,
+  [institucion, titular.id, sol.id, inicial.id, luna.id, superior.id]);
+  await admin.query(`INSERT INTO clinical_records (institution_id,student_id,notes)
+    VALUES ($1,$2,'Nota privada sintética')`, [institucion, sol.id]);
+  await admin.query(`INSERT INTO teacher_assignments (institution_id,teacher_id,course_id,subject)
+    VALUES ($1,$2,$3,'Arte'), ($1,$2,$3,'Lengua'), ($1,$4,$5,'Arte')`,
+  [institucion, profesor.id, inicial.id, otro, superior.id]);
+  const asignados = '/docentes/me/estudiantes';
+  const token = inclusion.token;
+
+  await t.test('G1 | DECE solo ve su institución, con filtro opcional y curso vacío', async () => {
+    assert.deepEqual(await cliente.enviar('GET', '/cursos', 200, { token }), { cursos: [inicial, superior, vacio] });
+    assert.deepEqual(await cliente.enviar('GET', '/docentes', 200, { token }), {
+      docentes: [{ id: profesor.id, nombre: 'Docente Azul' }, { id: otro, nombre: null }],
+    });
+    const listar = (cursoId?: string) => cliente.enviar('GET', '/estudiantes', 200,
+      { token, query: cursoId ? { cursoId } : {} });
+    assert.deepEqual(await listar(), { estudiantes: [luna, sol] });
+    assert.deepEqual(await listar(inicial.id), { estudiantes: [sol] });
+    assert.deepEqual(await listar(vacio.id), { estudiantes: [] });
+  });
+
+  await t.test('G2 | DOCENTE sin datos clínicos, duplicados ni asignaciones ajenas o revocadas', async () => {
+    const sesion = { token: profesor.token };
+    const listar = () => cliente.enviar('GET', asignados, 200, sesion);
+    assert.deepEqual(await listar(), { estudiantes: [sol] });
+    await cliente.enviar('GET', asignados, 400, { ...sesion, query: { docenteId: otro } });
+    await admin.query(`INSERT INTO teacher_assignments (institution_id,teacher_id,course_id,subject)
+      VALUES ($1,$2,$3,'Música')`, [institucion, profesor.id, superior.id]);
+    assert.deepEqual(await listar(), { estudiantes: [luna, sol] });
+    await admin.query('DELETE FROM teacher_assignments WHERE institution_id=$1 AND teacher_id=$2',
+      [institucion, profesor.id]);
+    assert.deepEqual(await listar(), { estudiantes: [] });
+  });
+
+  await t.test('G3 | errores uniformes ante JWT ausente o ajeno, rol, curso y parámetros no permitidos', async () => {
+    for (const ruta of ['/cursos', '/docentes', '/estudiantes', asignados]) {
+      await cliente.enviar('GET', ruta, 401);
+      await cliente.enviar('GET', ruta, 401, { token: ruta === asignados ? docente.token : dece.token });
+      await cliente.enviar('GET', ruta, 403, { token: titular.token });
+      await cliente.enviar('GET', ruta, 403, { token: ruta === asignados ? inclusion.token : profesor.token });
+      await cliente.enviar('GET', ruta, 400, {
+        token: ruta === asignados ? profesor.token : token, query: { institutionId: app.get(Database).institucion },
+      });
+    }
+    for (const cursoId of [inicial.id, randomUUID()]) {
+      await api.enviar('GET', '/estudiantes', 403, { token: dece.token, query: { cursoId } });
+    }
+    for (const cursoId of ['', 'dato-privado']) {
+      await cliente.enviar('GET', '/estudiantes', 400, { token, query: { cursoId } });
+    }
+    const repetido = await fetch(url + '/api/v1/estudiantes?cursoId=' + inicial.id + '&cursoId=' + superior.id,
+      { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(repetido.status, 400);
+    assert.equal(error.parse(await repetido.json()).message, 'Revisa los datos enviados.');
+    const inexistente = await fetch(url + '/api/v1/docentes/' + otro + '/estudiantes',
+      { headers: { Authorization: 'Bearer ' + profesor.token } });
+    assert.equal(inexistente.status, 404);
+    assert.equal(error.parse(await inexistente.json()).message, 'Recurso no disponible.');
+  });
 });

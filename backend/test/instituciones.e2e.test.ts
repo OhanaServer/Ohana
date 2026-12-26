@@ -97,8 +97,9 @@ after(async () => {
 void test('OH-10 G1 | migraciones repetibles, siete tablas, claves compuestas y asignaciones N:M únicas', async () => {
   const registro = await admin.query<{ archivo: string; revision: number }>(
     'SELECT archivo,revision FROM migraciones ORDER BY archivo');
-  assert.deepEqual(registro.rows.map(r => r.archivo), ['001_core.sql','002_institutions.sql','003_rls.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3]);
+  assert.deepEqual(registro.rows.map(r => r.archivo),
+    ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql']);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -154,6 +155,24 @@ void test('OH-10 G2 | RLS aísla lecturas y escrituras en ambas direcciones y li
       assert.equal((await sql.query("UPDATE students SET alias='Otro' WHERE id=$1", [otra.estudiante])).rowCount, 0);
       assert.equal((await new PgPerfiles(sql).bloquear(otra.estudiante)), undefined);
     });
+  }
+});
+
+void test('OH-76 RLS | solo DECE de la institución ve la proyección de docentes, sin abrir users', async () => {
+  for (const [local, otra] of [[a, b], [b, a]] as const) {
+    await sesion(local, local.dece, async sql => {
+      const directorio = await sql.query<{ id: string }>('SELECT * FROM directory_teachers');
+      assert.deepEqual(directorio.fields.map(f => f.name), ['id', 'display_name']);
+      assert.deepEqual(directorio.rows.map(r => r.id).sort(), [local.docente.id, local.sinCurso.id].sort());
+      assert.equal((await sql.query("SELECT correo,clave FROM users WHERE role='DOCENTE'")).rowCount, 0);
+    });
+    for (const actor of [local.docente, local.familia, local.externo, otra.dece,
+      { ...local.docente, rol: 'DECE_INCLUSION' as const }]) {
+      await sesion(local, actor, async sql => {
+        assert.equal((await sql.query('SELECT * FROM directory_teachers')).rowCount, 0);
+      });
+    }
+    assert.equal((await app.query('SELECT * FROM directory_teachers')).rowCount, 0);
   }
 });
 

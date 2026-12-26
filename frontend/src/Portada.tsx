@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
-import { BarraAjustes } from './componentes/BarraAjustes'
+import { Link } from 'react-router'
 import { Icono } from './componentes/Icono'
 import crisis from './imagenes/crisis.webp'
 import historial from './imagenes/historial.webp'
 import lobo from './imagenes/lobo.webp'
 import logo from './imagenes/logo.webp'
 import videos from './imagenes/videos.webp'
+import type { Viaje } from './viaje'
 
 const ACCESOS = [
-  { id: 'crisis', titulo: 'Estoy en una crisis', imagen: crisis, proximamente: false },
-  { id: 'videos', titulo: 'Videos y juego para mi niño', imagen: videos, proximamente: true },
-  { id: 'historial', titulo: 'Historial y pasaporte QR', imagen: historial, proximamente: true },
+  { id: 'crisis', ruta: '/crisis', titulo: 'Estoy en una crisis', imagen: crisis, proximamente: false },
+  { id: 'videos', ruta: '/recursos', titulo: 'Videos y juego para mi niño', imagen: videos, proximamente: true },
+  { id: 'historial', ruta: '/historial', titulo: 'Historial y pasaporte QR', imagen: historial, proximamente: true },
 ]
 
 const PASOS = [
@@ -19,18 +19,21 @@ const PASOS = [
     titulo: 'Durante una crisis',
     texto: 'El docente marcará 3 toques visuales: qué pasó antes, qué hizo el estudiante y qué pasó después. Los recursos de calma estarán siempre a la mano.',
     enlace: 'Probar modo crisis',
+    ruta: '/crisis',
   },
   {
     icono: 'libro',
     titulo: 'En el aula',
     texto: 'El docente verá solo la información pedagógica autorizada de sus estudiantes asignados y registrará lo que observa.',
     enlace: 'Ver vista docente',
+    ruta: '/docente',
   },
   {
     icono: 'personas',
     titulo: 'En el DECE / Departamento de Inclusión',
     texto: 'Reunirá en un solo lugar las observaciones del aula y los informes externos, para reducir el trabajo administrativo. Ayudará a preparar pautas, reportes y borradores de apoyo para el DIAC. Una persona siempre los revisará y validará antes de usarlos o compartirlos.',
     enlace: 'Ver vista Inclusión',
+    ruta: '/inclusion',
   },
 ] as const
 
@@ -38,6 +41,8 @@ const DISPONIBLE = [
   'Portada para celular, tableta y computadora',
   'Modo Calma',
   'Tamaño de texto del 90 % al 200 %',
+  'Inicio de sesión por rol',
+  'Guía de ayuda en crisis',
 ]
 
 const PREVISTO = [
@@ -55,45 +60,17 @@ const PRIVACIDAD = [
   ['Revisión humana obligatoria', 'Las propuestas son borradores orientativos. Una persona debe revisarlas y validarlas antes de usarlas o compartirlas.'],
 ]
 
-type Seccion = 'cabecera' | 'inicio' | 'accesos' | 'pasos'
-type Pendiente = { seccion: Seccion; pantalla: string; boton: HTMLButtonElement }
-
-/** Aviso dentro de la sección del botón pulsado. El role="status" está siempre para que el lector de pantalla lo anuncie. */
-function Aviso({ seccion, aviso, onCerrar }: { seccion: Seccion; aviso: Pendiente | null; onCerrar: () => void }) {
-  const caja = useRef<HTMLDivElement>(null)
-  const visible = aviso?.seccion === seccion ? aviso : null
-
-  useEffect(() => {
-    if (visible) caja.current?.scrollIntoView({ block: 'nearest' })
-  }, [visible])
-
-  return (
-    <div ref={caja} className="aviso" role="status">
-      {visible && (
-        <p>
-          <span>“{visible.pantalla}” todavía no está hecha.</span>
-          <button className="enlace" onClick={onCerrar}>Cerrar</button>
-        </p>
-      )}
-    </div>
-  )
-}
-
-export function Portada() {
-  // TODO (OH-15): cambiar estos avisos por la navegación real cuando existan las pantallas.
-  const [aviso, setAviso] = useState<Pendiente | null>(null)
-  const pendiente = (seccion: Seccion, pantalla: string) => (e: MouseEvent<HTMLButtonElement>) =>
-    setAviso({ seccion, pantalla, boton: e.currentTarget })
-  const cerrar = () => {
-    aviso?.boton.focus()
-    setAviso(null)
-  }
+/** onElegir recuerda el acceso pulsado, para devolverle el foco al volver. */
+export function Portada({ onElegir }: { onElegir: (id: string) => void }) {
+  const acceso = (id: string, ruta: string) => ({
+    id: `acceso-${id}`,
+    to: ruta,
+    state: { portada: true } satisfies Viaje,
+    onClick: () => onElegir(`acceso-${id}`),
+  })
 
   return (
     <>
-      <a className="saltar" href="#contenido">Saltar al contenido</a>
-      <BarraAjustes />
-
       <header className="cabecera">
         <div className="ancho cabecera-fila">
           <span className="logo"><img src={logo} alt="" />Ohana</span>
@@ -101,10 +78,9 @@ export function Portada() {
             <a href="#como-funciona">Cómo funciona</a>
             <a href="#privacidad">Privacidad</a>
             <a href="#accesos">Para familias</a>
-            <button className="boton secundario" onClick={pendiente('cabecera', 'Iniciar sesión')}>Iniciar sesión</button>
+            <Link className="boton secundario" {...acceso('sesion', '/entrada')}>Iniciar sesión</Link>
           </nav>
         </div>
-        <div className="ancho"><Aviso seccion="cabecera" aviso={aviso} onCerrar={cerrar} /></div>
       </header>
 
       <main id="contenido">
@@ -112,13 +88,12 @@ export function Portada() {
           <div className="ancho inicio">
             <div className="inicio-texto">
               <p className="etiqueta">Para Unidades Educativas del Ecuador · Inicial a 7.º EGB</p>
-              <h1>Cada estudiante, acompañado <span>a su ritmo.</span></h1>
+              <h1 tabIndex={-1}>Cada estudiante, acompañado <span>a su ritmo.</span></h1>
               <p>Ohana conecta al DECE o Departamento de Inclusión, al docente de aula, a la familia y a especialistas externos para acompañar a estudiantes con TEA o necesidades educativas específicas (NEE).</p>
               <div className="botones">
-                <button className="boton" onClick={pendiente('inicio', 'Iniciar sesión')}>Iniciar sesión</button>
+                <Link className="boton" {...acceso('entrar', '/entrada')}>Iniciar sesión</Link>
                 <a className="boton secundario" href="#como-funciona">Ver cómo funciona</a>
               </div>
-              <Aviso seccion="inicio" aviso={aviso} onCerrar={cerrar} />
             </div>
             <img className="lobo" src={lobo} width="920" height="788" alt="Un lobo sonriente leyendo un libro en el campo" />
           </div>
@@ -128,18 +103,17 @@ export function Portada() {
           <div className="ancho">
             <div className="titulo-fila">
               <h2>Accesos rápidos</h2>
-              <button className="enlace" onClick={pendiente('accesos', 'Espacio familiar')}>Espacio familiar <Icono nombre="flecha" /></button>
+              <Link className="enlace" {...acceso('familia', '/familia')}>Espacio familiar <Icono nombre="flecha" /></Link>
             </div>
             <div className="accesos">
               {ACCESOS.map((a) => (
-                <button key={a.id} className={`acceso ${a.id}`} onClick={pendiente('accesos', a.titulo)}>
+                <Link key={a.id} className={`acceso ${a.id}`} {...acceso(a.id, a.ruta)}>
                   <span className="acceso-texto">{a.titulo}{a.proximamente && <> <span className="proximamente">Próximamente</span></>}</span>
                   <span className="redondo"><Icono nombre="flecha" /></span>
                   <img src={a.imagen} alt="" />
-                </button>
+                </Link>
               ))}
             </div>
-            <Aviso seccion="accesos" aviso={aviso} onCerrar={cerrar} />
           </div>
         </section>
 
@@ -153,11 +127,10 @@ export function Portada() {
                   <Icono nombre={p.icono} />
                   <h3>{p.titulo}</h3>
                   <p>{p.texto}</p>
-                  <button className="enlace" onClick={pendiente('pasos', p.enlace)}>{p.enlace} <Icono nombre="flecha" /></button>
+                  <Link className="enlace" {...acceso(p.icono, p.ruta)}>{p.enlace} <Icono nombre="flecha" /></Link>
                 </article>
               ))}
             </div>
-            <Aviso seccion="pasos" aviso={aviso} onCerrar={cerrar} />
           </div>
         </section>
 
@@ -196,13 +169,6 @@ export function Portada() {
           </div>
         </section>
       </main>
-
-      <footer>
-        <div className="ancho">
-          <p>Ohana ofrece orientación educativa y apoyo visual. No realiza diagnósticos ni sustituye una evaluación profesional.</p>
-          <p>Ohana · Proyecto de la Universidad Central del Ecuador · Prototipo con datos ficticios</p>
-        </div>
-      </footer>
     </>
   )
 }

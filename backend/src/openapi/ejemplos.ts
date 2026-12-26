@@ -10,6 +10,9 @@ export const login = { correo: 'familia@example.test', clave: 'ejemplo-ficticio-
 export const sesion = { ...adulto, token: 'cabecera.ejemplo.firma', vence: '2026-01-10T18:00:00.000Z' };
 export const datos = { alias: 'Sol', edad: 6 };
 export const perfil = { ...datos, id: perfilId, familiaId: adulto.id };
+export const curso = { id: '00000000-0000-4000-8000-000000000007', nombre: 'Inicial 2', age_segment: 'INFANTIL' };
+export const docente = { id: '00000000-0000-4000-8000-000000000008', nombre: 'Docente Azul' };
+export const estudiante = { id: perfilId, alias: datos.alias, cursoId: curso.id, cursoNombre: curso.nombre };
 export const decision = { decision: 'ACEPTAR', version: aviso.version };
 export const permiso = {
   perfilId, destinatarioId: '00000000-0000-4000-8000-000000000006',
