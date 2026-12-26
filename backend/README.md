@@ -65,6 +65,23 @@ Para [OH-30](https://arquitectura5.atlassian.net/browse/OH-30), lee `GET /avisos
 - La API solo consulta y cierra la sesión correspondiente a la huella recibida. La depuración de sesiones vencidas queda a cargo del operador de mantenimiento con permisos administrativos. El inicio de sesión ya no ejecuta una limpieza global.
 - Las pruebas G1 a G4 verifican el esquema, el aislamiento en ambos sentidos, el control de pautas y expedientes y la continuidad ABC. También se comprueban el rollback ante un fallo, la actualización de una base histórica y dos instancias HTTP sobre la misma base.
 
+## [OH-76](https://arquitectura5.atlassian.net/browse/OH-76) · Directorio escolar
+
+En una instalación de OH-12, compila y ejecuta `npm run migrate` con el propietario y `OHANA_APP_ROLE` antes de iniciar la nueva API. La migración `004_directorio.sql` agrega `users.display_name` opcional y la vista `directory_teachers`. El operador puede registrar el nombre visible del docente. Mientras esté pendiente, `nombre` vale `null`. La vista solo devuelve el identificador y ese nombre. La política adicional se aplica al propietario de la vista y conserva el acceso restringido de la API a la tabla de cuentas.
+
+Usa el JWT de `POST /api/v1/auth/institucional`. Cada consulta recibe la institución, el usuario y el rol de la sesión verificada dentro de su transacción. Las cuatro respuestas son objetos con una lista, vacía cuando no hay coincidencias. Consulta los ejemplos sintéticos en [OpenAPI v1](contracts/openapi.v1.json).
+
+| GET bajo `/api/v1` | Rol | Lista y campos |
+| --- | --- | --- |
+| `/cursos` | `DECE_INCLUSION` | `cursos` con `id`, `nombre` y `age_segment` (`INFANTIL` o `ADOLESCENTE`) |
+| `/docentes` | `DECE_INCLUSION` | `docentes` con `id` y `nombre` |
+| `/estudiantes` | `DECE_INCLUSION` | `estudiantes` con `id`, `alias`, `cursoId` y `cursoNombre`. El filtro `?cursoId=<UUID v4>` es opcional |
+| `/docentes/me/estudiantes` | `DOCENTE` | Mismos campos de `estudiantes`. Cada estudiante aparece una vez aunque el docente imparta varias materias del curso |
+
+En OH-16, omite `cursoId` para limpiar el filtro. Un curso propio sin estudiantes devuelve `200` con `{"estudiantes":[]}`. Un curso ajeno o inexistente recibe el mismo `403`. Un UUID inválido, un filtro repetido o cualquier parámetro adicional genera `400`. Un JWT ausente o de otra institución recibe `401` y un rol sin permiso recibe `403`.
+
+En OH-17, la ruta `/me` no admite parámetros, incluido `docenteId`. La asignación se consulta en cada solicitud, por lo que un retiro surte efecto con el mismo JWT. El directorio solo cubre el listado escolar. Las pautas de aula, el historial y los episodios mantienen sus controles de consentimiento independientes. Ninguna consulta del directorio lee `clinical_records`.
+
 ## Publicar y verificar el contrato de OH-11
 
 La entrega v2.0.0 conserva el prefijo `/api/v1`. El [documento versionado](contracts/openapi.v1.json) y `GET /api/v1/openapi.json` publican la misma especificación OpenAPI 3.1 con ejemplos ficticios. La versión del aviso de consentimiento se consulta en `GET /api/v1/avisos` y evoluciona por separado.

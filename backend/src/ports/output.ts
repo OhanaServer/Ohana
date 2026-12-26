@@ -1,4 +1,7 @@
-import type { ABC, Adulto, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Efectividad, Episodio, Pauta, Perfil, Recurso, Rol } from '../entities/domain';
+import type {
+  ABC, Adulto, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Curso, Docente,
+  Efectividad, Episodio, Estudiante, Pauta, Perfil, Recurso, Rol,
+} from '../entities/domain';
 
 export const IDENTIDAD = Symbol('IdentidadRepository');
 export const TRANSACCIONES = Symbol('Transacciones');
@@ -39,7 +42,19 @@ export interface CrisisRepository {
   historial(perfilId: string, limite: number, desde: number): Promise<Episodio[]>;
 }
 
-export interface Repositorios { perfiles: PerfilesRepository; crisis: CrisisRepository }
+export interface DirectorioRepository {
+  cursos(): Promise<Curso[]>;
+  docentes(): Promise<Docente[]>;
+  cursoVisible(id: string): Promise<boolean>;
+  estudiantes(cursoId?: string): Promise<Estudiante[]>;
+  asignados(): Promise<Estudiante[]>;
+}
+
+export interface Repositorios {
+  perfiles: PerfilesRepository;
+  crisis: CrisisRepository;
+  directorio: DirectorioRepository;
+}
 export interface Transacciones {
   ejecutar<T>(operacion: (repos: Repositorios) => Promise<T>): Promise<T>;
 }
