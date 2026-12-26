@@ -56,10 +56,12 @@ export function Consentimiento({ sesion, salir, onSesionTerminada }: Props) {
       setAviso(nuevoAviso)
       setFalloNinos(typeof ninos === 'string' ? ninos : null)
       // Un niño retirado ya no viene en la lista: se conserva aquí hasta salir de la página.
+      // Incluye el retiro que se guardó pero cuya respuesta se perdió.
       if (typeof ninos !== 'string') {
         setFichas((antes) => [
           ...ninos.map((n) => antes.find((f) => f.id === n.id && !f.retirado) ?? { ...n, retirado: false, constancia: null, reciente: false }),
-          ...antes.filter((f) => f.retirado && !ninos.some((n) => n.id === f.id)),
+          ...antes.filter((f) => !ninos.some((n) => n.id === f.id))
+            .map((f) => f.retirado ? f : { ...f, retirado: true, constancia: null, reciente: false }),
         ])
       }
     })
