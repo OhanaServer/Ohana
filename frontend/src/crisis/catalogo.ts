@@ -1,4 +1,4 @@
-import type { NuevaCrisis, Recurso } from '../../../../Desktop/src/api/cliente.ts'
+import type { NuevaCrisis, Recurso } from '../api/cliente'
 
 /**
  * Copia local del catálogo de ayuda (OH-20).

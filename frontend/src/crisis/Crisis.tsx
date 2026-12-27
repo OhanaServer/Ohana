@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { crearCliente, type Recurso } from '../../../../Desktop/src/api/cliente.ts'
+import { crearCliente, type Recurso } from '../api/cliente'
 import type { Sesion } from '../api/sesion'
 import { Icono } from '../componentes/Icono'
 import { MarcoEntrada } from '../componentes/MarcoEntrada'
-import { CATALOGO_LOCAL, nombreTecnica } from './catalogo.ts'
-import { Reproductor } from './Reproductor.tsx'
-import { TresToques } from './TresToques.tsx'
+import { CATALOGO_LOCAL, nombreTecnica } from './catalogo'
+import { Reproductor } from './Reproductor'
+import { TresToques } from './TresToques'
 
 /**
  * Modo silencioso de crisis (OH-20).
