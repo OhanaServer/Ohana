@@ -77,6 +77,9 @@ async function leerTraceId(r: Response): Promise<string | undefined> {
 /** Referencia del episodio: se crea una vez y se reusa en cada reintento de la misma crisis. */
 export const nuevaClave = () => crypto.randomUUID()
 
+/** Igual que el resto del frontend (sesion.ts, consentimiento.ts). */
+export const LIMITE_MS = 15_000
+
 export type OpcionesCliente = {
     base?: string
     obtenerToken: () => string | null
@@ -94,11 +97,16 @@ type Peticion = {
 export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch }: OpcionesCliente) {
     async function pedir<T>({ metodo, ruta, cuerpo, cabeceras, senal }: Peticion): Promise<T> {
         const token = obtenerToken()
+        // Límite de tiempo para que ninguna petición quede colgada; se combina con la cancelación de la vista.
+        const limite = AbortSignal.timeout(LIMITE_MS)
         let r: Response
         try {
             r = await f(base + ruta, {
                 method: metodo,
-                signal: senal,
+                signal: senal ? AbortSignal.any([senal, limite]) : limite,
+                // Sin cookies implícitas ni caché del navegador (equipos compartidos, LOPDP). Igual que pedir.ts.
+                credentials: 'omit',
+                cache: 'no-store',
                 headers: {
                     Accept: 'application/json',
                     ...(cuerpo === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -108,7 +116,8 @@ export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch 
                 body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
             })
         } catch (e) {
-            if (e instanceof DOMException && e.name === 'AbortError') throw e
+            // Cancelada por la vista: se propaga tal cual. Si venció el límite, cuenta como sin conexión.
+            if (senal?.aborted && !limite.aborted) throw e
             throw new ErrorApi('sin-conexion')
         }
         if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r))
