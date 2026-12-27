@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { crearCliente, type Recurso } from '../api/cliente'
-import type { Sesion } from '../api/sesion'
+import type { ClienteOhana, Recurso } from '../api/cliente'
 import { Icono } from '../componentes/Icono'
 import { MarcoEntrada } from '../componentes/MarcoEntrada'
 import { CATALOGO_LOCAL, nombreTecnica } from './catalogo'
@@ -10,11 +9,10 @@ import { TresToques } from './TresToques'
 
 /**
  * Modo silencioso de crisis (OH-20).
- * 1. Ayuda inmediata: guía para el adulto y video para el niño. Sin sesión, sin red y sin Gemini.
+ * 1. La guía es local y no requiere sesión. Sin red, los MP4 dependen de su preparación en el dispositivo.
  * 2. Registro en tres toques: opcional, solo con sesión de docente.
  */
-export function Crisis({ sesion }: { sesion: Sesion | null }) {
-  const cliente = useMemo(() => crearCliente({ obtenerToken: () => sesion?.token ?? null }), [sesion])
+export function Crisis({ cliente, docente }: { cliente: ClienteOhana; docente: boolean }) {
   const [recursos, setRecursos] = useState<Recurso[]>(CATALOGO_LOCAL)
   const [viendo, setViendo] = useState<Recurso | null>(null)
 
@@ -26,8 +24,6 @@ export function Crisis({ sesion }: { sesion: Sesion | null }) {
       .catch(() => {})
     return () => control.abort()
   }, [cliente])
-
-  const docente = sesion?.rol === 'DOCENTE'
 
   return (
     <MarcoEntrada accion={<Link className="enlace" to={docente ? '/docente' : '/'}><Icono nombre="volver" />{docente ? 'Volver a mi espacio' : 'Volver al inicio'}</Link>}>

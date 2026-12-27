@@ -87,7 +87,7 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
   }
 
   async function valorar(efectividad: Efectividad) {
-    if (!registro || valorando) return
+    if (!registro || valorando || valorada !== null) return
     const mio = episodio.current
     setValorando(true)
     setError(null)
@@ -105,14 +105,14 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
     return (
       <section className="toques" aria-labelledby="toques-titulo">
         <h2 id="toques-titulo">Registro guardado</h2>
-        <p role="status">Quedó como borrador para que el equipo de Inclusión lo revise.</p>
+        <p role="status">El registro quedó guardado.</p>
         <p>Sugerencia para este estudiante: <strong>{nombreTecnica(registro.datos.tecnica)}</strong>. {registro.datos.guia}</p>
         <button type="button" className="boton" onClick={() => onVerRecurso(registro.datos)}>Mostrar este video al niño</button>
         <fieldset className="toques-grupo">
           <legend>¿Ayudó? (opcional, puedes saltarlo)</legend>
           <div className="toques-opciones">
             {VALORACIONES.map((v) => (
-              <button key={v.valor} type="button" className="toque" aria-pressed={valorada === v.valor} aria-disabled={valorando}
+              <button key={v.valor} type="button" className="toque" aria-pressed={valorada === v.valor} disabled={valorando || valorada !== null}
                 onClick={() => valorar(v.valor)}>
                 {v.texto}
               </button>
