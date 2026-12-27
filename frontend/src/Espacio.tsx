@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router'
 import type { Rol } from './api/sesion'
 import { Icono } from './componentes/Icono'
 import { MarcoEntrada } from './componentes/MarcoEntrada'
+import { MedidorRuido } from './componentes/MedidorRuido'
 import { Mensaje } from './componentes/Mensaje'
 import type { Viaje } from './viaje'
 
@@ -22,6 +23,7 @@ export function Espacio({ rol, salir }: { rol: Rol; salir: ReactNode }) {
       <h1 tabIndex={-1}>{titulo}</h1>
       <Mensaje texto={otro ? `Tu cuenta es ${cuenta}, por eso abrimos el ${titulo}.` : null} />
       <p className="entrada-texto">{texto} Esta página es provisional.</p>
+      {rol === 'DOCENTE' && <MedidorRuido />}
       {rol === 'REPRESENTANTE' && <p className="espacio-accion"><Link className="boton" to="/consentimiento">Ver los permisos</Link></p>}
     </MarcoEntrada>
   )

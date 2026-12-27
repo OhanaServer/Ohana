@@ -49,6 +49,21 @@ En el modo de prueba los niños son ficticios (Sol y Mar) y los cambios duran ha
 | error aviso | 409, y el aviso cambia de versión |
 | error servidor | 500 |
 
+## Directorio de Inclusión (OH-16)
+
+`/inclusion` solo abre con una cuenta de DECE / Inclusión. Muestra el alias y el grado de los estudiantes de Inicial a 7.º EGB (cursos `INFANTIL`), con datos de `GET /cursos` y `GET /estudiantes`. Para quitar el filtro, elige "Todos los grados".
+
+En el modo de prueba, entra con `inclusion@example.test`. "Tercero EGB" está vacío, y "Octavo EGB" es `ADOLESCENTE` y no debe aparecer. Para ver cada error, inicia sesión con una de estas cuentas y la misma clave:
+
+| Correo | Imita |
+| --- | --- |
+| error.sesion@example.test | 401: vuelve al inicio de sesión |
+| error.permiso@example.test | 403 en toda la lista |
+| error.grado@example.test | 403 al elegir un grado |
+| error.servidor@example.test | 500 |
+
+Para probar sin conexión, entra con `inclusion@example.test`, elige "Offline" en la pestaña Network y cambia de grado.
+
 ## Sin internet
 
 Después de abrir Ohana una vez, siguen funcionando la portada, `/crisis`, el aviso educativo, Modo Calma y A−/A+. Iniciar sesión necesita conexión, y las respuestas de `/api` nunca se guardan.
@@ -64,6 +79,7 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - `src/Entrada.tsx`: pantalla "¿Cómo entras hoy?". Su diseño está en `src/estilos/entrada.css`.
 - `src/Login.tsx` y `src/Espacio.tsx`: inicio de sesión y página provisional de cada rol.
 - `src/Paginas.tsx`: ayuda en crisis, recursos e historial.
+- `src/Directorio.tsx`: estudiantes para DECE / Inclusión. Lee los datos con `src/api/directorio.ts`.
 - `src/Consentimiento.tsx`: permisos sobre los datos. Lee el aviso con `src/api/consentimiento.ts`.
 - `src/api/pedir.ts`: base de todas las llamadas al backend. `src/api/sesion.ts`: inicio y cierre de sesión. `src/api/prueba.ts`: datos ficticios.
 - `src/estilos/componentes.css`: diseño de los componentes para Login, DECE y Docente.
