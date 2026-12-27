@@ -89,6 +89,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cursos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DECE_INCLUSION · Cursos y tramos de la institución. */
+        get: operations["listarCursos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/docentes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DECE_INCLUSION · Docentes de la institución. El nombre es null si aún no se ha registrado. */
+        get: operations["listarDocentes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/estudiantes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DECE_INCLUSION · Todos los cursos o solo el indicado. Curso ajeno o inexistente devuelve 403. */
+        get: operations["listarEstudiantes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/docentes/me/estudiantes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DOCENTE · Estudiantes de los cursos asignados a la sesión, sin duplicar por materia. No admite parámetros. */
+        get: operations["listarEstudiantesAsignados"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ninos": {
         parameters: {
             query?: never;
@@ -698,6 +766,182 @@ export interface operations {
                     };
                 };
             };
+            500: components["responses"]["Error500"];
+        };
+    };
+    listarCursos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "cursos": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8000-000000000007",
+                     *           "nombre": "Inicial 2",
+                     *           "age_segment": "INFANTIL"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        cursos: {
+                            /** Format: uuid */
+                            id: string;
+                            nombre: string;
+                            /** @enum {string} */
+                            age_segment: "INFANTIL" | "ADOLESCENTE";
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    listarDocentes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "docentes": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8000-000000000008",
+                     *           "nombre": "Docente Azul"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        docentes: {
+                            /** Format: uuid */
+                            id: string;
+                            nombre: string | null;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    listarEstudiantes: {
+        parameters: {
+            query?: {
+                /** @example 00000000-0000-4000-8000-000000000007 */
+                cursoId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "estudiantes": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8000-000000000001",
+                     *           "alias": "Sol",
+                     *           "cursoId": "00000000-0000-4000-8000-000000000007",
+                     *           "cursoNombre": "Inicial 2"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        estudiantes: {
+                            /** Format: uuid */
+                            id: string;
+                            alias: string;
+                            /** Format: uuid */
+                            cursoId: string;
+                            cursoNombre: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    listarEstudiantesAsignados: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "estudiantes": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8000-000000000001",
+                     *           "alias": "Sol",
+                     *           "cursoId": "00000000-0000-4000-8000-000000000007",
+                     *           "cursoNombre": "Inicial 2"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        estudiantes: {
+                            /** Format: uuid */
+                            id: string;
+                            alias: string;
+                            /** Format: uuid */
+                            cursoId: string;
+                            cursoNombre: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
             500: components["responses"]["Error500"];
         };
     };

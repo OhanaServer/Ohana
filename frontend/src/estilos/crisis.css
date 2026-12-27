@@ -1,0 +1,29 @@
+/* Modo silencioso de crisis (OH-20). Todos los colores salen de tokens.css. */
+.ayuda, .toques { display: grid; gap: var(--e4); max-width: 40rem; margin: var(--e6) auto 0; text-align: left; }
+.ayuda h2, .toques h2 { font-size: 1.5rem; }
+.ayuda-nota, .toques-ayuda { color: var(--texto-suave); font-size: 1rem; line-height: 1.4; }
+.recursos { display: grid; gap: var(--e4); margin: 0; padding: 0; list-style: none; }
+.recurso { display: grid; gap: var(--e3); justify-items: start; padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); }
+.recurso h3 { font-size: 1.25rem; color: var(--marca); }
+.recurso p { line-height: 1.5; }
+
+/* Tres toques: botones grandes, uno por opción */
+.toques { padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); }
+.toques-grupo { display: grid; gap: var(--e3); margin: 0; padding: 0; border: 0; }
+.toques-grupo legend { display: flex; align-items: center; gap: var(--e2); margin-bottom: var(--e2); font-size: 1.125rem; font-weight: 700; }
+.toques-numero { display: grid; place-items: center; width: 2rem; aspect-ratio: 1; border-radius: 50%; background: var(--marca); color: var(--sobre-color); font-size: 1rem; }
+.toques-opciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: var(--e3); }
+.toque { display: grid; place-content: center; min-height: var(--toque-grande); padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; font-weight: 700; line-height: 1.25; text-align: center; }
+.toque small { color: var(--texto-suave); font-size: 0.875rem; font-weight: 400; }
+.toque[aria-pressed='true'] { border-color: var(--marca); background: var(--info-fondo); color: var(--marca); box-shadow: inset 0 0 0 2px var(--marca); }
+.toques .boton { justify-self: start; }
+
+/* Reproductor para el niño: pantalla completa y oscura, sin distracciones */
+.reproductor { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: var(--e4); border: 0; background: #0A2238; color: #FFFFFF; }
+.reproductor[open] { display: grid; grid-template-rows: 1fr auto; gap: var(--e4); }
+.reproductor::backdrop { background: #0A2238; }
+.reproductor video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.reproductor-falla { align-self: center; max-width: 30rem; margin: auto; font-size: 1.25rem; line-height: 1.5; text-align: center; }
+.reproductor-controles { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--e3); }
+.reproductor-volumen { min-width: 7rem; text-align: center; font-weight: 700; }
+.reproductor :focus-visible { outline-color: var(--foco-barra); }

@@ -19,6 +19,9 @@ export type Historial = Json<'historial', 200>
 export type NuevaCrisis = Cuerpo<'registrarCrisis'>
 export type CrisisRegistrada = Json<'registrarCrisis', 201>
 export type Efectividad = Cuerpo<'valorar'>['efectividad']
+export type Catalogo = Json<'catalogo', 200>
+export type Recurso = Catalogo['recursos'][number]
+export type EstudiantesAsignados = Json<'listarEstudiantesAsignados', 200>
 
 /** Estados que puede mostrar la vista. Nunca incluyen el mensaje del servidor ni datos del niño. */
 export type TipoError =
@@ -143,6 +146,17 @@ export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch 
 
     return {
         canal,
+
+        /** Ayuda local sin registro. Es pública: no necesita sesión. */
+        catalogo: (senal?: AbortSignal) => pedir<Catalogo>({ metodo: 'GET', ruta: '/catalogo', senal }),
+
+        /** Recursos ordenados para un estudiante (permiso INTERVENCION). */
+        catalogoDe: (perfilId: string, senal?: AbortSignal) =>
+            pedir<Catalogo>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/catalogo`, senal }),
+
+        /** DOCENTE: estudiantes de sus cursos asignados. */
+        misEstudiantes: (senal?: AbortSignal) =>
+            pedir<EstudiantesAsignados>({ metodo: 'GET', ruta: '/docentes/me/estudiantes', senal }),
 
         listarPerfiles: (senal?: AbortSignal) => pedir<Perfiles>({ metodo: 'GET', ruta: '/ninos', senal }),
 
