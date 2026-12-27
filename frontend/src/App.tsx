@@ -1,4 +1,4 @@
- import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { cerrarSesion, type Rol, type Sesion } from './api/sesion'
 import { BarraAjustes } from './componentes/BarraAjustes'
@@ -7,6 +7,7 @@ import { Entrada } from './Entrada'
 import { Espacio } from './Espacio'
 import { Login } from './Login'
 import { Crisis } from './crisis/Crisis'
+import { FichaPautas, MisEstudiantes } from './docente/MisEstudiantes'
 import { Historial, Recursos } from './Paginas'
 import { Portada } from './Portada'
 import type { Viaje } from './viaje'
@@ -25,6 +26,7 @@ const TITULOS: Record<string, string> = {
   '/historial': 'Historial y pasaporte QR · Ohana',
   '/login': 'Inicia sesión · Ohana',
   '/docente': 'Espacio docente · Ohana',
+  '/docente/estudiantes': 'Mis estudiantes · Ohana',
   '/inclusion': 'Espacio de Inclusión · Ohana',
   '/consentimiento': 'Permisos sobre los datos · Ohana',
   '/familia': 'Espacio familiar · Ohana',
@@ -98,6 +100,12 @@ export function App() {
     return <Espacio rol={rol} salir={botonSalir} />
   }
 
+  function docente(pagina: 'lista' | 'ficha') {
+    if (!sesion) return pedirSesion({ elegido: 'DOCENTE' })
+    if (sesion.rol !== 'DOCENTE') return espacio('DOCENTE')
+    return pagina === 'lista' ? <MisEstudiantes sesion={sesion} salir={botonSalir} /> : <FichaPautas sesion={sesion} salir={botonSalir} />
+  }
+
   function consentimiento() {
     if (!sesion) return pedirSesion({ elegido: 'REPRESENTANTE', destino: '/consentimiento' })
     // Los otros roles van a su propio espacio, con el mensaje que lo explica.
@@ -106,7 +114,7 @@ export function App() {
   }
 
   useEffect(() => {
-    document.title = TITULOS[pathname] ?? 'Ohana'
+    document.title = TITULOS[pathname] ?? (pathname.startsWith('/docente/estudiantes/') ? 'Pautas de aula · Ohana' : 'Ohana')
     // Al cambiar de pantalla, la posición la decide esta página y no el navegador.
     if (pathname !== '/') history.scrollRestoration = 'manual'
     // Al cargar la página el foco no se mueve; solo al cambiar de pantalla.
@@ -148,6 +156,8 @@ export function App() {
         <Route path="/historial" element={sesion ? <Historial salir={botonSalir} /> : pedirSesion({ destino: '/historial' })} />
         <Route path="/login" element={sesion ? <Navigate to={viaje.destino === '/historial' || viaje.destino === '/consentimiento' ? viaje.destino : RUTAS[sesion.rol]} replace state={{ elegido: viaje.elegido } satisfies Viaje} /> : <Login vencida={vencida} onEntrar={entrar} />} />
         <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
+        <Route path="/docente/estudiantes" element={docente('lista')} />
+        <Route path="/docente/estudiantes/:id" element={docente('ficha')} />
         <Route path={RUTAS.DECE_INCLUSION} element={espacio('DECE_INCLUSION')} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
         <Route path="/consentimiento" element={consentimiento()} />
