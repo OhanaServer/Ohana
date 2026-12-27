@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "node --experimental-strip-types --no-warnings --test pruebas/cliente.test.ts",
     "preview": "vite preview",
     "api:tipos": "npx --yes openapi-typescript@7 ../backend/contracts/openapi.v1.json -o src/api/esquema.d.ts"
   },

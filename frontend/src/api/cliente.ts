@@ -19,6 +19,9 @@ export type Historial = Json<'historial', 200>
 export type NuevaCrisis = Cuerpo<'registrarCrisis'>
 export type CrisisRegistrada = Json<'registrarCrisis', 201>
 export type Efectividad = Cuerpo<'valorar'>['efectividad']
+export type Valoracion = Json<'valorar', 200>
+/** Paginación del historial: el contrato acepta limite (1–100) y desde (posición inicial). */
+export type PaginaHistorial = { limite?: number; desde?: number }
 
 /** Estados que puede mostrar la vista. Nunca incluyen el mensaje del servidor ni datos del niño. */
 export type TipoError =
@@ -46,7 +49,7 @@ export const MENSAJES: Record<TipoError, string> = {
     'sin-permiso': 'No tienes permiso para ver esto.',
     'no-encontrado': 'No encontramos lo que buscas.',
     'datos-invalidos': 'Revisa los datos e inténtalo de nuevo.',
-    conflicto: 'Esto ya se había registrado.',
+    conflicto: 'Esto ya estaba registrado con otros datos, así que no se guardó de nuevo.',
     'sin-conexion': 'No hay conexión. Lo intentaremos de nuevo.',
     servidor: 'Algo salió mal. Inténtalo en un momento.',
 }
@@ -89,11 +92,13 @@ type Peticion = {
     cuerpo?: unknown
     cabeceras?: Record<string, string>
     senal?: AbortSignal
+    /** Token fijo para esta petición. Si no se da, se lee la sesión actual. */
+    token?: string | null
 }
 
 export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch }: OpcionesCliente) {
-    async function pedir<T>({ metodo, ruta, cuerpo, cabeceras, senal }: Peticion): Promise<T> {
-        const token = obtenerToken()
+    async function pedir<T>({ metodo, ruta, cuerpo, cabeceras, senal, token: fijo }: Peticion): Promise<T> {
+        const token = fijo === undefined ? obtenerToken() : fijo
         // Límite de tiempo para que ninguna petición quede colgada; se combina con la cancelación de la vista.
         const limite = AbortSignal.timeout(LIMITE_MS)
         let r: Response
@@ -158,23 +163,33 @@ export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch 
         consultarPerfil: (perfilId: string, senal?: AbortSignal) =>
             pedir<Perfil>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}`, senal }),
 
-        historial: (perfilId: string, senal?: AbortSignal) =>
-            pedir<Historial>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/historial`, senal }),
+        historial: (perfilId: string, senal?: AbortSignal, pagina: PaginaHistorial = {}) => {
+            const consulta = new URLSearchParams()
+            if (pagina.limite !== undefined) consulta.set('limite', String(pagina.limite))
+            if (pagina.desde !== undefined) consulta.set('desde', String(pagina.desde))
+            const extra = consulta.size > 0 ? `?${consulta}` : ''
+            return pedir<Historial>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/historial${extra}`, senal })
+        },
 
         /**
          * Registra un episodio. Sin señal de cancelación: una escritura iniciada se confirma o falla.
          * Reintenta ante fallos de red o 5xx con la MISMA clave, para que no se duplique el registro.
          * La vista crea la clave una vez por episodio (nuevaClave) y la reusa si el docente reintenta.
+         * Los reintentos van con la identidad del primer intento: si la sesión cambió entre medio,
+         * se detienen, para no atribuir el episodio a otro adulto ni duplicarlo.
          */
         async registrarCrisis(datos: NuevaCrisis, clave: string, opciones: { intentos?: number } = {}) {
             const intentos = Math.max(1, opciones.intentos ?? 3)
+            const token = obtenerToken()
             for (let n = 1; ; n++) {
+                if (n > 1 && obtenerToken() !== token) throw new ErrorApi('sin-sesion')
                 try {
                     const r = await pedir<CrisisRegistrada>({
                         metodo: 'POST',
                         ruta: '/crisis',
                         cuerpo: datos,
                         cabeceras: { 'Idempotency-Key': clave },
+                        token,
                     })
                     return r
                 } catch (e) {
@@ -186,7 +201,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch 
         },
 
         valorar: (perfilId: string, episodioId: string, efectividad: Efectividad) =>
-            pedir<unknown>({
+            pedir<Valoracion>({
                 metodo: 'PUT',
                 ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/valoracion`,
                 cuerpo: { efectividad },
