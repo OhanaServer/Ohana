@@ -7,6 +7,7 @@ import './estilos/tokens.css'
 import './estilos/portada.css'
 import './estilos/componentes.css'
 import './estilos/entrada.css'
+import './estilos/crisis.css'
 import { App } from './App'
 
 createRoot(document.getElementById('root')!).render(
