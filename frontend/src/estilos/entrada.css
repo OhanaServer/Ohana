@@ -82,4 +82,5 @@
 .directorio select { width: 100%; min-height: var(--toque-grande); padding: var(--e2); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; font-size: min(1.125rem, 4.5vw * var(--escala)); scroll-margin-block: var(--e4); }
 .directorio [role='status'] { font-weight: 700; }
 .directorio ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: var(--e4); margin: 0; padding: 0; list-style: none; }
-.directorio h3 { max-width: 100%; margin: 0; color: var(--texto); }
+.directorio h3 { margin: 0; color: var(--texto); }
+.directorio li > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }

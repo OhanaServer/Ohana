@@ -55,7 +55,7 @@ export function Directorio({ sesion, salir, onSesionTerminada }: Props) {
     if (cargando || !reintentando.current) return
     reintentando.current = false
     // Si "Reintentar" desapareció, el foco pasa al título de la lista.
-    if (!boton.current) titulo.current?.focus()
+    if (!boton.current && document.activeElement === document.body) titulo.current?.focus()
   }, [cargando])
 
   function filtrar(nuevo: string) {
