@@ -33,13 +33,16 @@ export function estimarDb(muestras: Float32Array): number {
 }
 
 /** Lo que se va adquiriendo al iniciar. Se registra apenas existe, para poder soltarlo en cualquier momento. */
-type Recursos = { contexto?: AudioContext; flujo?: MediaStream; intervalo?: number }
+type Recursos = { contexto?: AudioContext; flujo?: MediaStream; intervalo?: number; quitarListeners?: () => void }
 
 /** Suelta lo que haya: intervalo, micrófono y AudioContext. Se puede llamar varias veces. */
 function soltar(r: Recursos) {
     if (r.intervalo !== undefined) clearInterval(r.intervalo)
     r.intervalo = undefined
+    r.quitarListeners?.()
+    r.quitarListeners = undefined
     r.flujo?.getTracks().forEach((pista) => pista.stop())
+    r.flujo = undefined
     if (r.contexto && r.contexto.state !== 'closed') void r.contexto.close().catch(() => {})
 }
 
@@ -98,10 +101,24 @@ export function useMedidorRuido() {
         if (!vigente()) { soltar(r); return }
         try {
             const contexto = r.contexto
-            if (contexto.state === 'suspended') await contexto.resume()
-            // Lo mismo si se salió mientras se reanudaba el audio.
-            if (!vigente()) { soltar(r); return }
             const flujo = r.flujo
+            const pistas = flujo.getAudioTracks()
+            const hayAudio = () => pistas.length > 0 && pistas.every((pista) => pista.readyState === 'live')
+            const sinMicrofono = () => {
+                if (!vigente()) return
+                liberar()
+                setDb(null)
+                setEstado('no-disponible')
+            }
+            // El micrófono puede desconectarse mientras resume() sigue pendiente.
+            r.quitarListeners = () => pistas.forEach((pista) => pista.removeEventListener('ended', sinMicrofono))
+            pistas.forEach((pista) => pista.addEventListener('ended', sinMicrofono))
+            if (!hayAudio()) return sinMicrofono()
+
+            if (contexto.state === 'suspended') await contexto.resume()
+            if (!vigente()) { soltar(r); return }
+            if (!hayAudio()) return sinMicrofono()
+
             const analizador = contexto.createAnalyser()
             analizador.fftSize = 2048
             // Solo entra al analizador. No se conecta a los parlantes ni a ninguna grabadora.
@@ -114,14 +131,6 @@ export function useMedidorRuido() {
                 suave = suave === null ? actual : Math.round(suave + SUAVIZADO * (actual - suave))
                 setDb(suave)
             }, CADA_MS)
-            // Si el micrófono se desconecta o el permiso se retira, se apaga solo.
-            flujo.getAudioTracks().forEach((pista) => pista.addEventListener('ended', () => {
-                // Si ya se detuvo o se inició otra medición, este aviso llega tarde y se ignora.
-                if (!vigente()) return
-                liberar()
-                setDb(null)
-                setEstado('error')
-            }))
             setEstado('midiendo')
         } catch {
             if (!vigente()) { soltar(r); return }
