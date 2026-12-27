@@ -103,7 +103,9 @@ export function App() {
   function docente(pagina: 'lista' | 'ficha') {
     if (!sesion) return pedirSesion({ elegido: 'DOCENTE' })
     if (sesion.rol !== 'DOCENTE') return espacio('DOCENTE')
-    return pagina === 'lista' ? <MisEstudiantes sesion={sesion} salir={botonSalir} /> : <FichaPautas sesion={sesion} salir={botonSalir} />
+    return pagina === 'lista'
+      ? <MisEstudiantes sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+      : <FichaPautas sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
   function consentimiento() {

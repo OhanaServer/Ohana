@@ -1,31 +1,48 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useParams } from 'react-router'
 import { crearCliente, ErrorApi, MENSAJES, type EstudiantesAsignados, type PautasDeAula } from '../api/cliente'
 import type { Sesion } from '../api/sesion'
 import { Icono } from '../componentes/Icono'
 import { MarcoEntrada } from '../componentes/MarcoEntrada'
 
 type Estudiante = EstudiantesAsignados['estudiantes'][number]
-type Props = { sesion: Sesion; salir: ReactNode }
+type Props = { sesion: Sesion; salir: ReactNode; onSesionTerminada: () => void }
 
 const volverEspacio = <Link className="enlace" to="/docente"><Icono nombre="volver" />Volver a mi espacio</Link>
+
+/** Errores en los que vale la pena volver a intentar. */
+const reintentable = (e: unknown) => e instanceof ErrorApi && (e.tipo === 'sin-conexion' || e.tipo === 'servidor')
 
 /**
  * Mis estudiantes (OH-17). Solo los de los cursos asignados al docente;
  * el servidor filtra por teacher_assignments e institución.
  */
-export function MisEstudiantes({ sesion, salir }: Props) {
+export function MisEstudiantes({ sesion, salir, onSesionTerminada }: Props) {
   const cliente = useMemo(() => crearCliente({ obtenerToken: () => sesion.token }), [sesion])
   const [lista, setLista] = useState<Estudiante[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ texto: string; reintentar: boolean } | null>(null)
+  const [intento, setIntento] = useState(0)
+  const terminar = useRef(onSesionTerminada)
 
+  useEffect(() => { terminar.current = onSesionTerminada })
   useEffect(() => {
     const control = new AbortController()
     cliente.misEstudiantes(control.signal)
-      .then((r) => setLista(r.estudiantes))
-      .catch((e) => { if (e instanceof ErrorApi) setError(e.message) })
+      .then((r) => { setLista(r.estudiantes); setError(null) })
+      .catch((e) => {
+        if (control.signal.aborted) return
+        // Sesión vencida o rechazada: se cierra de verdad, no solo se avisa.
+        if (e instanceof ErrorApi && e.tipo === 'sin-sesion') return terminar.current()
+        setError({ texto: e instanceof ErrorApi ? e.message : MENSAJES.servidor, reintentar: reintentable(e) })
+      })
     return () => control.abort()
-  }, [cliente])
+  }, [cliente, intento])
+
+  function reintentar() {
+    setError(null)
+    setLista(null)
+    setIntento((n) => n + 1)
+  }
 
   // Agrupados por curso, en el orden en que llegan.
   const cursos = useMemo(() => {
@@ -44,9 +61,10 @@ export function MisEstudiantes({ sesion, salir }: Props) {
       <p className="entrada-texto">Solo ves a los estudiantes de tus cursos. Elige uno para ver sus pautas de aula.</p>
       <div role="status">
         {!lista && !error && <p>Cargando…</p>}
-        {error && <p className="login-error"><span>{error}</span></p>}
+        {error && <p className="login-error"><span>{error.texto}</span></p>}
         {lista && lista.length === 0 && <p>Todavía no tienes estudiantes asignados. Pídelo al equipo de Inclusión.</p>}
       </div>
+      {error?.reintentar && <button type="button" className="boton secundario" onClick={reintentar}>Reintentar</button>}
       {cursos.map(([cursoId, curso]) => (
         <section key={cursoId} className="curso" aria-labelledby={`curso-${cursoId}`}>
           <h2 id={`curso-${cursoId}`}>{curso.nombre}</h2>
@@ -66,57 +84,84 @@ export function MisEstudiantes({ sesion, salir }: Props) {
   )
 }
 
+type EstadoFicha =
+  | { tipo: 'cargando' }
+  | { tipo: 'ficha'; alias: string; curso: string; pautas: PautasDeAula['pautas'] }
+  | { tipo: 'error'; texto: string; reintentar: boolean }
+
 /**
  * Ficha de pautas de aula (OH-17). Muestra solo pautas autorizadas:
  * nunca historia clínica, informes de diagnóstico ni clips.
+ *
+ * Cada navegación (también con atrás y adelante del navegador) monta una ficha nueva y vacía,
+ * así nunca queda a la vista la ficha de otro estudiante ni una ficha anterior.
  */
-export function FichaPautas({ sesion, salir }: Props) {
+export function FichaPautas(props: Props) {
+  const { key } = useLocation()
+  return <Ficha key={key} {...props} />
+}
+
+function Ficha({ sesion, salir, onSesionTerminada }: Props) {
   const { id = '' } = useParams()
   const cliente = useMemo(() => crearCliente({ obtenerToken: () => sesion.token }), [sesion])
-  const leer = useMemo(() => cliente.canal(), [cliente])
-  const [ficha, setFicha] = useState<{ id: string; alias: string; curso: string; pautas: PautasDeAula['pautas'] } | null>(null)
-  const [error, setError] = useState<{ id: string; texto: string } | null>(null)
+  // Un solo estado: un error reemplaza a la ficha, nunca se muestran juntos.
+  const [estado, setEstado] = useState<EstadoFicha>({ tipo: 'cargando' })
+  const [intento, setIntento] = useState(0)
+  const terminar = useRef(onSesionTerminada)
 
+  useEffect(() => { terminar.current = onSesionTerminada })
   useEffect(() => {
-    let vigente = true
-    // Si cambia el estudiante, lo anterior deja de mostrarse (se compara el id) y la respuesta vieja se descarta.
+    const control = new AbortController()
+    const senal = control.signal
     void (async () => {
       try {
-        const datos = await leer(async (senal) => {
-          const [lista, pautas] = await Promise.all([cliente.misEstudiantes(senal), cliente.pautasDeAula(id, senal)])
-          return { lista, pautas }
-        })
-        if (!datos || !vigente) return
-        const e = datos.lista.estudiantes.find((x) => x.id === id)
-        // Si la asignación fue revocada, no se muestran las pautas aunque el servidor respondiera.
-        if (!e) { setError({ id, texto: 'Este estudiante ya no está en tus cursos.' }); return }
-        setFicha({ id, alias: e.alias, curso: e.cursoNombre, pautas: datos.pautas.pautas })
+        // Primero se confirma que el estudiante sigue asignado; recién entonces se piden sus pautas.
+        const { estudiantes } = await cliente.misEstudiantes(senal)
+        const e = estudiantes.find((x) => x.id === id)
+        if (senal.aborted) return
+        if (!e) { setEstado({ tipo: 'error', texto: 'Este estudiante ya no está en tus cursos.', reintentar: false }); return }
+        const { pautas } = await cliente.pautasDeAula(id, senal)
+        if (senal.aborted) return
+        setEstado({ tipo: 'ficha', alias: e.alias, curso: e.cursoNombre, pautas })
       } catch (e) {
-        if (!vigente) return
+        if (senal.aborted) return
         const tipo = e instanceof ErrorApi ? e.tipo : 'servidor'
-        setError({ id, texto: tipo === 'sin-permiso' || tipo === 'no-encontrado' ? 'No tienes acceso a la ficha de este estudiante.' : (e instanceof ErrorApi ? e.message : MENSAJES.servidor) })
+        if (tipo === 'sin-sesion') return terminar.current()
+        setEstado({
+          tipo: 'error',
+          texto: tipo === 'sin-permiso' || tipo === 'no-encontrado'
+            ? 'No tienes acceso a la ficha de este estudiante.'
+            : (e instanceof ErrorApi ? e.message : MENSAJES.servidor),
+          reintentar: reintentable(e),
+        })
       }
     })()
-    return () => { vigente = false }
-  }, [cliente, leer, id])
+    return () => control.abort()
+  }, [cliente, id, intento])
 
-  const actual = ficha?.id === id ? ficha : null
+  function reintentar() {
+    setEstado({ tipo: 'cargando' })
+    setIntento((n) => n + 1)
+  }
+
+  const ficha = estado.tipo === 'ficha' ? estado : null
   const volverLista = <Link className="enlace" to="/docente/estudiantes"><Icono nombre="volver" />Volver a mis estudiantes</Link>
 
   return (
     <MarcoEntrada institucion accion={<>{volverLista}{salir}</>}>
-      <h1 tabIndex={-1}>{actual ? `Pautas de ${actual.alias}` : 'Pautas de aula'}</h1>
-      {actual && <p className="entrada-texto">{actual.curso}</p>}
+      <h1 tabIndex={-1}>{ficha ? `Pautas de ${ficha.alias}` : 'Pautas de aula'}</h1>
+      {ficha && <p className="entrada-texto">{ficha.curso}</p>}
       <div role="status">
-        {!actual && error?.id !== id && <p>Cargando…</p>}
-        {error?.id === id && <p className="login-error"><span>{error.texto}</span></p>}
+        {estado.tipo === 'cargando' && <p>Cargando…</p>}
+        {estado.tipo === 'error' && <p className="login-error"><span>{estado.texto}</span></p>}
       </div>
-      {actual && (
-        actual.pautas.length === 0
+      {estado.tipo === 'error' && estado.reintentar && <button type="button" className="boton secundario" onClick={reintentar}>Reintentar</button>}
+      {ficha && (
+        ficha.pautas.length === 0
           ? <p className="entrada-texto">Todavía no hay pautas aprobadas por el equipo de Inclusión para este estudiante.</p>
           : (
             <ul className="pautas">
-              {actual.pautas.map((p, i) => (
+              {ficha.pautas.map((p, i) => (
                 <li key={i} className="pauta">
                   <p className="pauta-materia">{p.materia ?? 'Todas las clases'}</p>
                   <p>{p.pauta}</p>
