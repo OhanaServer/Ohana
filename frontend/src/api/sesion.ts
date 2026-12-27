@@ -1,4 +1,4 @@
-import { responderPrueba } from './prueba'
+import { pedir } from './pedir'
 
 // Contrato de OH-12: POST /api/v1/auth/institucional y POST /api/v1/auth/logout.
 const ROLES = ['REPRESENTANTE', 'DOCENTE', 'DECE_INCLUSION'] as const
@@ -7,12 +7,6 @@ export type Rol = (typeof ROLES)[number]
 export type Sesion = { id: string; rol: Rol; token: string; vence: string }
 export type MotivoError = 'credenciales' | 'conexion' | 'servidor'
 export type Resultado = { sesion: Sesion } | { error: MotivoError }
-
-async function pedir(ruta: string, opciones: RequestInit): Promise<Response> {
-  // Solo existe en desarrollo: al compilar, esta línea y las cuentas ficticias se eliminan.
-  if (import.meta.env.DEV && import.meta.env.MODE === 'prueba') return responderPrueba(ruta, opciones)
-  return fetch(`/api/v1/auth/${ruta}`, { ...opciones, credentials: 'omit', cache: 'no-store' })
-}
 
 function esSesion(datos: unknown): datos is Sesion {
   const s = datos as Partial<Sesion> | null
@@ -24,7 +18,7 @@ function esSesion(datos: unknown): datos is Sesion {
 export async function iniciarSesion(correo: string, clave: string, cancelar: AbortSignal): Promise<Resultado> {
   let respuesta: Response
   try {
-    respuesta = await pedir('institucional', {
+    respuesta = await pedir('auth/institucional', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ correo, clave }),
@@ -41,5 +35,5 @@ export async function iniciarSesion(correo: string, clave: string, cancelar: Abo
 
 /** Anula el token en el servidor. La sesión de esta página se cierra aunque no haya conexión. */
 export async function cerrarSesion(token: string) {
-  await pedir('logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {})
+  await pedir('auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {})
 }

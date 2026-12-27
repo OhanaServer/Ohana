@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { cerrarSesion, type Rol, type Sesion } from './api/sesion'
 import { BarraAjustes } from './componentes/BarraAjustes'
+import { Consentimiento } from './Consentimiento'
 import { Entrada } from './Entrada'
 import { Espacio } from './Espacio'
 import { Login } from './Login'
@@ -24,6 +25,7 @@ const TITULOS: Record<string, string> = {
   '/login': 'Inicia sesión · Ohana',
   '/docente': 'Espacio docente · Ohana',
   '/inclusion': 'Espacio de Inclusión · Ohana',
+  '/consentimiento': 'Permisos sobre los datos · Ohana',
   '/familia': 'Espacio familiar · Ohana',
 }
 
@@ -38,6 +40,12 @@ export function App() {
   // Página donde se cerró la sesión a mano: quien entre después no hereda lo que eligió la persona anterior.
   const [cerradaEn, setCerradaEn] = useState('')
 
+  /** La sesión venció o el servidor ya no la acepta. */
+  function terminarSesion() {
+    setVencida(true)
+    setSesion(null)
+  }
+
   useEffect(() => {
     if (!sesion) return
     const limite = Date.parse(sesion.vence)
@@ -50,8 +58,7 @@ export function App() {
         espera = window.setTimeout(revisar, Math.min(falta, 60_000))
         return
       }
-      setVencida(true)
-      setSesion(null)
+      terminarSesion()
     }
     revisar()
     document.addEventListener('visibilitychange', revisar)
@@ -88,6 +95,13 @@ export function App() {
     if (!sesion) return pedirSesion({ elegido: rol })
     if (sesion.rol !== rol) return <Navigate to={RUTAS[sesion.rol]} replace state={{ elegido: rol } satisfies Viaje} />
     return <Espacio rol={rol} salir={botonSalir} />
+  }
+
+  function consentimiento() {
+    if (!sesion) return pedirSesion({ elegido: 'REPRESENTANTE', destino: '/consentimiento' })
+    // Los otros roles van a su propio espacio, con el mensaje que lo explica.
+    if (sesion.rol !== 'REPRESENTANTE') return espacio('REPRESENTANTE')
+    return <Consentimiento sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
   useEffect(() => {
@@ -131,10 +145,11 @@ export function App() {
         <Route path="/crisis" element={<Crisis />} />
         <Route path="/recursos" element={<Recursos />} />
         <Route path="/historial" element={sesion ? <Historial salir={botonSalir} /> : pedirSesion({ destino: '/historial' })} />
-        <Route path="/login" element={sesion ? <Navigate to={viaje.destino === '/historial' ? viaje.destino : RUTAS[sesion.rol]} replace state={{ elegido: viaje.elegido } satisfies Viaje} /> : <Login vencida={vencida} onEntrar={entrar} />} />
+        <Route path="/login" element={sesion ? <Navigate to={viaje.destino === '/historial' || viaje.destino === '/consentimiento' ? viaje.destino : RUTAS[sesion.rol]} replace state={{ elegido: viaje.elegido } satisfies Viaje} /> : <Login vencida={vencida} onEntrar={entrar} />} />
         <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
         <Route path={RUTAS.DECE_INCLUSION} element={espacio('DECE_INCLUSION')} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
+        <Route path="/consentimiento" element={consentimiento()} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <footer>
