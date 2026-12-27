@@ -31,6 +31,24 @@ Para probar sin conexión, elige "Offline" en la pestaña Network de las herrami
 
 La sesión se guarda solo en memoria. Al recargar la página hay que volver a entrar.
 
+## Permisos y consentimiento (OH-30)
+
+`/consentimiento` solo abre con la cuenta de familia. Los textos y la versión del aviso vienen de `GET /avisos`, y los niños de `GET /ninos`.
+
+- **Niño nuevo:** Aceptar lo crea con `POST /ninos`. Rechazar no envía nada.
+- **Retirar o volver a aceptar el permiso base:** `POST /consentimientos`.
+- **Fecha de la decisión:** `POST /ninos` no la devuelve, así que se lee con `GET /consentimientos`.
+
+En el modo de prueba los niños son ficticios (Sol y Mar) y los cambios duran hasta recargar la página. Para ver cada error, acepta el permiso de un niño nuevo con uno de estos alias:
+
+| Alias | Imita |
+| --- | --- |
+| error datos | 400 |
+| error sesion | 401 |
+| error permiso | 403 |
+| error aviso | 409, y el aviso cambia de versión |
+| error servidor | 500 |
+
 ## Sin internet
 
 Después de abrir Ohana una vez, siguen funcionando la portada, `/crisis`, el aviso educativo, Modo Calma y A−/A+. Iniciar sesión necesita conexión, y las respuestas de `/api` nunca se guardan.
@@ -46,7 +64,8 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - `src/Entrada.tsx`: pantalla "¿Cómo entras hoy?". Su diseño está en `src/estilos/entrada.css`.
 - `src/Login.tsx` y `src/Espacio.tsx`: inicio de sesión y página provisional de cada rol.
 - `src/Paginas.tsx`: ayuda en crisis, recursos e historial.
-- `src/api/sesion.ts`: llamadas al backend. `src/api/prueba.ts`: cuentas ficticias.
+- `src/Consentimiento.tsx`: permisos sobre los datos. Lee el aviso con `src/api/consentimiento.ts`.
+- `src/api/pedir.ts`: base de todas las llamadas al backend. `src/api/sesion.ts`: inicio y cierre de sesión. `src/api/prueba.ts`: datos ficticios.
 - `src/estilos/componentes.css`: diseño de los componentes para Login, DECE y Docente.
 - `src/componentes/`: Modo Calma, A−/A+, íconos, campo de texto, estado, tarjeta de estudiante y barra inferior.
 
@@ -55,4 +74,7 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - Cambiar las imágenes de `src/imagenes/` por las originales exportadas de Figma. Las actuales son recortes de pantalla.
 - Usar el logo oficial.
 - **El equipo de Inclusión debe validar el texto de `/crisis`** antes de usarlo con familias o docentes.
+- **Backend:** `GET /ninos` no devuelve a los niños con el permiso base retirado. Al salir de `/consentimiento` o recargar, la familia ya no puede volver a aceptarlo. Falta una forma de listarlos (OH-30).
+- Elegir a la persona de los permisos opcionales: la API no tiene una ruta para listar docentes ni DECE (OH-30).
+- Validar los textos del aviso y las bases legales antes de producción (OH-30).
 - Registro, voz y videos de la ayuda en crisis (OH-20).
