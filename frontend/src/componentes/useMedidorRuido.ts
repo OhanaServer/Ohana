@@ -107,6 +107,8 @@ export function useMedidorRuido() {
             recursos.current = { flujo, contexto, intervalo }
             // Si el micrófono se desconecta o el permiso se retira, se apaga solo.
             flujo.getAudioTracks().forEach((pista) => pista.addEventListener('ended', () => {
+                // Si ya se detuvo o se inició otra medición, este aviso llega tarde y se ignora.
+                if (recursos.current?.flujo !== flujo) return
                 liberar()
                 setDb(null)
                 setEstado('error')
