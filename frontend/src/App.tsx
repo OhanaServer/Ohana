@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { cerrarSesion, type Rol, type Sesion } from './api/sesion'
 import { BarraAjustes } from './componentes/BarraAjustes'
 import { Consentimiento } from './Consentimiento'
+import { Directorio } from './Directorio'
 import { Entrada } from './Entrada'
 import { Espacio } from './Espacio'
 import { Login } from './Login'
@@ -97,6 +98,12 @@ export function App() {
     return <Espacio rol={rol} salir={botonSalir} />
   }
 
+  function inclusion() {
+    // Sin sesión o con otro rol, el directorio no se abre ni pide datos.
+    if (sesion?.rol !== 'DECE_INCLUSION') return espacio('DECE_INCLUSION')
+    return <Directorio sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+  }
+
   function consentimiento() {
     if (!sesion) return pedirSesion({ elegido: 'REPRESENTANTE', destino: '/consentimiento' })
     // Los otros roles van a su propio espacio, con el mensaje que lo explica.
@@ -147,7 +154,7 @@ export function App() {
         <Route path="/historial" element={sesion ? <Historial salir={botonSalir} /> : pedirSesion({ destino: '/historial' })} />
         <Route path="/login" element={sesion ? <Navigate to={viaje.destino === '/historial' || viaje.destino === '/consentimiento' ? viaje.destino : RUTAS[sesion.rol]} replace state={{ elegido: viaje.elegido } satisfies Viaje} /> : <Login vencida={vencida} onEntrar={entrar} />} />
         <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
-        <Route path={RUTAS.DECE_INCLUSION} element={espacio('DECE_INCLUSION')} />
+        <Route path={RUTAS.DECE_INCLUSION} element={inclusion()} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
         <Route path="/consentimiento" element={consentimiento()} />
         <Route path="*" element={<Navigate to="/" replace />} />
