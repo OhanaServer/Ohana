@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
+import { crearCliente, type ClienteOhana } from './api/cliente'
 import { cerrarSesion, type Rol, type Sesion } from './api/sesion'
 import { BarraAjustes } from './componentes/BarraAjustes'
 import { Consentimiento } from './Consentimiento'
+import { Directorio } from './Directorio'
 import { Entrada } from './Entrada'
 import { Espacio } from './Espacio'
 import { Login } from './Login'
@@ -11,6 +13,8 @@ import { FichaPautas, MisEstudiantes } from './docente/MisEstudiantes'
 import { Historial, Recursos } from './Paginas'
 import { Portada } from './Portada'
 import type { Viaje } from './viaje'
+
+type SesionActiva = { datos: Sesion; fin: AbortController; cliente: ClienteOhana }
 
 const RUTAS: Record<Rol, string> = {
   DOCENTE: '/docente',
@@ -38,16 +42,27 @@ export function App() {
   const anterior = useRef(pathname)
   const elegidoEnPortada = useRef('')
   // La sesión vive solo en memoria: al recargar o cerrar la pestaña, se pierde.
-  const [sesion, setSesion] = useState<Sesion | null>(null)
+  const [activa, setActiva] = useState<SesionActiva | null>(null)
+  const sesion = activa?.datos ?? null
+  const [clientePublico] = useState(() => crearCliente({ obtenerToken: () => null }))
+  const vigente = useRef<SesionActiva | null>(null)
   const [vencida, setVencida] = useState(false)
   // Página donde se cerró la sesión a mano: quien entre después no hereda lo que eligió la persona anterior.
   const [cerradaEn, setCerradaEn] = useState('')
 
+  // Las escrituras sobreviven al cambio de pantalla, pero solo durante su sesión.
+  const cambiarSesion = useCallback((nueva: SesionActiva | null) => {
+    const anterior = vigente.current
+    vigente.current = nueva
+    anterior?.fin.abort()
+    setActiva(nueva)
+  }, [])
+
   /** La sesión venció o el servidor ya no la acepta. */
-  function terminarSesion() {
+  const terminarSesion = useCallback(() => {
+    cambiarSesion(null)
     setVencida(true)
-    setSesion(null)
-  }
+  }, [cambiarSesion])
 
   useEffect(() => {
     if (!sesion) return
@@ -56,6 +71,7 @@ export function App() {
     // Se revisa cada minuto y al volver a la pestaña, por si el equipo estuvo suspendido.
     const revisar = () => {
       clearTimeout(espera)
+      if (vigente.current?.datos !== sesion) return
       const falta = limite - Date.now()
       if (falta > 0) {
         espera = window.setTimeout(revisar, Math.min(falta, 60_000))
@@ -69,18 +85,32 @@ export function App() {
       clearTimeout(espera)
       document.removeEventListener('visibilitychange', revisar)
     }
-  }, [sesion])
+  }, [sesion, terminarSesion])
 
   function entrar(nueva: Sesion) {
+    const fin = new AbortController()
+    const cliente = crearCliente({
+      obtenerToken: () => {
+        const actual = vigente.current?.datos
+        // Al despertar la pestaña, el reintento puede adelantarse al reloj de vencimiento.
+        if (actual && Date.parse(actual.vence) <= Date.now()) {
+          terminarSesion()
+          return null
+        }
+        return actual?.token ?? null
+      },
+      finSesion: fin.signal,
+      onSesionTerminada: terminarSesion,
+    })
     setVencida(false)
     setCerradaEn('')
-    setSesion(nueva)
+    cambiarSesion({ datos: nueva, fin, cliente })
   }
 
   function salir() {
+    cambiarSesion(null)
     if (sesion) void cerrarSesion(sesion.token)
     setCerradaEn(pathname)
-    setSesion(null)
   }
 
   function elegir(id: string) {
@@ -106,6 +136,12 @@ export function App() {
     return pagina === 'lista'
       ? <MisEstudiantes sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
       : <FichaPautas sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+  }
+
+  function inclusion() {
+    // Sin sesión o con otro rol, el directorio no se abre ni pide datos.
+    if (sesion?.rol !== 'DECE_INCLUSION') return espacio('DECE_INCLUSION')
+    return <Directorio sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
   function consentimiento() {
@@ -153,14 +189,14 @@ export function App() {
       <Routes>
         <Route path="/" element={<Portada onElegir={elegir} />} />
         <Route path="/entrada" element={<Entrada />} />
-        <Route path="/crisis" element={<Crisis sesion={sesion} />} />
+        <Route path="/crisis" element={<Crisis cliente={activa?.cliente ?? clientePublico} docente={sesion?.rol === 'DOCENTE'} />} />
         <Route path="/recursos" element={<Recursos />} />
         <Route path="/historial" element={sesion ? <Historial salir={botonSalir} /> : pedirSesion({ destino: '/historial' })} />
         <Route path="/login" element={sesion ? <Navigate to={viaje.destino === '/historial' || viaje.destino === '/consentimiento' ? viaje.destino : RUTAS[sesion.rol]} replace state={{ elegido: viaje.elegido } satisfies Viaje} /> : <Login vencida={vencida} onEntrar={entrar} />} />
         <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
         <Route path="/docente/estudiantes" element={docente('lista')} />
         <Route path="/docente/estudiantes/:id" element={docente('ficha')} />
-        <Route path={RUTAS.DECE_INCLUSION} element={espacio('DECE_INCLUSION')} />
+        <Route path={RUTAS.DECE_INCLUSION} element={inclusion()} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
         <Route path="/consentimiento" element={consentimiento()} />
         <Route path="*" element={<Navigate to="/" replace />} />

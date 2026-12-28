@@ -1,6 +1,7 @@
 // Pruebas de regresión del cliente REST (OH-25). Se corren con: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { crearCliente, ErrorApi, nuevaClave } from '../src/api/cliente.ts'
 
 const CRISIS = { perfilId: '00000000-0000-4000-8000-000000000001', antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' } as const
@@ -52,3 +53,54 @@ test('el historial envía la paginación del contrato', async () => {
   await cliente.historial('abc')
   assert.equal(url, '/api/v1/ninos/abc/historial')
 })
+
+test('cada consulta usa la sesión vigente y un 401 anterior no cierra la sesión nueva', async () => {
+  let token = 'token-a'
+  let cierres = 0
+  const cabeceras: (string | null)[] = []
+  const primera = Promise.withResolvers<Response>()
+  const cliente = crearCliente({
+    obtenerToken: () => token,
+    onSesionTerminada: () => { cierres++ },
+    fetch: async (_, init) => {
+      cabeceras.push(new Headers(init?.headers).get('Authorization'))
+      return cabeceras.length === 1 ? primera.promise : Response.json({ estudiantes: [] })
+    },
+  })
+  const anterior = cliente.misEstudiantes()
+  token = 'token-b'
+  await cliente.misEstudiantes()
+  primera.resolve(new Response(null, { status: 401 }))
+  await assert.rejects(anterior, (e) => e instanceof ErrorApi && e.tipo === 'sin-sesion')
+  assert.deepEqual(cabeceras, ['Bearer token-a', 'Bearer token-b'])
+  assert.equal(cierres, 0)
+})
+
+for (const enCurso of [false, true]) {
+  test('el fin de sesión cancela el reintento ' + (enCurso ? 'en curso' : 'pendiente'), async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const fin = new AbortController()
+    let intentos = 0
+    const cliente = crearCliente({
+      obtenerToken: () => 'token-a',
+      finSesion: fin.signal,
+      fetch: async (_, init) => {
+        intentos++
+        if (intentos === 1) throw new TypeError('Respuesta perdida')
+        return new Promise<Response>((_, rechazar) => {
+          init?.signal?.addEventListener('abort', () => rechazar(init.signal?.reason), { once: true })
+        })
+      },
+    })
+    const registro = cliente.registrarCrisis(CRISIS, nuevaClave())
+    await setImmediate() // El primer intento ya falló y el temporizador está pendiente.
+    if (enCurso) t.mock.timers.tick(400)
+    await setImmediate()
+    assert.equal(intentos, enCurso ? 2 : 1)
+    fin.abort()
+    // Debe terminar sin avanzar el reloj hasta el siguiente reintento.
+    await assert.rejects(registro, (e) => e instanceof ErrorApi && e.tipo === 'sin-sesion')
+    t.mock.timers.tick(5000)
+    assert.equal(intentos, enCurso ? 2 : 1)
+  })
+}

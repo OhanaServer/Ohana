@@ -5,6 +5,29 @@ const CUENTAS: Record<string, string> = {
   'inclusion@example.test': 'DECE_INCLUSION',
   'familia@example.test': 'REPRESENTANTE',
 }
+// Cuentas de Inclusión que provocan cada error en el directorio. Están en el README.
+const CUENTAS_DE_ERROR: Record<string, number> = {
+  'error.sesion@example.test': 401,
+  'error.permiso@example.test': 403,
+  'error.grado@example.test': 403, // solo al elegir un grado
+  'error.servidor@example.test': 500,
+}
+// Correo de cada token entregado.
+const SESIONES = new Map<string, string>()
+
+// Directorio: el último curso es ADOLESCENTE y no debe aparecer en la pantalla.
+const CURSOS = [
+  ['Ingreso v1', 'INFANTIL', 'Nube'],
+  ['Inicial 2', 'INFANTIL', 'Sol', 'Mar', 'Luna'],
+  ['Primero EGB', 'INFANTIL', 'Río', 'Estrella'],
+  ['Tercero EGB', 'INFANTIL'],
+  ['Cuarto EGB', 'INFANTIL', 'Colibrí'],
+  ['Séptimo EGB', 'INFANTIL', 'Bosque', 'Cometa'],
+  ['Octavo EGB', 'ADOLESCENTE', 'Trueno', 'Volcán'],
+].map(([nombre, age_segment, ...alias], i) => ({ id: `00000000-0000-4000-8000-0000000001${i}0`, nombre, age_segment, alias }))
+  .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+const ESTUDIANTES = CURSOS.flatMap((c) => c.alias.map((alias, i) => ({ id: c.id.slice(0, -1) + (i + 1), alias, cursoId: c.id, cursoNombre: c.nombre })))
+  .sort((a, b) => a.alias.localeCompare(b.alias, 'es'))
 
 // Copia del ejemplo del contrato.
 const AVISO = {
@@ -67,23 +90,40 @@ function responderPermisos(ruta: string, opciones: RequestInit): Response {
   return Response.json({ constancia: nueva, aviso: AVISO }, { status: 201 })
 }
 
+function responderDirectorio(ruta: string, opciones: RequestInit): Response {
+  const correo = SESIONES.get(new Headers(opciones.headers).get('Authorization')?.slice('Bearer '.length) ?? '')
+  if (!correo) return error(401)
+  const [camino, consulta] = ruta.split('?')
+  const cursoId = new URLSearchParams(consulta).get('cursoId')
+  const fallo = CUENTAS_DE_ERROR[correo]
+  if (fallo && (cursoId || correo !== 'error.grado@example.test')) return error(fallo)
+  if (!fallo && CUENTAS[correo] !== 'DECE_INCLUSION') return error(403)
+  if (camino === 'cursos') return Response.json({ cursos: CURSOS.map(({ id, nombre, age_segment }) => ({ id, nombre, age_segment })) })
+  if (cursoId && !CURSOS.some((c) => c.id === cursoId)) return error(403)
+  return Response.json({ estudiantes: ESTUDIANTES.filter((e) => !cursoId || e.cursoId === cursoId) })
+}
+
 export async function responderPrueba(ruta: string, opciones: RequestInit): Promise<Response> {
   await new Promise((listo) => setTimeout(listo, 300))
   if (!navigator.onLine) throw new TypeError('Sin conexión')
   if (ruta === 'auth/logout') return new Response(null, { status: 204 })
   if (ruta === 'avisos') return Response.json(AVISO)
   if (/^(ninos|consentimientos)\b/.test(ruta)) return responderPermisos(ruta, opciones)
+  if (/^(cursos|estudiantes)\b/.test(ruta)) return responderDirectorio(ruta, opciones)
 
   const { correo, clave } = JSON.parse(String(opciones.body)) as { correo: string; clave: string }
   if (clave.length < 12 || clave.length > 128 || !correo.includes('@')) {
     return Response.json({ code: 'ENTRADA_INVALIDA' }, { status: 400 })
   }
-  const rol = CUENTAS[correo.toLowerCase()]
+  const cuenta = correo.toLowerCase()
+  const rol = CUENTAS[cuenta] ?? (CUENTAS_DE_ERROR[cuenta] && 'DECE_INCLUSION')
   if (!rol || clave !== CLAVE) return Response.json({ code: 'NO_AUTENTICADO' }, { status: 401 })
+  const token = `prueba.${crypto.randomUUID()}.ficticio`
+  SESIONES.set(token, cuenta)
   return Response.json({
     id: rol === 'REPRESENTANTE' ? TITULAR : crypto.randomUUID(),
     rol,
-    token: `prueba.${crypto.randomUUID()}.ficticio`,
+    token,
     vence: new Date(Date.now() + 8 * 3_600_000).toISOString(),
   })
 }

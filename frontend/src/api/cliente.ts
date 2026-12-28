@@ -3,7 +3,7 @@
  *
  * - Tipos generados desde backend/contracts/openapi.v1.json (npm run api:tipos).
  * - Las lecturas se cancelan y una respuesta tardía nunca pisa al perfil vigente.
- * - Las escrituras no se cancelan; al reintentar se conserva la misma Idempotency-Key.
+ * - Las escrituras continúan al navegar y se detienen cuando termina la sesión.
  * - Los errores llegan a la vista como un estado conocido, sin detalles internos ni datos del niño.
  */
 import type { operations } from './esquema'
@@ -87,6 +87,8 @@ export const LIMITE_MS = 15_000
 export type OpcionesCliente = {
     base?: string
     obtenerToken: () => string | null
+    finSesion?: AbortSignal
+    onSesionTerminada?: () => void
     fetch?: typeof fetch
 }
 
@@ -100,16 +102,35 @@ type Peticion = {
     token?: string | null
 }
 
-export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch }: OpcionesCliente) {
+/** Al terminar la sesión también se cancela el temporizador entre intentos. */
+function esperarReintento(ms: number, finSesion?: AbortSignal): Promise<void> {
+    return new Promise((listo, rechazar) => {
+        if (finSesion?.aborted) return rechazar(new ErrorApi('sin-sesion'))
+        const cancelar = () => {
+            clearTimeout(temporizador)
+            rechazar(new ErrorApi('sin-sesion'))
+        }
+        const temporizador = setTimeout(() => {
+            finSesion?.removeEventListener('abort', cancelar)
+            listo()
+        }, ms)
+        finSesion?.addEventListener('abort', cancelar, { once: true })
+    })
+}
+
+export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesionTerminada, fetch: f = fetch }: OpcionesCliente) {
     async function pedir<T>({ metodo, ruta, cuerpo, cabeceras, senal, token: fijo }: Peticion): Promise<T> {
+        if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
         const token = fijo === undefined ? obtenerToken() : fijo
-        // Límite de tiempo para que ninguna petición quede colgada; se combina con la cancelación de la vista.
         const limite = AbortSignal.timeout(LIMITE_MS)
+        const senales = [limite]
+        if (senal) senales.push(senal)
+        if (finSesion) senales.push(finSesion)
         let r: Response
         try {
             r = await f(base + ruta, {
                 method: metodo,
-                signal: senal ? AbortSignal.any([senal, limite]) : limite,
+                signal: AbortSignal.any(senales),
                 // Sin cookies implícitas ni caché del navegador (equipos compartidos, LOPDP). Igual que pedir.ts.
                 credentials: 'omit',
                 cache: 'no-store',
@@ -122,10 +143,14 @@ export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch 
                 body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
             })
         } catch (e) {
+            if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
             // Cancelada por la vista: se propaga tal cual. Si venció el límite, cuenta como sin conexión.
             if (senal?.aborted && !limite.aborted) throw e
             throw new ErrorApi('sin-conexion')
         }
+        // Un 401 tardío de otra sesión no puede cerrar la actual.
+        if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
+        if (r.status === 401 && token && token === obtenerToken()) onSesionTerminada?.()
         if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r))
         if (r.status === 204) return undefined as T
         try {
@@ -191,7 +216,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch 
         },
 
         /**
-         * Registra un episodio. Sin señal de cancelación: una escritura iniciada se confirma o falla.
+         * Registra un episodio. Navegar a otra vista no cancela la escritura.
          * Reintenta ante fallos de red o 5xx con la MISMA clave, para que no se duplique el registro.
          * La vista crea la clave una vez por episodio (nuevaClave) y la reusa si el docente reintenta.
          * Los reintentos van con la identidad del primer intento: si la sesión cambió entre medio,
@@ -200,6 +225,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch 
         async registrarCrisis(datos: NuevaCrisis, clave: string, opciones: { intentos?: number } = {}) {
             const intentos = Math.max(1, opciones.intentos ?? 3)
             const token = obtenerToken()
+            if (!token) throw new ErrorApi('sin-sesion')
             for (let n = 1; ; n++) {
                 if (n > 1 && obtenerToken() !== token) throw new ErrorApi('sin-sesion')
                 try {
@@ -214,7 +240,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, fetch: f = fetch 
                 } catch (e) {
                     const reintentable = e instanceof ErrorApi && (e.tipo === 'sin-conexion' || e.tipo === 'servidor')
                     if (!reintentable || n >= intentos) throw e
-                    await new Promise((listo) => setTimeout(listo, 400 * 2 ** (n - 1)))
+                    await esperarReintento(400 * 2 ** (n - 1), finSesion)
                 }
             }
         },
