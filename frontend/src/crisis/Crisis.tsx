@@ -6,22 +6,32 @@ import { MarcoEntrada } from '../componentes/MarcoEntrada'
 import { CATALOGO_LOCAL, nombreTecnica } from './catalogo'
 import { Reproductor } from './Reproductor'
 import { TresToques } from './TresToques'
+import { useFocoSeguro } from './useFocoSeguro'
 
 /**
  * Modo silencioso de crisis (OH-20).
  * 1. La guía es local y no requiere sesión. Sin red, los MP4 dependen de su preparación en el dispositivo.
  * 2. Registro en tres toques: opcional, solo con sesión de docente.
+ * 3. Si falla la red o termina la sesión, se avisa con texto y la ayuda sigue a la vista (OH-26).
  */
-export function Crisis({ cliente, docente }: { cliente: ClienteOhana; docente: boolean }) {
+type Props = { cliente: ClienteOhana; docente: boolean; vencida: boolean }
+
+export function Crisis({ cliente, docente, vencida }: Props) {
   const [recursos, setRecursos] = useState<Recurso[]>(CATALOGO_LOCAL)
+  const [sinServidor, setSinServidor] = useState(false)
+  const { destino, zona } = useFocoSeguro<HTMLParagraphElement>()
   const [viendo, setViendo] = useState<Recurso | null>(null)
 
   // Se muestra de inmediato la copia local. Si hay red, se cambia por la del servidor.
   useEffect(() => {
     const control = new AbortController()
     cliente.catalogo(control.signal)
-      .then((c) => { if (c.recursos.length > 0) setRecursos(c.recursos) })
-      .catch(() => {})
+      .then((c) => {
+        if (control.signal.aborted) return
+        setSinServidor(false)
+        if (c.recursos.length > 0) setRecursos(c.recursos)
+      })
+      .catch(() => { if (!control.signal.aborted) setSinServidor(true) })
     return () => control.abort()
   }, [cliente])
 
@@ -33,6 +43,9 @@ export function Crisis({ cliente, docente }: { cliente: ClienteOhana; docente: b
       <section className="ayuda" aria-labelledby="ayuda-titulo">
         <h2 id="ayuda-titulo">Ayuda ahora</h2>
         <p className="ayuda-nota">Son pautas generales. Lo que funciona para cada estudiante lo define el equipo de Inclusión.</p>
+        <div role="status">
+          {sinServidor && <p className="crisis-aviso">No pudimos conectar con Ohana. Estas guías están en tu dispositivo y siguen disponibles. Algún video podría no abrirse.</p>}
+        </div>
         <ul className="recursos">
           {recursos.map((r) => (
             <li key={r.tecnica} className="recurso">
@@ -44,9 +57,18 @@ export function Crisis({ cliente, docente }: { cliente: ClienteOhana; docente: b
         </ul>
       </section>
 
-      {docente
-        ? <TresToques cliente={cliente} onVerRecurso={(r) => setViendo({ tecnica: r.tecnica, video: r.video, guia: r.guia })} />
-        : <p className="entrada-texto">Para guardar un registro, <Link to="/login">inicia sesión como docente</Link>. La ayuda funciona igual sin registrar.</p>}
+      <div {...zona}>
+        <div role="status">
+          {vencida && !docente && (
+            <p ref={destino} tabIndex={-1} className="crisis-aviso">
+              Tu sesión terminó. Si no viste el mensaje de registro guardado, no pudimos confirmarlo. La ayuda sigue disponible arriba.
+            </p>
+          )}
+        </div>
+        {docente
+          ? <TresToques cliente={cliente} onVerRecurso={(r) => setViendo({ tecnica: r.tecnica, video: r.video, guia: r.guia })} />
+          : <p className="entrada-texto">Para guardar un registro, <Link to="/login">inicia sesión como docente</Link>. La ayuda funciona igual sin registrar.</p>}
+      </div>
 
       {viendo && <Reproductor recurso={viendo} onSalir={() => setViendo(null)} />}
     </MarcoEntrada>

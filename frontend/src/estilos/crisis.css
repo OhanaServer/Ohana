@@ -7,6 +7,9 @@
 .recurso h3 { font-size: 1.25rem; color: var(--marca); }
 .recurso p { line-height: 1.5; }
 
+/* Avisos de estado (OH-26): informan sin alarmar. */
+.crisis-aviso { max-width: 40rem; margin-inline: auto; padding: min(var(--e4), 4vw); border: 1px solid var(--borde-control); border-radius: var(--radio); background: var(--info-fondo); color: var(--texto); line-height: 1.5; text-align: left; }
+
 /* Tres toques: botones grandes, uno por opción */
 .toques { padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); }
 .toques-grupo { display: grid; gap: var(--e3); margin: 0; padding: 0; border: 0; }
