@@ -8,6 +8,7 @@ import './estilos/portada.css'
 import './estilos/componentes.css'
 import './estilos/entrada.css'
 import './estilos/crisis.css'
+import './estilos/docente.css'
 import { App } from './App'
 
 createRoot(document.getElementById('root')!).render(

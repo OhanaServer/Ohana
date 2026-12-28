@@ -1,0 +1,12 @@
+/* Mis estudiantes y pautas de aula (OH-17). Todos los colores salen de tokens.css. */
+.curso { max-width: 40rem; margin: var(--e6) auto 0; text-align: left; }
+.curso h2 { margin-bottom: var(--e3); font-size: 1.25rem; color: var(--texto-suave); }
+.estudiantes { display: grid; gap: var(--e3); margin: 0; padding: 0; list-style: none; }
+.estudiante { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); min-height: var(--toque-grande); padding: var(--e3) min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); color: var(--texto); font-size: 1.25rem; font-weight: 700; text-decoration: none; }
+.estudiante:hover { border-color: var(--marca); }
+.estudiante-ver { display: inline-flex; align-items: center; gap: var(--e2); color: var(--marca); font-size: 1rem; }
+.estudiante:hover .estudiante-ver { text-decoration: underline; }
+.pautas { display: grid; gap: var(--e4); max-width: 40rem; margin: var(--e5) auto 0; padding: 0; list-style: none; text-align: left; }
+.pauta { padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); line-height: 1.5; }
+.pauta-materia { margin-bottom: var(--e2); color: var(--marca); font-weight: 700; }
+.pautas-nota { max-width: 40rem; margin: var(--e5) auto 0; color: var(--texto-suave); font-size: 1rem; line-height: 1.4; }
