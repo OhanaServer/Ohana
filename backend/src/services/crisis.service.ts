@@ -6,18 +6,18 @@ import { PerfilesService } from './perfiles.service';
 
 const puntos = { SI: 2, PARCIAL: 1, NO: -1 };
 
-export function priorizar(base: readonly Recurso[], valoraciones: Conteo[]) {
-  const orden = base.map(recurso => {
+export function priorizar(base: readonly Recurso[], valoraciones: readonly Conteo[]) {
+  const orden = base.map((recurso, indice) => {
     let suma = 0;
     let total = 0;
     for (const fila of valoraciones) {
-      if (fila.tecnica !== recurso.tecnica) continue;
+      if (fila.tecnica !== recurso.tecnica || fila.efectividad === null) continue;
       suma += puntos[fila.efectividad] * fila.cantidad;
       total += fila.cantidad;
     }
-    return { recurso, prioridad: total ? suma / total : 0 };
+    return { recurso, indice, prioridad: total ? suma / total : 0 };
   });
-  return orden.sort((a, b) => b.prioridad - a.prioridad).map(item => item.recurso);
+  return orden.sort((a, b) => b.prioridad - a.prioridad || a.indice - b.indice).map(item => item.recurso);
 }
 
 @Injectable()
@@ -61,12 +61,18 @@ export class CrisisService {
     });
   }
 
-  valorar(adulto: Adulto, perfilId: string, id: string, valor: Efectividad) {
+  cerrar(adulto: Adulto, perfilId: string, id: string, valor: Efectividad | null) {
     return this.perfiles.autorizado(adulto, perfilId, 'INTERVENCION', async repo => {
       const episodio = await repo.buscar(perfilId, id);
       if (!episodio || episodio.autorId !== adulto.id) throw new ErrorDominio('ausente');
-      if (episodio.efectividad && episodio.efectividad !== valor) throw new ErrorDominio('conflicto');
-      return episodio.efectividad ? episodio : repo.valorar(perfilId, id, valor);
+      // Los episodios valorados antes de OH-13 también están cerrados.
+      if (episodio.cerradoEn !== null || episodio.efectividad !== null) {
+        if (episodio.efectividad !== valor) throw new ErrorDominio('conflicto');
+        return episodio;
+      }
+      const cerrado = await repo.cerrar(perfilId, id, valor);
+      if (!cerrado) throw new ErrorDominio('ausente');
+      return cerrado;
     });
   }
 
