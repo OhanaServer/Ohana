@@ -10,6 +10,7 @@ import { Espacio } from './Espacio'
 import { Login } from './Login'
 import { Crisis } from './crisis/Crisis'
 import { FichaPautas, MisEstudiantes } from './docente/MisEstudiantes'
+import { SubirInforme } from './informes/SubirInforme'
 import { Historial, Recursos } from './Paginas'
 import { Portada } from './Portada'
 import type { Viaje } from './viaje'
@@ -138,10 +139,12 @@ export function App() {
       : <FichaPautas sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
-  function inclusion() {
-    // Sin sesión o con otro rol, el directorio no se abre ni pide datos.
+  function inclusion(pagina: 'directorio' | 'informe') {
+    // Sin sesión o con otro rol, no se abre ni pide datos.
     if (sesion?.rol !== 'DECE_INCLUSION') return espacio('DECE_INCLUSION')
-    return <Directorio sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+    return pagina === 'directorio'
+      ? <Directorio sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+      : <SubirInforme sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
   function consentimiento() {
@@ -152,7 +155,7 @@ export function App() {
   }
 
   useEffect(() => {
-    document.title = TITULOS[pathname] ?? (pathname.startsWith('/docente/estudiantes/') ? 'Pautas de aula · Ohana' : 'Ohana')
+    document.title = TITULOS[pathname] ?? (pathname.startsWith('/docente/estudiantes/') ? 'Pautas de aula · Ohana' : pathname.startsWith('/inclusion/estudiantes/') ? 'Informe externo · Ohana' : 'Ohana')
     // Al cambiar de pantalla, la posición la decide esta página y no el navegador.
     if (pathname !== '/') history.scrollRestoration = 'manual'
     // Al cargar la página el foco no se mueve; solo al cambiar de pantalla.
@@ -196,7 +199,8 @@ export function App() {
         <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
         <Route path="/docente/estudiantes" element={docente('lista')} />
         <Route path="/docente/estudiantes/:id" element={docente('ficha')} />
-        <Route path={RUTAS.DECE_INCLUSION} element={inclusion()} />
+        <Route path={RUTAS.DECE_INCLUSION} element={inclusion('directorio')} />
+        <Route path="/inclusion/estudiantes/:id/informe" element={inclusion('informe')} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
         <Route path="/consentimiento" element={consentimiento()} />
         <Route path="*" element={<Navigate to="/" replace />} />

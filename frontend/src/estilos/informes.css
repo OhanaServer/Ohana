@@ -1,0 +1,4 @@
+/* Informes externos (OH-41). Todos los colores salen de tokens.css. */
+.informe { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); max-width: 40rem; margin: var(--e5) auto 0; text-align: left; }
+.informe-aviso { display: flex; align-items: flex-start; gap: var(--e2); padding: min(var(--e3), 3vw); border: 2px solid var(--atencion); border-radius: var(--radio); background: var(--atencion-fondo); color: var(--atencion); font-weight: 700; line-height: 1.4; }
+.informe-aviso span { min-width: 0; overflow-wrap: break-word; }
