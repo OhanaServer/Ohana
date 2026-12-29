@@ -30,6 +30,9 @@ const cuenta = z.object({ id: z.uuidv4(), token: z.string() });
 type Cuenta = z.infer<typeof cuenta>;
 const historial = '/ninos/{id}/historial';
 const valorar = '/ninos/{id}/crisis/{episodioId}/valoracion';
+const cierre = '/ninos/{id}/crisis/{episodioId}/cierre';
+const catalogo = '/ninos/{id}/catalogo';
+const abc = (perfilId: string) => ({ perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' });
 const version = '1.1.0';
 const datos = { alias: 'Sol', edad: 5 };
 const aceptacion = { decision: 'ACEPTAR', version };
@@ -112,15 +115,16 @@ void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas 
   await api.enviar('GET', '/consentimientos', 200, { token, query });
   assert.deepEqual(await api.enviar('GET', '/autorizaciones', 200, { token, query }),
     { intervencion: true, historial: true });
-  const body = { perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
+  const body = abc(perfilId);
   const headers = { 'Idempotency-Key': randomUUID() };
   const alta = await api.enviar('POST', '/crisis', 201, { token, body, headers });
   const { episodioId } = z.object({ episodioId: z.uuidv4() }).parse(alta);
   await api.enviar('POST', '/crisis', 409, { token, body: { ...body, antecedente: 'ESPERA' }, headers });
   await api.enviar('GET', historial, 200, { token, path });
   await api.enviar('PUT', valorar, 200, { token, path: { ...path, episodioId }, body: { efectividad: 'SI' } });
+  await api.enviar('PUT', cierre, 200, { token, path: { ...path, episodioId }, body: { efectividad: 'SI' } });
   await api.enviar('GET', historial, 200, { token, path, query: { limite: '10', desde: '0' } });
-  await api.enviar('GET', '/ninos/{id}/catalogo', 200, { token, path });
+  await api.enviar('GET', catalogo, 200, { token, path });
   const video = { clave: 'circulo.mp4' };
   await api.enviar('GET', '/videos/{clave}', 200, { path: video });
   assert.equal(await api.enviar('GET', '/videos/{clave}', 206,
@@ -300,6 +304,20 @@ void test('OH-12 G2 | dos instancias con la misma clave aíslan los tres roles p
     const alta = await destino.enviar('POST', '/ninos', 201,
       { token: titular.token, body: { ...datos, consentimiento: aceptacion } });
     const path = z.object({ perfil: z.object({ id: z.uuid() }) }).parse(alta).perfil;
+    const inicio = await destino.enviar('POST', '/crisis', 201, { token: titular.token, body: abc(path.id) });
+    const { episodioId } = z.object({ episodioId: z.uuidv4() }).parse(inicio);
+    for (const [cliente, estado] of [[destino, 401], [api, 403]] as const) {
+      const token = familia.token;
+      await cliente.enviar('GET', catalogo, estado, { token, path });
+      for (const ruta of [valorar, cierre]) {
+        await cliente.enviar('PUT', ruta, estado, {
+          token, path: { ...path, episodioId }, body: { efectividad: 'NO' },
+        });
+      }
+    }
+    await destino.enviar('PUT', cierre, 200, {
+      token: titular.token, path: { ...path, episodioId }, body: { efectividad: 'SI' },
+    });
     for (const [actor, ruta] of [[representante, '/ninos/{id}'], [docente, pautas], [dece, historial]] as const) {
       await destino.enviar('GET', ruta, 401, { path, token: actor.token });
       await api.enviar('GET', ruta, 403, { path, token: actor.token });
@@ -345,6 +363,69 @@ void test('OH-12 G3 | decisiones versionadas, retiro inmediato con el mismo JWT 
   await api.enviar('GET', '/avisos', 200);
   await api.enviar('GET', '/catalogo', 200);
   await api.enviar('GET', '/videos/{clave}', 200, { path: { clave: 'circulo.mp4' } });
+});
+
+void test('OH-13 G1–G3 | cierre v1, orden por perfil y ausencia de valoración', async () => {
+  const token = representante.token;
+  const id = await crearPerfil();
+  const otro = await crearPerfil();
+  const recurso = z.object({ episodioId: z.uuidv4(), tecnica: z.string() });
+  const orden = async (id: string) => api.enviar('GET', catalogo, 200, { token, path: { id } });
+  const base = await api.enviar('GET', '/catalogo', 200);
+  for (const body of [{}, { efectividad: null }, { efectividad: 'NO' }, { efectividad: 'PARCIAL' }, { efectividad: 'SI' }]) {
+    const inicio = recurso.parse(await api.enviar('POST', '/crisis', 201, { token, body: abc(id) }));
+    const path = { id, episodioId: inicio.episodioId };
+    const respuesta = await api.enviar('PUT', cierre, 200, { token, path, body });
+    const { episodio } = z.object({ episodio: z.object({
+      perfilId: z.literal(id), id: z.literal(inicio.episodioId), tecnica: z.literal(inicio.tecnica),
+      efectividad: z.literal(body.efectividad ?? null), valoradaEn: z.iso.datetime().nullable(),
+      cerradoEn: z.iso.datetime(),
+    }) }).parse(respuesta);
+    if (body.efectividad == null) {
+      assert.equal(episodio.valoradaEn, null);
+      assert.deepEqual(await orden(id), base);
+      await api.enviar('PUT', valorar, 400, { token, path, body });
+      await api.enviar('PUT', valorar, 409, { token, path, body: { efectividad: 'NO' } });
+    } else {
+      assert.equal(episodio.valoradaEn, episodio.cerradoEn);
+      const repetida = await api.enviar('PUT', valorar, 200, { token, path, body });
+      z.object({ episodio: z.object({
+        efectividad: z.literal(body.efectividad), valoradaEn: z.literal(episodio.valoradaEn),
+      }) }).parse(repetida);
+      await api.enviar('PUT', cierre, 409, { token, path, body: {} });
+    }
+  }
+  const tecnicas = z.object({ recursos: z.array(z.object({ tecnica: z.string() })) });
+  assert.deepEqual(tecnicas.parse(await orden(id)).recursos.map(r => r.tecnica), ['HORIZONTE', 'CIRCULO']);
+  assert.deepEqual(await orden(otro), base);
+  await api.enviar('GET', historial, 200, { token, path: { id } });
+});
+
+void test('OH-13 | autor, finalidad y retiro controlan cierre, valoración y catálogo con el mismo JWT', async () => {
+  const id = await crearPerfil();
+  const token = docente.token;
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  const inicio = await api.enviar('POST', '/crisis', 201, { token, body: abc(id) });
+  const { episodioId } = z.object({ episodioId: z.uuidv4() }).parse(inicio);
+  const path = { id, episodioId };
+  const body = { efectividad: 'PARCIAL' };
+  await api.enviar('GET', catalogo, 200, { token, path: { id } });
+  for (const invalido of [{ efectividad: 'A VECES' }, { ...body, tecnica: 'OTRA' }, { ...body, perfilId }]) {
+    await api.enviar('PUT', cierre, 400, { token, path, body: invalido });
+  }
+  await api.enviar('PUT', cierre, 404, { token: representante.token, path, body });
+  await api.enviar('PUT', cierre, 404, { token, path: { id, episodioId: randomUUID() }, body });
+  await decidir(id, dece, 'HISTORIAL', 'ACEPTAR');
+  await decidir(id, docente, 'INTERVENCION', 'RETIRAR');
+  for (const actor of [undefined, docente, dece, otra]) {
+    const estado = actor ? 403 : 401;
+    await api.enviar('GET', catalogo, estado, { token: actor?.token, path: { id } });
+    for (const ruta of [valorar, cierre]) {
+      await api.enviar('PUT', ruta, estado, { token: actor?.token, path, body });
+    }
+  }
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await api.enviar('PUT', cierre, 200, { token, path, body });
 });
 
 void test('OH-76 | directorio escolar con dos instituciones en la misma base', async t => {

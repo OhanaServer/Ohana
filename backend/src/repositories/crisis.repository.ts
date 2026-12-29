@@ -3,7 +3,8 @@ import type { ABC, Conteo, Efectividad, Episodio, Recurso } from '../entities/do
 import type { AlmacenamientoVideoPort, CrisisRepository } from '../ports/output';
 
 const campos = `id, perfil_id AS "perfilId", autor_id AS "autorId", momento, antecedente, conducta,
-  consecuencia, tecnica, efectividad, valorada_en AS "valoradaEn"`;
+  consecuencia, tecnica, efectividad, valorada_en AS "valoradaEn",
+  COALESCE(cerrado_en, valorada_en) AS "cerradoEn"`;
 
 export class PgCrisis implements CrisisRepository {
   constructor(private readonly sql: PoolClient, private readonly catalogo: AlmacenamientoVideoPort) {}
@@ -39,11 +40,12 @@ export class PgCrisis implements CrisisRepository {
     ))[0];
   }
 
-  async valorar(perfilId: string, id: string, valor: Efectividad) {
+  async cerrar(perfilId: string, id: string, valor: Efectividad | null) {
     return (await this.episodios(
-      `UPDATE registros_crisis_abc SET efectividad=$3, valorada_en=clock_timestamp()
+      `UPDATE registros_crisis_abc SET efectividad=$3, cerrado_en=statement_timestamp(),
+         valorada_en=CASE WHEN $3::text IS NOT NULL THEN statement_timestamp() END
        WHERE perfil_id=$1 AND id=$2 RETURNING ${campos}`, [perfilId, id, valor],
-    ))[0]!;
+    ))[0];
   }
 
   async conteos(perfilId: string) {
