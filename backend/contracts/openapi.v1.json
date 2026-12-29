@@ -272,6 +272,42 @@
           }
         }
       },
+      "Error422": {
+        "description": "El contexto no permite preparar un borrador.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "CONTEXTO_NO_APTO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "El contexto no permite preparar un borrador."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "CONTEXTO_NO_APTO",
+              "message": "El contexto no permite preparar un borrador.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
       "Error500": {
         "description": "No se pudo completar la solicitud.",
         "content": {
@@ -307,10 +343,742 @@
             }
           }
         }
+      },
+      "Error502": {
+        "description": "El borrador no superó la revisión automática.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "BORRADOR_RECHAZADO"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "El borrador no superó la revisión automática."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "BORRADOR_RECHAZADO",
+              "message": "El borrador no superó la revisión automática.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "El análisis no está disponible. Puedes consultar el reporte básico.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "ANALISIS_NO_DISPONIBLE"
+                },
+                "message": {
+                  "type": "string",
+                  "const": "El análisis no está disponible. Puedes consultar el reporte básico."
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "traceId"
+              ],
+              "additionalProperties": false
+            },
+            "example": {
+              "code": "ANALISIS_NO_DISPONIBLE",
+              "message": "El análisis no está disponible. Puedes consultar el reporte básico.",
+              "traceId": "00000000-0000-4000-8000-000000000005"
+            }
+          }
+        }
       }
     }
   },
   "paths": {
+    "/ninos/{id}/consentimiento-analisis": {
+      "get": {
+        "operationId": "consultarPermisoAnalisis",
+        "summary": "El titular consulta el aviso y las decisiones de análisis local.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "finalidad": {
+                          "type": "string",
+                          "const": "ANALISIS_LOCAL"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "finalidad",
+                        "alcance",
+                        "acceso",
+                        "retiro"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "decisiones": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "destinatarioId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "decision": {
+                            "type": "string",
+                            "enum": [
+                              "ACEPTAR",
+                              "RECHAZAR",
+                              "RETIRAR"
+                            ]
+                          },
+                          "version": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 20
+                          },
+                          "perfilId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "autorizanteId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "finalidad": {
+                            "type": "string",
+                            "const": "ANALISIS_LOCAL"
+                          },
+                          "momento": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "destinatarioId",
+                          "decision",
+                          "version",
+                          "perfilId",
+                          "autorizanteId",
+                          "finalidad",
+                          "momento"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "aviso",
+                    "decisiones"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "aviso": {
+                    "version": "1.0.0",
+                    "finalidad": "ANALISIS_LOCAL",
+                    "alcance": "Preparar un borrador educativo local con una categoría recurrente de los últimos 20 registros ABC. Requiere revisión humana.",
+                    "acceso": "Solo psicología o DECE/Inclusión con historial y permiso específico. Sin envío externo ni exportación.",
+                    "retiro": "La familia puede rechazar o retirar este permiso. Se conservan las decisiones y la ayuda inmediata sigue disponible."
+                  },
+                  "decisiones": [
+                    {
+                      "perfilId": "00000000-0000-4000-8000-000000000001",
+                      "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                      "finalidad": "ANALISIS_LOCAL",
+                      "decision": "ACEPTAR",
+                      "version": "1.0.0",
+                      "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                      "momento": "2026-01-10T10:04:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "post": {
+        "operationId": "decidirPermisoAnalisis",
+        "summary": "El titular autoriza, rechaza o retira el análisis local. Aceptar requiere HISTORIAL vigente.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "destinatarioId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "ACEPTAR",
+                      "RECHAZAR",
+                      "RETIRAR"
+                    ]
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "destinatarioId",
+                  "decision",
+                  "version"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                "decision": "ACEPTAR",
+                "version": "1.0.0"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "finalidad": {
+                          "type": "string",
+                          "const": "ANALISIS_LOCAL"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "finalidad",
+                        "alcance",
+                        "acceso",
+                        "retiro"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "constancia": {
+                      "type": "object",
+                      "properties": {
+                        "destinatarioId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "decision": {
+                          "type": "string",
+                          "enum": [
+                            "ACEPTAR",
+                            "RECHAZAR",
+                            "RETIRAR"
+                          ]
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 20
+                        },
+                        "perfilId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "autorizanteId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "finalidad": {
+                          "type": "string",
+                          "const": "ANALISIS_LOCAL"
+                        },
+                        "momento": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        }
+                      },
+                      "required": [
+                        "destinatarioId",
+                        "decision",
+                        "version",
+                        "perfilId",
+                        "autorizanteId",
+                        "finalidad",
+                        "momento"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "aviso",
+                    "constancia"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "aviso": {
+                    "version": "1.0.0",
+                    "finalidad": "ANALISIS_LOCAL",
+                    "alcance": "Preparar un borrador educativo local con una categoría recurrente de los últimos 20 registros ABC. Requiere revisión humana.",
+                    "acceso": "Solo psicología o DECE/Inclusión con historial y permiso específico. Sin envío externo ni exportación.",
+                    "retiro": "La familia puede rechazar o retirar este permiso. Se conservan las decisiones y la ayuda inmediata sigue disponible."
+                  },
+                  "constancia": {
+                    "perfilId": "00000000-0000-4000-8000-000000000001",
+                    "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                    "finalidad": "ANALISIS_LOCAL",
+                    "decision": "ACEPTAR",
+                    "version": "1.0.0",
+                    "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                    "momento": "2026-01-10T10:04:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/analisis": {
+      "post": {
+        "operationId": "prepararBorrador",
+        "summary": "Psicología o DECE con HISTORIAL y ANALISIS_LOCAL. Solo admite el ámbito del borrador. Sin texto libre ni adjuntos.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ambito": {
+                    "type": "string",
+                    "enum": [
+                      "AULA",
+                      "GENERAL"
+                    ]
+                  }
+                },
+                "required": [
+                  "ambito"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "ambito": "AULA"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "estado": {
+                      "type": "string",
+                      "const": "PENDIENTE_VALIDACION_HUMANA"
+                    },
+                    "requiereValidacionHumana": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "exportable": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "observaciones": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "sugerencias": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "limites": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "referencias": {
+                      "minItems": 4,
+                      "maxItems": 4,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tema": {
+                            "type": "string",
+                            "enum": [
+                              "LOEI",
+                              "DIAC",
+                              "NEE",
+                              "SALUD_MENTAL"
+                            ]
+                          },
+                          "fuente": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "revision": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "tema",
+                          "fuente",
+                          "url",
+                          "revision"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "estado",
+                    "requiereValidacionHumana",
+                    "exportable",
+                    "observaciones",
+                    "sugerencias",
+                    "limites",
+                    "referencias"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "estado": "PENDIENTE_VALIDACION_HUMANA",
+                  "requiereValidacionHumana": true,
+                  "exportable": false,
+                  "observaciones": [
+                    "En la mayoría de los registros recientes se señaló ruido antes del episodio."
+                  ],
+                  "sugerencias": [
+                    "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo."
+                  ],
+                  "referencias": [
+                    {
+                      "tema": "LOEI",
+                      "fuente": "Ley Orgánica de Educación Intercultural, edición consultada de 2024, art. 47",
+                      "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2024/01/Ley-organica-de-educacion-intercultural-LOEI-reformada.pdf#page=49",
+                      "revision": "Comprobar si el apoyo facilita la participación y reduce una barrera del entorno."
+                    },
+                    {
+                      "tema": "DIAC",
+                      "fuente": "Acuerdo MINEDUC-ME-2016-00122-A codificado, arts. 12 y 13",
+                      "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2022/10/Acuerdo-No-MINEDUC-ME-2016-00122-A_Codificado.pdf#page=6",
+                      "revision": "Contrastar el ajuste con la planificación individual aplicable y la planificación del aula."
+                    },
+                    {
+                      "tema": "NEE",
+                      "fuente": "Acuerdo MINEDUC-MINEDUC-2023-00084-A, arts. 7 a 9",
+                      "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2023/11/MINEDUC-MINEDUC-2023-00084-A.pdf#page=6",
+                      "revision": "Revisar la accesibilidad del material y del espacio con el equipo educativo."
+                    },
+                    {
+                      "tema": "SALUD_MENTAL",
+                      "fuente": "Ley Orgánica de Salud Mental, Registro Oficial 471 de 2024, p. 8",
+                      "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2024/07/LEY-ORGANICA-SALUD-MENTAL.pdf#page=8",
+                      "revision": "Valorar el bienestar en el entorno educativo y mantener el alcance pedagógico."
+                    }
+                  ],
+                  "limites": [
+                    "Requiere validación humana antes de cualquier uso o exportación. Verificar vigencia y pertinencia de las referencias.",
+                    "Los registros no establecen causas ni permiten diagnosticar o prescribir tratamientos.",
+                    "Revisar la propuesta con el docente. Los registros pueden incluir situaciones fuera del aula."
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/reporte-basico": {
+      "get": {
+        "operationId": "reporteBasico",
+        "summary": "Conteos de episodios y valoraciones con permiso HISTORIAL, independientes del análisis.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "si": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "parcial": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "no": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "sinValoracion": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "total",
+                    "si",
+                    "parcial",
+                    "no",
+                    "sinValoracion"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "total": 5,
+                  "si": 2,
+                  "parcial": 1,
+                  "no": 1,
+                  "sinValoracion": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
     "/auth/registro": {
       "post": {
         "operationId": "registrar",

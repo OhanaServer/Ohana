@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { ABC, Conteo, Efectividad, Episodio, Recurso } from '../entities/domain';
+import type { ABC, Conteo, Efectividad, Episodio, Recurso, ReporteBasico } from '../entities/domain';
 import type { AlmacenamientoVideoPort, CrisisRepository } from '../ports/output';
 
 const campos = `id, perfil_id AS "perfilId", autor_id AS "autorId", momento, antecedente, conducta,
@@ -51,6 +51,25 @@ export class PgCrisis implements CrisisRepository {
       `SELECT tecnica, efectividad, count(*)::int AS cantidad FROM registros_crisis_abc
        WHERE perfil_id=$1 AND efectividad IS NOT NULL GROUP BY tecnica, efectividad`, [perfilId],
     )).rows;
+  }
+
+  async antecedentesRecientes(perfilId: string) {
+    return (await this.sql.query<{ antecedente: unknown }>(
+      `SELECT antecedente FROM registros_crisis_abc WHERE perfil_id=$1
+       ORDER BY momento DESC, id DESC LIMIT 20`, [perfilId],
+    )).rows;
+  }
+
+  async reporteBasico(perfilId: string) {
+    const { rows } = await this.sql.query<ReporteBasico>(
+      `SELECT count(*)::int AS total,
+         (count(*) FILTER (WHERE efectividad='SI'))::int AS si,
+         (count(*) FILTER (WHERE efectividad='PARCIAL'))::int AS parcial,
+         (count(*) FILTER (WHERE efectividad='NO'))::int AS no,
+         (count(*) FILTER (WHERE efectividad IS NULL))::int AS "sinValoracion"
+       FROM registros_crisis_abc WHERE perfil_id=$1`, [perfilId],
+    );
+    return rows[0]!;
   }
 
   async historial(perfilId: string, limite: number, desde: number) {

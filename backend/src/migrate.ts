@@ -8,6 +8,7 @@ const migraciones = [
   { archivo: '002_institutions.sql', revision: 1 },
   { archivo: '003_rls.sql', revision: 3 },
   { archivo: '004_directorio.sql', revision: 1 },
+  { archivo: '006_analisis_local.sql', revision: 1 },
 ];
 
 async function otorgarAcceso(client: PoolClient, rol: string) {

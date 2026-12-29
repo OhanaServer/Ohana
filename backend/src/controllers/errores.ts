@@ -1,6 +1,6 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseError } from 'pg';
 import { ErrorDominio, type Motivo } from '../entities/errores';
 
@@ -13,12 +13,16 @@ export const errores = {
   409: ['CONFLICTO', 'La solicitud entra en conflicto con el estado actual.'],
   413: ['CUERPO_EXCESIVO', 'La solicitud supera el tamaño permitido.'],
   416: ['RANGO_INVALIDO', 'Intervalo no disponible.'],
+  422: ['CONTEXTO_NO_APTO', 'El contexto no permite preparar un borrador.'],
   500: ['ERROR_INTERNO', 'No se pudo completar la solicitud.'],
+  502: ['BORRADOR_RECHAZADO', 'El borrador no superó la revisión automática.'],
+  503: ['ANALISIS_NO_DISPONIBLE', 'El análisis no está disponible. Puedes consultar el reporte básico.'],
 } as const;
 export type EstadoError = keyof typeof errores;
 
 const estados: Record<Motivo, EstadoError> = {
   datos: 400, sesion: 401, permiso: 403, ausente: 404, conflicto: 409,
+  riesgo: 422, salida: 502, indisponible: 503,
 };
 
 function estado(error: unknown): EstadoError {
@@ -50,6 +54,11 @@ export class ErroresHttp implements ExceptionFilter {
     const res = host.switchToHttp().getResponse<ServerResponse>();
     const status = estado(error);
     const [code, message] = errores[status];
+    const req = host.switchToHttp().getRequest<IncomingMessage>();
+    // También cubre el rechazo del guard y los errores del lector JSON previo al controlador.
+    if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/analisis\/?(?:\?|$)/i.test(req.url ?? '')) {
+      console.info({ evento: 'ANALISIS_LOCAL', resultado: code });
+    }
     const traceId = randomUUID();
     if (status === 500) console.error({ code, traceId, exceptionName: tipoInterno(error) });
     if (res.headersSent) return res.end();

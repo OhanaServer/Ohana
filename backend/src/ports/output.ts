@@ -1,12 +1,17 @@
 import type {
-  ABC, Adulto, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Curso, Docente,
-  Efectividad, Episodio, Estudiante, Pauta, Perfil, Recurso, Rol,
+  ABC, Adulto, Categoria, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Curso, Docente,
+  Efectividad, Episodio, Estudiante, Pauta, Perfil, Recurso, ReporteBasico, Rol,
 } from '../entities/domain';
 
 export const IDENTIDAD = Symbol('IdentidadRepository');
 export const TRANSACCIONES = Symbol('Transacciones');
 export const VIDEOS = Symbol('AlmacenamientoVideoPort');
 export const TOKENS = Symbol('Tokens');
+export const MOTOR_ANALISIS = Symbol('MotorAnalisisIAPort');
+
+export interface MotorAnalisisIAPort {
+  analizar(categoria: Categoria, cancelacion: AbortSignal): Promise<unknown>;
+}
 
 export interface Tokens {
   emitir(contexto: ContextoAutenticado): Promise<{ token: string; vence: Date }>;
@@ -39,6 +44,8 @@ export interface CrisisRepository {
   buscar(perfilId: string, id: string): Promise<Episodio | undefined>;
   valorar(perfilId: string, id: string, valor: Efectividad): Promise<Episodio>;
   conteos(perfilId: string): Promise<Conteo[]>;
+  antecedentesRecientes(perfilId: string): Promise<unknown[]>;
+  reporteBasico(perfilId: string): Promise<ReporteBasico>;
   historial(perfilId: string, limite: number, desde: number): Promise<Episodio[]>;
 }
 

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { errores, type EstadoError } from '../controllers/errores';
 import * as dto from '../dtos/requests';
 import { rolesInstitucionales, rolesV1, tramos, valoraciones } from '../entities/domain';
-import { aviso } from '../services/perfiles.service';
+import { aviso, avisoAnalisis } from '../services/perfiles.service';
 import * as ej from './ejemplos';
 
 const fecha = z.iso.datetime();
@@ -32,6 +32,24 @@ const episodio = dto.seleccion.extend({
 });
 const historial = z.strictObject({
   episodios: z.array(episodio), limite: z.int().min(1).max(100), desde: z.int().nonnegative(), aviso: avisos,
+});
+
+const avisoLocal = z.strictObject({
+  version: z.string(), finalidad: z.literal('ANALISIS_LOCAL'), alcance: z.string(), acceso: z.string(), retiro: z.string(),
+});
+const constanciaLocal = dto.permisoAnalisis.extend({
+  perfilId: dto.uuid, autorizanteId: dto.uuid, finalidad: avisoLocal.shape.finalidad, momento: fecha,
+});
+const cantidad = z.int().nonnegative();
+const reporte = z.strictObject({ total: cantidad, si: cantidad, parcial: cantidad, no: cantidad, sinValoracion: cantidad });
+const textos = z.array(z.string().min(1)).min(1);
+const borrador = z.strictObject({
+  estado: z.literal('PENDIENTE_VALIDACION_HUMANA'),
+  requiereValidacionHumana: z.literal(true), exportable: z.literal(false),
+  observaciones: textos, sugerencias: textos, limites: textos,
+  referencias: z.array(z.strictObject({
+    tema: z.enum(['LOEI','DIAC','NEE','SALUD_MENTAL']), fuente: z.string(), url: z.url(), revision: z.string(),
+  })).length(4),
 });
 
 function schema(tipo: z.ZodType) {
@@ -103,6 +121,22 @@ export const documento = {
     responses: fallos,
   },
   paths: {
+    '/ninos/{id}/consentimiento-analisis': {
+      get: operacion('consultarPermisoAnalisis', 'El titular consulta el aviso y las decisiones de análisis local.',
+        json(z.strictObject({ aviso: avisoLocal, decisiones: z.array(constanciaLocal) }),
+          { aviso: avisoAnalisis, decisiones: [ej.constanciaAnalisis] }), { parametros: [id] }),
+      post: operacion('decidirPermisoAnalisis', 'El titular autoriza, rechaza o retira el análisis local. Aceptar requiere HISTORIAL vigente.',
+        json(z.strictObject({ aviso: avisoLocal, constancia: constanciaLocal }),
+          { aviso: avisoAnalisis, constancia: ej.constanciaAnalisis }),
+        { parametros: [id], body: json(dto.permisoAnalisis, ej.decisionAnalisis), status: 201, errores: [409] }),
+    },
+    '/ninos/{id}/analisis': { post: operacion('prepararBorrador',
+      'Psicología o DECE con HISTORIAL y ANALISIS_LOCAL. Solo admite el ámbito del borrador. Sin texto libre ni adjuntos.',
+      json(borrador, ej.borrador),
+      { parametros: [id], body: json(dto.analisis, { ambito: 'AULA' }), errores: [422, 502, 503] }) },
+    '/ninos/{id}/reporte-basico': { get: operacion('reporteBasico',
+      'Conteos de episodios y valoraciones con permiso HISTORIAL, independientes del análisis.',
+      json(reporte, { total: 5, si: 2, parcial: 1, no: 1, sinValoracion: 1 }), { parametros: [id] }) },
     '/auth/registro': { post: operacion('registrar', 'Registrar adulto', json(adulto, ej.adulto), {
       publico: true, body: json(dto.registro, { ...ej.login, rol: 'FAMILIA' }), status: 201, errores: [409],
     }) },

@@ -24,7 +24,7 @@ export interface Consentimiento {
   perfilId: string;
   autorizanteId: string;
   destinatarioId: string;
-  finalidad: Finalidad;
+  finalidad: Finalidad | 'ANALISIS_LOCAL';
   version: string;
   decision: typeof decisiones[number];
   momento: Date;
@@ -52,6 +52,9 @@ export type Credenciales = { correo: string; clave: string };
 export type Alta = Credenciales & Pick<Adulto, 'rol'>;
 export type CambioPerfil = Pick<Perfil, 'alias' | 'edad'>;
 export type NuevoPerfil = CambioPerfil & { consentimiento: { version: string; decision: 'ACEPTAR' } };
-export type Decision = Omit<Consentimiento, 'momento' | 'autorizanteId'>;
+export type Decision = Omit<Consentimiento, 'momento' | 'autorizanteId' | 'finalidad'> & { finalidad: Finalidad };
+export type DecisionAnalisis = Pick<Decision, 'destinatarioId' | 'decision' | 'version'>;
+export type Categoria = 'AMBIENTE' | 'TRANSICIONES' | 'TIEMPOS';
+export interface ReporteBasico { total: number; si: number; parcial: number; no: number; sinValoracion: number }
 export type Seleccion = ABC & Pick<Episodio, 'perfilId'>;
 export type Paginacion = { limite: number; desde: number };

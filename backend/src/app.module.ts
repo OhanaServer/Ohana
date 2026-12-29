@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { configurarJwt, JwtStrategy } from './auth/jwt.strategy';
+import { AnalisisController } from './controllers/analisis.controller';
 import { CrisisController } from './controllers/crisis.controller';
 import { DirectorioController } from './controllers/directorio.controller';
 import { ErroresHttp } from './controllers/errores';
@@ -9,7 +10,10 @@ import { SesionGuard } from './controllers/http';
 import { IdentidadController } from './controllers/identidad.controller';
 import { PerfilesController } from './controllers/perfiles.controller';
 import { OpenApiController } from './controllers/openapi.controller';
-import { IDENTIDAD, TOKENS, TRANSACCIONES, VIDEOS } from './ports/output';
+import { IDENTIDAD, MOTOR_ANALISIS, TOKENS, TRANSACCIONES, VIDEOS, type MotorAnalisisIAPort } from './ports/output';
+import { GeminiApiAdapter, proveedorIA } from './repositories/gemini-api.adapter';
+import { MotorPedagogicoLocal } from './repositories/motor-pedagogico.local';
+import { AnalisisService } from './services/analisis.service';
 import { CatalogoLocal } from './repositories/catalogo.local';
 import { Database, PgTransacciones } from './repositories/database';
 import { PgIdentidad } from './repositories/identidad.repository';
@@ -20,9 +24,15 @@ import { PerfilesService } from './services/perfiles.service';
 
 @Module({
   imports: [JwtModule.registerAsync({ useFactory: configurarJwt })],
-  controllers: [CrisisController, DirectorioController, IdentidadController, PerfilesController, OpenApiController],
+  controllers: [AnalisisController, CrisisController, DirectorioController, IdentidadController, PerfilesController,
+    OpenApiController],
   providers: [
-    Database, CrisisService, DirectorioService, IdentidadService, PerfilesService,
+    Database, CrisisService, DirectorioService, IdentidadService, PerfilesService, AnalisisService,
+    {
+      provide: MOTOR_ANALISIS,
+      useFactory: (): MotorAnalisisIAPort =>
+        proveedorIA() === 'gemini' ? new GeminiApiAdapter() : new MotorPedagogicoLocal(),
+    },
     { provide: IDENTIDAD, useClass: PgIdentidad },
     { provide: TOKENS, useClass: JwtStrategy },
     { provide: TRANSACCIONES, useClass: PgTransacciones },

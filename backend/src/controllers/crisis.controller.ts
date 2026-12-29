@@ -43,6 +43,11 @@ export class CrisisController {
     return { episodios: episodios.map(episodioHttp), limite, desde, aviso };
   }
 
+  @Get('ninos/:id/reporte-basico')
+  reporte(@Sesion() adulto: Adulto, @Param('id') id: string) {
+    return this.crisis.reporteBasico(adulto, validar(uuid, id));
+  }
+
   @Publico() @Get('videos/:clave')
   video(@Param('clave') clave: string, @Headers('range') range: string | undefined,
     @Res({ passthrough: true }) res: ServerResponse) {

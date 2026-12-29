@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, type IncomingMessage } from 'node:http';
 import { Pool } from 'pg';
 import { JwtService } from '@nestjs/jwt';
 import { z } from 'zod';
@@ -9,6 +11,7 @@ import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
 import { IdentidadService } from '../src/services/identidad.service';
 import { Database } from '../src/repositories/database';
+import { MOTOR_ANALISIS, type MotorAnalisisIAPort } from '../src/ports/output';
 import { ClienteContrato, compatible, comprobarDocumento } from './validar-contrato';
 import { postgres } from './postgres';
 import { claveDePrueba } from './entorno';
@@ -29,6 +32,9 @@ let perfilId: string;
 const cuenta = z.object({ id: z.uuidv4(), token: z.string() });
 type Cuenta = z.infer<typeof cuenta>;
 const historial = '/ninos/{id}/historial';
+const analisis = '/ninos/{id}/analisis';
+const permisoLocal = '/ninos/{id}/consentimiento-analisis';
+const reporte = '/ninos/{id}/reporte-basico';
 const valorar = '/ninos/{id}/crisis/{episodioId}/valoracion';
 const version = '1.1.0';
 const datos = { alias: 'Sol', edad: 5 };
@@ -63,6 +69,31 @@ function decidir(id: string, destinatario: Cuenta, finalidad: 'INTERVENCION' | '
   return api.enviar('POST', '/consentimientos', estado, {
     token: actor.token, body: { perfilId: id, destinatarioId: destinatario.id, finalidad, decision, version },
   });
+}
+
+function consentir(id: string, decision = 'ACEPTAR', estado = 201, destinatario = dece) {
+  return api.enviar('POST', permisoLocal, estado, {
+    path: { id }, token: representante.token, body: { destinatarioId: destinatario.id, version: '1.0.0', decision },
+  });
+}
+
+function analizar(id: string, estado = 200, body: unknown = { ambito: 'AULA' }, actor = dece) {
+  return api.enviar('POST', analisis, estado, { path: { id }, token: actor.token, body });
+}
+
+function registrarAbc(id: string) {
+  return api.enviar('POST', '/crisis', 201, {
+    token: representante.token,
+    body: { perfilId: id, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' },
+  });
+}
+
+async function contextoAutorizado() {
+  const id = await crearPerfil();
+  await decidir(id, dece, 'HISTORIAL', 'ACEPTAR');
+  await consentir(id);
+  for (let i = 0; i < 3; i++) await registrarAbc(id);
+  return id;
 }
 
 before(async () => {
@@ -135,6 +166,10 @@ void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas 
     await api.enviar('GET', ruta, 200, { token: dece.token });
   }
   await api.enviar('GET', '/docentes/me/estudiantes', 200, { token: docente.token });
+  const autorizado = await contextoAutorizado();
+  await api.enviar('GET', permisoLocal, 200, { path: { id: autorizado }, token: representante.token });
+  await analizar(autorizado);
+  await api.enviar('GET', reporte, 200, { path: { id: autorizado }, token: dece.token });
   api.verificarCobertura();
 });
 
@@ -300,6 +335,10 @@ void test('OH-12 G2 | dos instancias con la misma clave aíslan los tres roles p
     const alta = await destino.enviar('POST', '/ninos', 201,
       { token: titular.token, body: { ...datos, consentimiento: aceptacion } });
     const path = z.object({ perfil: z.object({ id: z.uuid() }) }).parse(alta).perfil;
+    await destino.enviar('POST', analisis, 401, { path, token: dece.token, body: { ambito: 'GENERAL' } });
+    await analizar(path.id, 403);
+    await api.enviar('GET', reporte, 403, { path, token: dece.token });
+    await consentir(path.id, 'ACEPTAR', 403);
     for (const [actor, ruta] of [[representante, '/ninos/{id}'], [docente, pautas], [dece, historial]] as const) {
       await destino.enviar('GET', ruta, 401, { path, token: actor.token });
       await api.enviar('GET', ruta, 403, { path, token: actor.token });
@@ -345,6 +384,267 @@ void test('OH-12 G3 | decisiones versionadas, retiro inmediato con el mismo JWT 
   await api.enviar('GET', '/avisos', 200);
   await api.enviar('GET', '/catalogo', 200);
   await api.enviar('GET', '/videos/{clave}', 200, { path: { clave: 'circulo.mp4' } });
+});
+
+void test('OH-35 G1 y G3 | solo se procesa una categoría y el borrador local necesita validación humana', async t => {
+  const id = await contextoAutorizado();
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const respuesta = await analizar(id);
+  assert.equal(motor.mock.callCount(), 1);
+  const [categoria, cancelacion] = motor.mock.calls[0]!.arguments;
+  assert.equal(categoria, 'AMBIENTE');
+  assert.ok(cancelacion instanceof AbortSignal);
+  const datos = z.object({
+    estado: z.literal('PENDIENTE_VALIDACION_HUMANA'),
+    requiereValidacionHumana: z.literal(true), exportable: z.literal(false),
+    observaciones: z.array(z.string()).min(1), limites: z.array(z.string()).min(1),
+    referencias: z.array(z.object({ tema: z.string(), url: z.string().startsWith('https://educacion.gob.ec/') })),
+  }).parse(respuesta);
+  assert.deepEqual(datos.referencias.map(r => r.tema), ['LOEI', 'DIAC', 'NEE', 'SALUD_MENTAL']);
+  for (const dato of [id, dece.id, representante.id, 'Sol', 'LLANTO', 'PAUSA']) {
+    assert.ok(!JSON.stringify(respuesta).includes(dato));
+  }
+  const decisiones = await api.enviar('GET', '/consentimientos', 200, { token: representante.token, query: { perfilId: id } });
+  assert.ok(!JSON.stringify(decisiones).includes('ANALISIS_LOCAL'));
+  motor.mock.mockImplementation(() => Promise.resolve({ ajuste: 'ESPACIO_TRANQUILO', diagnostico: 'privado' }));
+  await analizar(id, 502);
+  motor.mock.mockImplementation(() => Promise.resolve({ ajuste: 'prescripción' }));
+  await analizar(id, 502);
+});
+
+void test('OH-35 G2 | denegación, retiro y riesgo impiden invocar al motor. Auditoría sin contenido', async t => {
+  const id = await crearPerfil();
+  const path = { id };
+  const token = dece.token;
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const auditoria = t.mock.method(console, 'info', () => undefined);
+  await api.enviar('POST', analisis, 401, { path, body: { ambito: 'AULA' } });
+  await consentir(id, 'ACEPTAR', 403);
+  await decidir(id, dece, 'HISTORIAL', 'ACEPTAR');
+  await analizar(id, 403);
+  await consentir(id, 'RECHAZAR');
+  await analizar(id, 403);
+  await consentir(id);
+  await analizar(id, 422);
+  for (let i = 0; i < 3; i++) await registrarAbc(id);
+  const extras = [
+    { nombre: 'Sol' }, { cedula: '0000000000' }, { correo: 'sintetico@example.test' }, { telefono: '0000000000' },
+    { direccion: 'Calle de prueba' }, { audio: [1, 2] }, { video: 'clip.mp4' }, { imagen: 'foto' },
+    { documento: { contenido: 'original' } }, { ambito: 'Nombre privado' }, { requiereValidacionHumana: false },
+  ];
+  for (const extra of extras) await analizar(id, 400, { ambito: 'AULA', ...extra });
+  await api.enviar('POST', analisis, 400, { token, path, body: { ambito: 'AULA' }, query: { alias: 'Sol' } });
+  await api.enviar('POST', analisis, 400, { token, path, raw: '{"dato":"privado"' });
+  await api.enviar('POST', analisis, 413, { token, path, body: { archivo: 'x'.repeat(120000) } });
+  // Simular datos históricos que no pasaron por el DTO actual.
+  await admin.query("UPDATE registros_crisis_abc SET antecedente='Sol' WHERE perfil_id=$1", [id]);
+  await analizar(id, 422);
+  for (const cuenta of [docente, otra, representante]) await analizar(id, 403, { ambito: 'GENERAL' }, cuenta);
+  await consentir(id, 'RETIRAR');
+  await analizar(id, 403);
+  await consentir(id);
+  await decidir(id, dece, 'HISTORIAL', 'RETIRAR');
+  await analizar(id, 403);
+  await decidir(id, dece, 'HISTORIAL', 'ACEPTAR');
+  await analizar(id, 403);
+  assert.equal(motor.mock.callCount(), 0);
+  const eventos = auditoria.mock.calls.map(c => c.arguments);
+  const esquema = z.tuple([z.strictObject({
+    evento: z.literal('ANALISIS_LOCAL'), resultado: z.enum(['NO_AUTENTICADO', 'ACCESO_DENEGADO',
+      'CONTEXTO_NO_APTO', 'ENTRADA_INVALIDA', 'CUERPO_EXCESIVO']),
+  })]);
+  assert.deepEqual(eventos.map(evento => esquema.parse(evento)[0].resultado), [
+    'NO_AUTENTICADO', 'ACCESO_DENEGADO', 'ACCESO_DENEGADO', 'CONTEXTO_NO_APTO',
+    ...extras.map(() => 'ENTRADA_INVALIDA'), 'ENTRADA_INVALIDA', 'ENTRADA_INVALIDA', 'CUERPO_EXCESIVO',
+    'CONTEXTO_NO_APTO', ...Array.from({ length: 6 }, () => 'ACCESO_DENEGADO'),
+  ]);
+});
+
+function diferida<T>() {
+  let resolve!: (valor: T) => void;
+  const promise = new Promise<T>(resolver => { resolve = resolver; });
+  return { promise, resolve };
+}
+
+void test('OH-35 G4 | un motor bloqueado o caído no retiene el perfil, el video ni los conteos', async t => {
+  const id = await contextoAutorizado();
+  const path = { id };
+  const token = representante.token;
+  const inicio = diferida<void>();
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  motor.mock.mockImplementation(() => {
+    inicio.resolve();
+    return new Promise<never>(() => undefined);
+  });
+  const pendiente = analizar(id, 503);
+  await Promise.race([inicio.promise, pendiente.then(() => assert.fail('No se inició el análisis'))]);
+  const episodio = z.object({ video: z.string(), episodioId: z.uuid() }).parse(await registrarAbc(id));
+  await api.enviar('GET', '/videos/{clave}', 200, { path: { clave: episodio.video.split('/').at(-1)! } });
+  await api.enviar('PUT', valorar, 200, { token, path: { id, episodioId: episodio.episodioId }, body: { efectividad: 'SI' } });
+  const esperado = { total: 4, si: 1, parcial: 0, no: 0, sinValoracion: 3 };
+  assert.deepEqual(await api.enviar('GET', reporte, 200, { path, token }), esperado);
+  assert.equal(motor.mock.calls[0]!.arguments[1].aborted, false);
+  await pendiente;
+  assert.equal(motor.mock.calls[0]!.arguments[1].aborted, true);
+  motor.mock.mockImplementation(() => Promise.reject(new Error('detalle privado')));
+  await analizar(id, 503);
+  await registrarAbc(id);
+  assert.deepEqual(await api.enviar('GET', reporte, 200, { path, token }),
+    { ...esperado, total: 5, sinValoracion: 4 });
+  assert.equal(motor.mock.callCount(), 2);
+});
+
+void test('OH-35 G2 | retirar el consentimiento durante el análisis impide entregar el borrador', async t => {
+  const id = await contextoAutorizado();
+  const inicio = diferida<void>();
+  const respuesta = diferida<unknown>();
+  t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar', () => {
+    inicio.resolve();
+    return respuesta.promise;
+  });
+  const pendiente = analizar(id, 403);
+  await Promise.race([inicio.promise, pendiente.then(() => assert.fail('No se inició el análisis'))]);
+  await consentir(id, 'RETIRAR');
+  respuesta.resolve({ ajuste: 'ESPACIO_TRANQUILO' });
+  await pendiente;
+});
+
+void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y G4', async t => {
+  type ModoGemini = 'normal' | 'diagnostico' | 'prosa' | 'error503' | 'lento';
+  let modo: ModoGemini = 'normal';
+  const inicioLento = diferida<void>();
+  const peticiones: { method: string | undefined; url: string | undefined; apiKey: string | string[] | undefined; body: string }[] = [];
+
+  const mockGemini = createServer((req: IncomingMessage, res) => {
+    const trozos: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => { trozos.push(chunk); });
+    req.on('end', () => {
+      peticiones.push({
+        method: req.method,
+        url: req.url,
+        apiKey: req.headers['x-goog-api-key'],
+        body: Buffer.concat(trozos).toString('utf8'),
+      });
+      const responderJson = (status: number, body: string) => {
+        if (res.writableEnded || res.destroyed) return;
+        res.statusCode = status;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(body);
+      };
+      if (modo === 'error503') {
+        responderJson(503, JSON.stringify({ error: { message: 'servicio no disponible' } }));
+        return;
+      }
+      if (modo === 'lento') {
+        inicioLento.resolve();
+        const timer = setTimeout(() => responderJson(200, '{}'), 1500);
+        res.on('close', () => clearTimeout(timer));
+        return;
+      }
+      const texto = modo === 'diagnostico'
+        ? JSON.stringify({ ajuste: 'Diagnóstico TEA: prescribir terapia' })
+        : modo === 'prosa'
+          ? 'Se sugiere evaluación clínica inmediata.'
+          : JSON.stringify({ ajuste: 'ESPACIO_TRANQUILO' });
+      responderJson(200, JSON.stringify({ candidates: [{ content: { parts: [{ text: texto }] } }] }));
+    });
+  });
+  mockGemini.listen(0, '127.0.0.1');
+  await once(mockGemini, 'listening');
+  const address = mockGemini.address();
+  assert.ok(address && typeof address !== 'string');
+  t.after(async () => {
+    mockGemini.closeAllConnections();
+    await new Promise<void>(resolve => mockGemini.close(() => resolve()));
+  });
+
+  const clavesEnv = ['IA_PROVIDER', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_API_BASE_URL', 'GEMINI_TIMEOUT_MS'] as const;
+  const envPrevio = Object.fromEntries(clavesEnv.map(k => [k, process.env[k]]));
+  t.after(() => {
+    for (const clave of clavesEnv) {
+      const valor = envPrevio[clave];
+      if (valor === undefined) delete process.env[clave];
+      else process.env[clave] = valor;
+    }
+  });
+  const clavePrueba = 'clave-sintetica-prueba';
+  process.env.IA_PROVIDER = 'gemini';
+  process.env.GEMINI_API_KEY = clavePrueba;
+  process.env.GEMINI_MODEL = 'gemini-2.5-flash';
+  process.env.GEMINI_API_BASE_URL = `http://127.0.0.1:${address.port}`;
+  process.env.GEMINI_TIMEOUT_MS = '200';
+
+  const appGemini = await iniciar(0);
+  t.after(() => appGemini.close());
+  const clienteGemini = new ClienteContrato(await appGemini.getUrl(), api.spec);
+  const auditoria = t.mock.method(console, 'info', () => undefined);
+
+  // G2: sin consentimiento, sin mayoría (422) y tras retiro no sale ninguna petición externa.
+  const id = await crearPerfil();
+  await decidir(id, dece, 'HISTORIAL', 'ACEPTAR');
+  await clienteGemini.enviar('POST', analisis, 403, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
+  await consentir(id);
+  await clienteGemini.enviar('POST', analisis, 422, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
+  for (let i = 0; i < 3; i++) await registrarAbc(id);
+  await consentir(id, 'RETIRAR');
+  await clienteGemini.enviar('POST', analisis, 403, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
+  assert.equal(peticiones.length, 0);
+  for (const call of auditoria.mock.calls) {
+    const evento = z.strictObject({ evento: z.literal('ANALISIS_LOCAL'), resultado: z.string() }).parse(call.arguments[0]);
+    assert.ok(!JSON.stringify(evento).includes(id));
+    assert.ok(!JSON.stringify(evento).includes(clavePrueba));
+  }
+
+  // G1: con consentimiento vigente solo se envía la categoría anonimizada y se exige validación humana.
+  await consentir(id);
+  const borrador = await clienteGemini.enviar('POST', analisis, 200,
+    { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
+  const valido = z.object({
+    estado: z.literal('PENDIENTE_VALIDACION_HUMANA'),
+    requiereValidacionHumana: z.literal(true),
+    exportable: z.literal(false),
+    referencias: z.array(z.object({ tema: z.string() })).length(4),
+  }).parse(borrador);
+  assert.deepEqual(valido.referencias.map(r => r.tema), ['LOEI', 'DIAC', 'NEE', 'SALUD_MENTAL']);
+  assert.equal(peticiones.length, 1);
+  const unica = peticiones[0]!;
+  assert.equal(unica.method, 'POST');
+  assert.equal(unica.url, '/v1beta/models/gemini-2.5-flash:generateContent');
+  assert.equal(unica.apiKey, clavePrueba);
+  assert.ok(unica.body.includes('AMBIENTE'));
+  for (const dato of [id, dece.id, representante.id, 'Sol', 'LLANTO', 'PAUSA', clavePrueba]) {
+    assert.ok(!unica.body.includes(dato));
+  }
+
+  // G3: diagnósticos, prescripciones o prosa libre son rechazados con 502 BORRADOR_RECHAZADO.
+  for (const salidaInvalida of ['diagnostico', 'prosa'] as const) {
+    modo = salidaInvalida;
+    const err = error.parse(await clienteGemini.enviar('POST', analisis, 502,
+      { path: { id }, token: dece.token, body: { ambito: 'AULA' } }));
+    assert.equal(err.code, 'BORRADOR_RECHAZADO');
+  }
+
+  // G4: ante 503 o timeout el análisis devuelve 503 sin bloquear crisis, video ni reporte básico.
+  modo = 'error503';
+  const err503 = error.parse(await clienteGemini.enviar('POST', analisis, 503,
+    { path: { id }, token: dece.token, body: { ambito: 'AULA' } }));
+  assert.equal(err503.code, 'ANALISIS_NO_DISPONIBLE');
+
+  modo = 'lento';
+  const pendiente = clienteGemini.enviar('POST', analisis, 503,
+    { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
+  await Promise.race([inicioLento.promise, pendiente.then(() => assert.fail('No se inició la espera lenta'))]);
+  const episodio = z.object({ video: z.string(), episodioId: z.uuid() }).parse(await clienteGemini.enviar('POST', '/crisis', 201, {
+    token: representante.token,
+    body: { perfilId: id, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' },
+  }));
+  await clienteGemini.enviar('GET', '/videos/{clave}', 200, { path: { clave: episodio.video.split('/').at(-1)! } });
+  await clienteGemini.enviar('PUT', valorar, 200,
+    { token: representante.token, path: { id, episodioId: episodio.episodioId }, body: { efectividad: 'SI' } });
+  assert.deepEqual(await clienteGemini.enviar('GET', reporte, 200, { path: { id }, token: representante.token }),
+    { total: 4, si: 1, parcial: 0, no: 0, sinValoracion: 3 });
+  const errTimeout = error.parse(await pendiente);
+  assert.equal(errTimeout.code, 'ANALISIS_NO_DISPONIBLE');
 });
 
 void test('OH-76 | directorio escolar con dos instituciones en la misma base', async t => {
