@@ -65,19 +65,21 @@ El adaptador `GeminiApiAdapter` (implementado con `fetch` nativo de Node.js, sin
 - `GEMINI_API_BASE_URL`: URL base (por defecto `https://generativelanguage.googleapis.com`).
 - `GEMINI_TIMEOUT_MS`: tiempo máximo de espera en milisegundos (por defecto `8000`).
 
-El consentimiento vigente `ANALISIS_LOCAL` describe procesamiento local en el piloto. Antes de habilitar transferencias externas hacia Gemini en producción, debe actualizarse el aviso y obtener autorización explícita de transferencia externa.
+El consentimiento `ANALISIS_LOCAL` se reserva estrictamente para el motor local determinista (`"Sin envío externo"`). Para habilitar envíos externos anonimizados con `IA_PROVIDER=gemini`, se requiere la finalidad independiente y opcional `ANALISIS_EXTERNO_IA` (desactivada por defecto). Si el perfil solo tiene `ANALISIS_LOCAL` o retiró `ANALISIS_EXTERNO_IA`, el servidor bloquea la transmisión con `403` sin realizar llamadas HTTP a Gemini.
 
-Desde `backend/`, ejecuta `npm run build` y `npm run migrate` con el propietario y `OHANA_APP_ROLE` antes de iniciar la API. La migración `006_analisis_local.sql` agrega la finalidad independiente `ANALISIS_LOCAL` a las constancias existentes y restringe su visibilidad por RLS. Conserva la versión del aviso general y la superficie de las rutas anteriores. El permiso local no autoriza transferencias a terceros.
+Desde `backend/`, ejecuta `npm run build` y `npm run migrate` con el propietario y `OHANA_APP_ROLE` antes de iniciar la API. La migración `006_analisis_local.sql` agrega `ANALISIS_LOCAL` y `007_analisis_externo.sql` agrega `ANALISIS_EXTERNO_IA`, ambas con restricciones RLS independientes. Conservan la versión del aviso general y la superficie de las rutas anteriores.
 
 ### Acceso y retiro
 
-Las rutas requieren JWT. Se usan el usuario, el rol y la institución de la sesión verificada. La persona titular puede consultar el aviso específico y las decisiones incluso después de retirar el permiso base.
+Las rutas requieren JWT. Se usan el usuario, el rol y la institución de la sesión verificada. La persona titular puede consultar los avisos específicos y sus decisiones incluso después de retirar el permiso base.
 
 | Ruta bajo `/api/v1/ninos/{id}` | Uso |
 | --- | --- |
-| `GET /consentimiento-analisis` | La familia o representante titular consulta la finalidad, la versión, los destinatarios y el retiro. |
+| `GET /consentimiento-analisis` | La familia o representante titular consulta la finalidad local (`ANALISIS_LOCAL`), su versión, destinatarios y retiro. |
 | `POST /consentimiento-analisis` | El titular envía `destinatarioId`, `version` del aviso local y `decision` con `ACEPTAR`, `RECHAZAR` o `RETIRAR`. Aceptar requiere una delegación de historial vigente al mismo profesional. |
-| `POST /analisis` | Psicología o DECE/Inclusión con historial y autorización local posterior. Solo admite `{"ambito":"AULA"}` o `{"ambito":"GENERAL"}`. El ámbito orienta la revisión y no indica dónde ocurrió el episodio. |
+| `GET /consentimiento-analisis-externo` | La familia o representante titular consulta la finalidad opcional de envío externo anonimizado (`ANALISIS_EXTERNO_IA`), su versión, destinatarios y retiro. |
+| `POST /consentimiento-analisis-externo` | El titular autoriza, rechaza o retira el envío externo anonimizado (`ANALISIS_EXTERNO_IA`). Independiente de `ANALISIS_LOCAL`; aceptar requiere `HISTORIAL` vigente al mismo profesional. |
+| `POST /analisis` | Psicología o DECE/Inclusión con historial y autorización `ANALISIS_LOCAL` (motor local) o `ANALISIS_EXTERNO_IA` (cuando `IA_PROVIDER=gemini`). Solo admite `{"ambito":"AULA"}` o `{"ambito":"GENERAL"}`. El ámbito orienta la revisión y no indica dónde ocurrió el episodio. |
 | `GET /reporte-basico` | Titular o profesional con acceso al historial. Devuelve conteos JSON de episodios, respuestas y valoraciones ausentes. No genera un PDF. |
 
 Renovar el registro base o el historial requiere volver a autorizar el análisis. El servicio comprueba los permisos antes de consultar los antecedentes y antes de entregar el resultado. Libera la conexión y el bloqueo del perfil mientras espera al motor.

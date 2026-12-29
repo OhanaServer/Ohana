@@ -2,6 +2,7 @@ export const rolesV1 = ['FAMILIA', 'DOCENTE', 'PSICOLOGO'] as const;
 export const rolesInstitucionales = ['REPRESENTANTE', 'DOCENTE', 'DECE_INCLUSION'] as const;
 export const roles = [...rolesV1, 'REPRESENTANTE', 'DECE_INCLUSION'] as const;
 export const finalidades = ['REGISTRO_ABC', 'INTERVENCION', 'HISTORIAL'] as const;
+export const finalidadesAnalisis = ['ANALISIS_LOCAL', 'ANALISIS_EXTERNO_IA'] as const;
 export const decisiones = ['ACEPTAR', 'RECHAZAR', 'RETIRAR'] as const;
 export const valoraciones = ['SI', 'PARCIAL', 'NO'] as const;
 export const antecedentes = ['RUIDO', 'CAMBIO', 'ESPERA', 'OTRO'] as const;
@@ -10,6 +11,7 @@ export const consecuencias = ['PAUSA', 'MENOS_RUIDO', 'ACOMPANAMIENTO', 'OTRA'] 
 
 export type Rol = typeof roles[number];
 export type Finalidad = typeof finalidades[number];
+export type FinalidadAnalisis = typeof finalidadesAnalisis[number];
 export type Efectividad = typeof valoraciones[number];
 export interface Adulto { id: string; rol: Rol }
 export interface ContextoAutenticado { readonly userId: string; readonly institutionId: string; readonly role: Rol }
@@ -24,7 +26,7 @@ export interface Consentimiento {
   perfilId: string;
   autorizanteId: string;
   destinatarioId: string;
-  finalidad: Finalidad | 'ANALISIS_LOCAL';
+  finalidad: Finalidad | FinalidadAnalisis;
   version: string;
   decision: typeof decisiones[number];
   momento: Date;

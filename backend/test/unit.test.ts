@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { analisis, cierre, nuevoPerfil, seleccion, valoracion } from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
-import { aviso, avisoAnalisis, permite, permiteAnalisis } from '../src/services/perfiles.service';
+import { aviso, avisoAnalisis, avisoAnalisisExterno, permite, permiteAnalisis } from '../src/services/perfiles.service';
 import { anonimizar } from '../src/services/anonimizacion';
 import { prepararBorrador } from '../src/services/borrador';
 import { consultarMotor } from '../src/services/analisis.service';
@@ -60,6 +60,33 @@ void test('OH-35 G2 | sin historial y autorización posterior, sin mayoría o co
   for (const campo of ['nombre','cedula','correo','telefono','direccion','documento','adjunto','imagen','voz']) {
     assert.ok(!analisis.safeParse({ ambito: 'AULA', [campo]: 'sintético' }).success);
   }
+});
+
+void test('OH-35 | ANALISIS_EXTERNO_IA es independiente de ANALISIS_LOCAL y requiere autorización vigente', () => {
+  const local: Consentimiento = { ...historial, finalidad: 'ANALISIS_LOCAL', version: avisoAnalisis.version };
+  const externo: Consentimiento = { ...historial, finalidad: 'ANALISIS_EXTERNO_IA', version: avisoAnalisisExterno.version };
+  // Solo ANALISIS_LOCAL nunca autoriza el envío externo.
+  assert.ok(permiteAnalisis(psicologo, perfil, [local, historial, registro], 'ANALISIS_LOCAL'));
+  assert.ok(!permiteAnalisis(psicologo, perfil, [local, historial, registro], 'ANALISIS_EXTERNO_IA'));
+  // Con autorización externa vigente posterior a HISTORIAL se permite.
+  assert.ok(permiteAnalisis(psicologo, perfil, [externo, local, historial, registro], 'ANALISIS_EXTERNO_IA'));
+  for (const decisiones of [
+    [registro],
+    [externo, registro],
+    [historial, externo, registro],
+    [registro, externo, historial],
+    [{ ...externo, version: '0' }, historial, registro],
+    [{ ...externo, destinatarioId: randomUUID() }, historial, registro],
+    [{ ...externo, decision: 'RECHAZAR' as const }, externo, historial, registro],
+    [{ ...externo, decision: 'RETIRAR' as const }, externo, historial, registro],
+  ]) {
+    assert.ok(!permiteAnalisis(psicologo, perfil, decisiones, 'ANALISIS_EXTERNO_IA'));
+  }
+  // Retirar el permiso externo no invalida ANALISIS_LOCAL ni HISTORIAL.
+  const retiroExterno: Consentimiento = { ...externo, decision: 'RETIRAR' };
+  assert.ok(permite(psicologo, perfil, 'HISTORIAL', [retiroExterno, local, historial, registro]));
+  assert.ok(permiteAnalisis(psicologo, perfil, [retiroExterno, local, historial, registro], 'ANALISIS_LOCAL'));
+  assert.ok(!permiteAnalisis(psicologo, perfil, [retiroExterno, local, historial, registro], 'ANALISIS_EXTERNO_IA'));
 });
 
 void test('OH-35 G3 | ningún texto del motor, prescripción, diagnóstico ni cita inventada llega al borrador', () => {

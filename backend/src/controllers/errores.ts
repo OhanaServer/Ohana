@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseError } from 'pg';
 import { ErrorDominio, type Motivo } from '../entities/errores';
+import { proveedorIA } from '../repositories/gemini-api.adapter';
 
 // Lista cerrada compartida con OpenAPI. Nunca interpolar mensajes de excepciones.
 export const errores = {
@@ -50,6 +51,8 @@ function tipoInterno(error: unknown) {
 
 @Catch()
 export class ErroresHttp implements ExceptionFilter {
+  private readonly eventoAnalisis = proveedorIA() === 'gemini' ? 'ANALISIS_EXTERNO_IA' : 'ANALISIS_LOCAL';
+
   catch(error: unknown, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<ServerResponse>();
     const status = estado(error);
@@ -57,7 +60,7 @@ export class ErroresHttp implements ExceptionFilter {
     const req = host.switchToHttp().getRequest<IncomingMessage>();
     // También cubre el rechazo del guard y los errores del lector JSON previo al controlador.
     if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/analisis\/?(?:\?|$)/i.test(req.url ?? '')) {
-      console.info({ evento: 'ANALISIS_LOCAL', resultado: code });
+      console.info({ evento: this.eventoAnalisis, resultado: code });
     }
     const traceId = randomUUID();
     if (status === 500) console.error({ code, traceId, exceptionName: tipoInterno(error) });

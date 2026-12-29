@@ -1,4 +1,4 @@
-import { aviso, avisoAnalisis } from '../services/perfiles.service';
+import { aviso, avisoAnalisis, avisoAnalisisExterno } from '../services/perfiles.service';
 import { prepararBorrador } from '../services/borrador';
 
 // Solo valores sintéticos y constantes. El documento se genera también sin base de datos.
@@ -25,6 +25,12 @@ export const decisionAnalisis = {
 };
 export const constanciaAnalisis = {
   ...constancia, ...decisionAnalisis, finalidad: avisoAnalisis.finalidad, momento: '2026-01-10T10:04:00.000Z',
+};
+export const decisionAnalisisExterno = {
+  destinatarioId: permiso.destinatarioId, decision: 'ACEPTAR', version: avisoAnalisisExterno.version,
+};
+export const constanciaAnalisisExterno = {
+  ...constancia, ...decisionAnalisisExterno, finalidad: avisoAnalisisExterno.finalidad, momento: '2026-01-10T10:04:30.000Z',
 };
 export const borrador = prepararBorrador('AMBIENTE', 'AULA', { ajuste: 'ESPACIO_TRANQUILO' });
 export const seleccion = { perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };

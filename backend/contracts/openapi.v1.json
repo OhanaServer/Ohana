@@ -777,10 +777,368 @@
         }
       }
     },
+    "/ninos/{id}/consentimiento-analisis-externo": {
+      "get": {
+        "operationId": "consultarPermisoAnalisisExterno",
+        "summary": "El titular consulta el aviso y las decisiones opcionales de envío externo anonimizado.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "finalidad": {
+                          "type": "string",
+                          "const": "ANALISIS_EXTERNO_IA"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "finalidad",
+                        "alcance",
+                        "acceso",
+                        "retiro"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "decisiones": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "destinatarioId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "decision": {
+                            "type": "string",
+                            "enum": [
+                              "ACEPTAR",
+                              "RECHAZAR",
+                              "RETIRAR"
+                            ]
+                          },
+                          "version": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 20
+                          },
+                          "perfilId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "autorizanteId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                          },
+                          "finalidad": {
+                            "type": "string",
+                            "const": "ANALISIS_EXTERNO_IA"
+                          },
+                          "momento": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "destinatarioId",
+                          "decision",
+                          "version",
+                          "perfilId",
+                          "autorizanteId",
+                          "finalidad",
+                          "momento"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "aviso",
+                    "decisiones"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "aviso": {
+                    "version": "1.0.0",
+                    "finalidad": "ANALISIS_EXTERNO_IA",
+                    "alcance": "Enviar únicamente una categoría pedagógica general anonimizada (AMBIENTE, TRANSICIONES o TIEMPOS) a un proveedor externo de IA para preparar un borrador educativo. No envía datos personales, audios, imágenes ni documentos. Requiere revisión humana.",
+                    "acceso": "Opcional y desactivado por defecto. Solo psicología o DECE/Inclusión con historial vigente y esta autorización explícita adicional, independiente de ANALISIS_LOCAL. Sin exportación.",
+                    "retiro": "La familia o representante puede rechazar o retirar este permiso en cualquier momento. El retiro bloquea envíos externos futuros y conserva las decisiones, la ayuda local de crisis y el reporte básico."
+                  },
+                  "decisiones": [
+                    {
+                      "perfilId": "00000000-0000-4000-8000-000000000001",
+                      "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                      "finalidad": "ANALISIS_EXTERNO_IA",
+                      "decision": "ACEPTAR",
+                      "version": "1.0.0",
+                      "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                      "momento": "2026-01-10T10:04:30.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "post": {
+        "operationId": "decidirPermisoAnalisisExterno",
+        "summary": "El titular autoriza, rechaza o retira el envío externo anonimizado (ANALISIS_EXTERNO_IA). Aceptar requiere HISTORIAL vigente y es independiente de ANALISIS_LOCAL.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "destinatarioId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "ACEPTAR",
+                      "RECHAZAR",
+                      "RETIRAR"
+                    ]
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "destinatarioId",
+                  "decision",
+                  "version"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                "decision": "ACEPTAR",
+                "version": "1.0.0"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "finalidad": {
+                          "type": "string",
+                          "const": "ANALISIS_EXTERNO_IA"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "finalidad",
+                        "alcance",
+                        "acceso",
+                        "retiro"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "constancia": {
+                      "type": "object",
+                      "properties": {
+                        "destinatarioId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "decision": {
+                          "type": "string",
+                          "enum": [
+                            "ACEPTAR",
+                            "RECHAZAR",
+                            "RETIRAR"
+                          ]
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 20
+                        },
+                        "perfilId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "autorizanteId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "finalidad": {
+                          "type": "string",
+                          "const": "ANALISIS_EXTERNO_IA"
+                        },
+                        "momento": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        }
+                      },
+                      "required": [
+                        "destinatarioId",
+                        "decision",
+                        "version",
+                        "perfilId",
+                        "autorizanteId",
+                        "finalidad",
+                        "momento"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "aviso",
+                    "constancia"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "aviso": {
+                    "version": "1.0.0",
+                    "finalidad": "ANALISIS_EXTERNO_IA",
+                    "alcance": "Enviar únicamente una categoría pedagógica general anonimizada (AMBIENTE, TRANSICIONES o TIEMPOS) a un proveedor externo de IA para preparar un borrador educativo. No envía datos personales, audios, imágenes ni documentos. Requiere revisión humana.",
+                    "acceso": "Opcional y desactivado por defecto. Solo psicología o DECE/Inclusión con historial vigente y esta autorización explícita adicional, independiente de ANALISIS_LOCAL. Sin exportación.",
+                    "retiro": "La familia o representante puede rechazar o retirar este permiso en cualquier momento. El retiro bloquea envíos externos futuros y conserva las decisiones, la ayuda local de crisis y el reporte básico."
+                  },
+                  "constancia": {
+                    "perfilId": "00000000-0000-4000-8000-000000000001",
+                    "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                    "finalidad": "ANALISIS_EXTERNO_IA",
+                    "decision": "ACEPTAR",
+                    "version": "1.0.0",
+                    "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                    "momento": "2026-01-10T10:04:30.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
     "/ninos/{id}/analisis": {
       "post": {
         "operationId": "prepararBorrador",
-        "summary": "Psicología o DECE con HISTORIAL y ANALISIS_LOCAL. Solo admite el ámbito del borrador. Sin texto libre ni adjuntos.",
+        "summary": "Psicología o DECE con HISTORIAL y ANALISIS_LOCAL (motor local) o ANALISIS_EXTERNO_IA (IA_PROVIDER=gemini). Solo admite el ámbito del borrador. Sin texto libre ni adjuntos.",
         "security": [
           {
             "bearer": []

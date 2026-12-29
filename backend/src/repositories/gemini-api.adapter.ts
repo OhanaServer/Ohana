@@ -82,6 +82,10 @@ function construirEndpoint(baseUrl: string, model: string): string {
 export class GeminiApiAdapter implements MotorAnalisisIAPort {
   constructor(private readonly config: GeminiConfig = configurarGemini()) {}
 
+  get timeoutMs(): number {
+    return this.config.timeoutMs;
+  }
+
   async analizar(categoria: Categoria, cancelacion: AbortSignal): Promise<unknown> {
     if (cancelacion.aborted) throw new ErrorDominio('indisponible');
     if (!categoriasValidas.has(categoria)) throw new ErrorDominio('riesgo');

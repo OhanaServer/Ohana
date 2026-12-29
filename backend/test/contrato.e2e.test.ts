@@ -34,6 +34,7 @@ type Cuenta = z.infer<typeof cuenta>;
 const historial = '/ninos/{id}/historial';
 const analisis = '/ninos/{id}/analisis';
 const permisoLocal = '/ninos/{id}/consentimiento-analisis';
+const permisoExterno = '/ninos/{id}/consentimiento-analisis-externo';
 const reporte = '/ninos/{id}/reporte-basico';
 const valorar = '/ninos/{id}/crisis/{episodioId}/valoracion';
 const cierre = '/ninos/{id}/crisis/{episodioId}/cierre';
@@ -76,6 +77,12 @@ function decidir(id: string, destinatario: Cuenta, finalidad: 'INTERVENCION' | '
 
 function consentir(id: string, decision = 'ACEPTAR', estado = 201, destinatario = dece) {
   return api.enviar('POST', permisoLocal, estado, {
+    path: { id }, token: representante.token, body: { destinatarioId: destinatario.id, version: '1.0.0', decision },
+  });
+}
+
+function consentirExterno(id: string, decision = 'ACEPTAR', estado = 201, destinatario = dece, cliente = api) {
+  return cliente.enviar('POST', permisoExterno, estado, {
     path: { id }, token: representante.token, body: { destinatarioId: destinatario.id, version: '1.0.0', decision },
   });
 }
@@ -172,6 +179,8 @@ void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas 
   await api.enviar('GET', '/docentes/me/estudiantes', 200, { token: docente.token });
   const autorizado = await contextoAutorizado();
   await api.enviar('GET', permisoLocal, 200, { path: { id: autorizado }, token: representante.token });
+  await consentirExterno(autorizado, 'RECHAZAR');
+  await api.enviar('GET', permisoExterno, 200, { path: { id: autorizado }, token: representante.token });
   await analizar(autorizado);
   await api.enviar('GET', reporte, 200, { path: { id: autorizado }, token: dece.token });
   api.verificarCobertura();
@@ -343,6 +352,7 @@ void test('OH-12 G2 | dos instancias con la misma clave aíslan los tres roles p
     await analizar(path.id, 403);
     await api.enviar('GET', reporte, 403, { path, token: dece.token });
     await consentir(path.id, 'ACEPTAR', 403);
+    await consentirExterno(path.id, 'ACEPTAR', 403);
     const inicio = await destino.enviar('POST', '/crisis', 201, { token: titular.token, body: abc(path.id) });
     const { episodioId } = z.object({ episodioId: z.uuidv4() }).parse(inicio);
     for (const [cliente, estado] of [[destino, 401], [api, 403]] as const) {
@@ -597,24 +607,37 @@ void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y
   const clienteGemini = new ClienteContrato(await appGemini.getUrl(), api.spec);
   const auditoria = t.mock.method(console, 'info', () => undefined);
 
-  // G2: sin consentimiento, sin mayoría (422) y tras retiro no sale ninguna petición externa.
+  // G2: con solo ANALISIS_LOCAL (sin ANALISIS_EXTERNO_IA), Gemini NO se invoca (0 llamadas HTTP).
   const id = await crearPerfil();
   await decidir(id, dece, 'HISTORIAL', 'ACEPTAR');
   await clienteGemini.enviar('POST', analisis, 403, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
-  await consentir(id);
-  await clienteGemini.enviar('POST', analisis, 422, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
+  await consentir(id, 'ACEPTAR', 201, dece);
+  await clienteGemini.enviar('POST', analisis, 403, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
   for (let i = 0; i < 3; i++) await registrarAbc(id);
-  await consentir(id, 'RETIRAR');
   await clienteGemini.enviar('POST', analisis, 403, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
   assert.equal(peticiones.length, 0);
   for (const call of auditoria.mock.calls) {
-    const evento = z.strictObject({ evento: z.literal('ANALISIS_LOCAL'), resultado: z.string() }).parse(call.arguments[0]);
+    const evento = z.strictObject({ evento: z.literal('ANALISIS_EXTERNO_IA'), resultado: z.string() })
+      .parse(call.arguments[0]);
     assert.ok(!JSON.stringify(evento).includes(id));
     assert.ok(!JSON.stringify(evento).includes(clavePrueba));
   }
 
-  // G1: con consentimiento vigente solo se envía la categoría anonimizada y se exige validación humana.
-  await consentir(id);
+  // Autorización externa explícita e independiente de ANALISIS_LOCAL.
+  await consentirExterno(id, 'ACEPTAR', 201, dece, clienteGemini);
+  const decisionesBase = await clienteGemini.enviar('GET', '/consentimientos', 200,
+    { token: representante.token, query: { perfilId: id } });
+  assert.ok(!JSON.stringify(decisionesBase).includes('ANALISIS_EXTERNO_IA'));
+  const decisionesLocales = await clienteGemini.enviar('GET', permisoLocal, 200,
+    { path: { id }, token: representante.token });
+  assert.ok(!JSON.stringify(decisionesLocales).includes('ANALISIS_EXTERNO_IA'));
+  const decisionesExternas = z.object({
+    aviso: z.object({ finalidad: z.literal('ANALISIS_EXTERNO_IA') }),
+    decisiones: z.array(z.object({ finalidad: z.literal('ANALISIS_EXTERNO_IA'), decision: z.literal('ACEPTAR') })).length(1),
+  }).parse(await clienteGemini.enviar('GET', permisoExterno, 200, { path: { id }, token: representante.token }));
+  assert.equal(decisionesExternas.aviso.finalidad, 'ANALISIS_EXTERNO_IA');
+
+  // G1: con consentimiento externo vigente solo se envía la categoría anonimizada y se exige validación humana.
   const borrador = await clienteGemini.enviar('POST', analisis, 200,
     { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
   const valido = z.object({
@@ -657,12 +680,25 @@ void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y
     body: { perfilId: id, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' },
   }));
   await clienteGemini.enviar('GET', '/videos/{clave}', 200, { path: { clave: episodio.video.split('/').at(-1)! } });
-  await clienteGemini.enviar('PUT', valorar, 200,
+  await clienteGemini.enviar('PUT', cierre, 200,
     { token: representante.token, path: { id, episodioId: episodio.episodioId }, body: { efectividad: 'SI' } });
   assert.deepEqual(await clienteGemini.enviar('GET', reporte, 200, { path: { id }, token: representante.token }),
     { total: 4, si: 1, parcial: 0, no: 0, sinValoracion: 3 });
   const errTimeout = error.parse(await pendiente);
   assert.equal(errTimeout.code, 'ANALISIS_NO_DISPONIBLE');
+
+  // Retiro inmediato de ANALISIS_EXTERNO_IA: bloquea Gemini sin afectar crisis, reporte básico ni análisis local.
+  const llamadasAntesDelRetiro = peticiones.length;
+  await consentirExterno(id, 'RETIRAR', 201, dece, clienteGemini);
+  await clienteGemini.enviar('POST', analisis, 403, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
+  assert.equal(peticiones.length, llamadasAntesDelRetiro);
+  await clienteGemini.enviar('POST', '/crisis', 201, {
+    token: representante.token,
+    body: { perfilId: id, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' },
+  });
+  assert.deepEqual(await clienteGemini.enviar('GET', reporte, 200, { path: { id }, token: representante.token }),
+    { total: 5, si: 1, parcial: 0, no: 0, sinValoracion: 4 });
+  await analizar(id, 200);
 });
 
 void test('OH-13 G1–G3 | cierre v1, orden por perfil y ausencia de valoración', async () => {

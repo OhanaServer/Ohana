@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { errores, type EstadoError } from '../controllers/errores';
 import * as dto from '../dtos/requests';
 import { rolesInstitucionales, rolesV1, tramos, valoraciones } from '../entities/domain';
-import { aviso, avisoAnalisis } from '../services/perfiles.service';
+import { aviso, avisoAnalisis, avisoAnalisisExterno } from '../services/perfiles.service';
 import * as ej from './ejemplos';
 
 const fecha = z.iso.datetime();
@@ -39,6 +39,12 @@ const avisoLocal = z.strictObject({
 });
 const constanciaLocal = dto.permisoAnalisis.extend({
   perfilId: dto.uuid, autorizanteId: dto.uuid, finalidad: avisoLocal.shape.finalidad, momento: fecha,
+});
+const avisoExterno = z.strictObject({
+  version: z.string(), finalidad: z.literal('ANALISIS_EXTERNO_IA'), alcance: z.string(), acceso: z.string(), retiro: z.string(),
+});
+const constanciaExterna = dto.permisoAnalisis.extend({
+  perfilId: dto.uuid, autorizanteId: dto.uuid, finalidad: avisoExterno.shape.finalidad, momento: fecha,
 });
 const cantidad = z.int().nonnegative();
 const reporte = z.strictObject({ total: cantidad, si: cantidad, parcial: cantidad, no: cantidad, sinValoracion: cantidad });
@@ -130,8 +136,19 @@ export const documento = {
           { aviso: avisoAnalisis, constancia: ej.constanciaAnalisis }),
         { parametros: [id], body: json(dto.permisoAnalisis, ej.decisionAnalisis), status: 201, errores: [409] }),
     },
+    '/ninos/{id}/consentimiento-analisis-externo': {
+      get: operacion('consultarPermisoAnalisisExterno',
+        'El titular consulta el aviso y las decisiones opcionales de envío externo anonimizado.',
+        json(z.strictObject({ aviso: avisoExterno, decisiones: z.array(constanciaExterna) }),
+          { aviso: avisoAnalisisExterno, decisiones: [ej.constanciaAnalisisExterno] }), { parametros: [id] }),
+      post: operacion('decidirPermisoAnalisisExterno',
+        'El titular autoriza, rechaza o retira el envío externo anonimizado (ANALISIS_EXTERNO_IA). Aceptar requiere HISTORIAL vigente y es independiente de ANALISIS_LOCAL.',
+        json(z.strictObject({ aviso: avisoExterno, constancia: constanciaExterna }),
+          { aviso: avisoAnalisisExterno, constancia: ej.constanciaAnalisisExterno }),
+        { parametros: [id], body: json(dto.permisoAnalisis, ej.decisionAnalisisExterno), status: 201, errores: [409] }),
+    },
     '/ninos/{id}/analisis': { post: operacion('prepararBorrador',
-      'Psicología o DECE con HISTORIAL y ANALISIS_LOCAL. Solo admite el ámbito del borrador. Sin texto libre ni adjuntos.',
+      'Psicología o DECE con HISTORIAL y ANALISIS_LOCAL (motor local) o ANALISIS_EXTERNO_IA (IA_PROVIDER=gemini). Solo admite el ámbito del borrador. Sin texto libre ni adjuntos.',
       json(borrador, ej.borrador),
       { parametros: [id], body: json(dto.analisis, { ambito: 'AULA' }), errores: [422, 502, 503] }) },
     '/ninos/{id}/reporte-basico': { get: operacion('reporteBasico',
