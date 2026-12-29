@@ -1,6 +1,6 @@
 /* Informes externos (OH-41). Todos los colores salen de tokens.css. */
 .informe { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); max-width: 40rem; margin: var(--e5) auto 0; text-align: left; }
-.informe-aviso { display: flex; align-items: flex-start; gap: var(--e2); padding: min(var(--e3), 3vw); border: 2px solid var(--atencion); border-radius: var(--radio); background: var(--atencion-fondo); color: var(--atencion); font-weight: 700; line-height: 1.4; }
+.informe-aviso { display: flex; align-items: flex-start; gap: var(--e2); padding: min(var(--e3), 3vw); border: 2px solid var(--atencion); border-radius: var(--radio); background: var(--atencion-fondo); color: var(--atencion); font-size: min(1.125rem, 5vw * var(--escala)); font-weight: 700; line-height: 1.4; }
 .informe-aviso span { min-width: 0; overflow-wrap: break-word; }
 .informe-vias { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); }
 .informe .permiso h3, .informe .permiso p { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
@@ -20,7 +20,8 @@
 .informe textarea { width: 100%; min-height: 8rem; padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; resize: vertical; scroll-margin-block: var(--e4); }
 .informe-resumen { white-space: pre-wrap; }
 .informe-fin { max-width: 40rem; margin: var(--e5) auto 0; text-align: left; }
-.informe [inert] { opacity: 0.6; }
+/* Al confirmar se apagan las vías y los botones, pero lo que se va a adjuntar se sigue leyendo bien. */
+.informe-vias[inert], .informe-revision [inert] .boton { opacity: 0.6; }
 .informe audio { width: 100%; }
 .informe-casilla { display: flex; align-items: center; gap: var(--e3); min-height: var(--toque); }
 .informe-casilla input { flex: none; width: 1.5rem; height: 1.5rem; accent-color: var(--marca); }
