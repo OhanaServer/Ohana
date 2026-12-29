@@ -53,6 +53,47 @@ Ambos inicios de sesión reciben únicamente correo y clave. El servidor toma la
 
 Para [OH-30](https://arquitectura5.atlassian.net/browse/OH-30), lee `GET /avisos` y registra cada decisión en `POST /consentimientos`. El aviso 1.1.0 explica las pautas de aula y la delegación al DECE. La aceptación de REGISTRO_ABC de 1.0.0 conserva su alcance. Las delegaciones opcionales anteriores requieren una nueva aceptación explícita. La falta de una decisión vigente, RECHAZAR y RETIRAR impiden el uso, incluso con una sesión ya iniciada. La consulta de avisos, el catálogo y los videos locales siguen disponibles sin sesión.
 
+## [OH-35](https://arquitectura5.atlassian.net/browse/OH-35) · Análisis pedagógico con motor local y adaptador Gemini
+
+`MotorAnalisisIAPort` recibe una categoría general anonimizada y una señal de cancelación. Por defecto (`IA_PROVIDER=local`), NestJS inyecta `MotorPedagogicoLocal`, que selecciona un ajuste mediante reglas deterministas sin conexiones externas, claves ni red. Usa únicamente datos sintéticos.
+
+El adaptador `GeminiApiAdapter` (implementado con `fetch` nativo de Node.js, sin SDKs adicionales) se activa únicamente con `IA_PROVIDER=gemini` y usa el encabezado `x-goog-api-key` y `AbortSignal.timeout`. Variables de entorno (documentadas vacías/por defecto en `.env.example`):
+
+- `IA_PROVIDER`: `local` (por defecto) o `gemini`.
+- `GEMINI_API_KEY`: clave API de Gemini (nunca se envía en la URL ni se registra en logs).
+- `GEMINI_MODEL`: modelo a invocar (por defecto `gemini-2.5-flash`).
+- `GEMINI_API_BASE_URL`: URL base (por defecto `https://generativelanguage.googleapis.com`).
+- `GEMINI_TIMEOUT_MS`: tiempo máximo de espera en milisegundos (por defecto `8000`).
+
+El consentimiento `ANALISIS_LOCAL` se reserva estrictamente para el motor local determinista (`"Sin envío externo"`). Para habilitar envíos externos anonimizados con `IA_PROVIDER=gemini`, se requiere la finalidad independiente y opcional `ANALISIS_EXTERNO_IA` (desactivada por defecto). Si el perfil solo tiene `ANALISIS_LOCAL` o retiró `ANALISIS_EXTERNO_IA`, el servidor bloquea la transmisión con `403` sin realizar llamadas HTTP a Gemini.
+
+Desde `backend/`, ejecuta `npm run build` y `npm run migrate` con el propietario y `OHANA_APP_ROLE` antes de iniciar la API. La migración `006_analisis_local.sql` agrega `ANALISIS_LOCAL` y `007_analisis_externo.sql` agrega `ANALISIS_EXTERNO_IA`, ambas con restricciones RLS independientes. Conservan la versión del aviso general y la superficie de las rutas anteriores.
+
+### Acceso y retiro
+
+Las rutas requieren JWT. Se usan el usuario, el rol y la institución de la sesión verificada. La persona titular puede consultar los avisos específicos y sus decisiones incluso después de retirar el permiso base.
+
+| Ruta bajo `/api/v1/ninos/{id}` | Uso |
+| --- | --- |
+| `GET /consentimiento-analisis` | La familia o representante titular consulta la finalidad local (`ANALISIS_LOCAL`), su versión, destinatarios y retiro. |
+| `POST /consentimiento-analisis` | El titular envía `destinatarioId`, `version` del aviso local y `decision` con `ACEPTAR`, `RECHAZAR` o `RETIRAR`. Aceptar requiere una delegación de historial vigente al mismo profesional. |
+| `GET /consentimiento-analisis-externo` | La familia o representante titular consulta la finalidad opcional de envío externo anonimizado (`ANALISIS_EXTERNO_IA`), su versión, destinatarios y retiro. |
+| `POST /consentimiento-analisis-externo` | El titular autoriza, rechaza o retira el envío externo anonimizado (`ANALISIS_EXTERNO_IA`). Independiente de `ANALISIS_LOCAL`; aceptar requiere `HISTORIAL` vigente al mismo profesional. |
+| `POST /analisis` | Psicología o DECE/Inclusión con historial y autorización `ANALISIS_LOCAL` (motor local) o `ANALISIS_EXTERNO_IA` (cuando `IA_PROVIDER=gemini`). Solo admite `{"ambito":"AULA"}` o `{"ambito":"GENERAL"}`. El ámbito orienta la revisión y no indica dónde ocurrió el episodio. |
+| `GET /reporte-basico` | Titular o profesional con acceso al historial. Devuelve conteos JSON de episodios, respuestas y valoraciones ausentes. No genera un PDF. |
+
+Renovar el registro base o el historial requiere volver a autorizar el análisis. El servicio comprueba los permisos antes de consultar los antecedentes y antes de entregar el resultado. Libera la conexión y el bloqueo del perfil mientras espera al motor.
+
+### Minimización, auditoría y revisión
+
+La consulta proyecta únicamente el antecedente de hasta 20 registros recientes del perfil. La capa de anonimización rechaza campos inesperados y valores fuera del catálogo. El piloto exige un mínimo de tres coincidencias y mayoría estricta para generalizar a `AMBIENTE`, `TRANSICIONES` o `TIEMPOS`. Si predomina `OTRO`, hay empate o faltan datos, responde 422. Este umbral es una decisión de diseño y por sí solo no acredita anonimato estadístico.
+
+Los eventos de análisis van a la salida estándar con solo `evento` y `resultado`. Se omiten identificadores, contexto, cuerpo, errores originales y borradores. El despliegue gestiona la conservación de estos eventos. La constancia de consentimiento se guarda por separado en PostgreSQL.
+
+Solo se aceptan códigos de ajuste previstos. El servidor redacta las observaciones, sugerencias y límites, y fija cuatro referencias para revisión profesional. El servidor devuelve cada borrador en estado `PENDIENTE_VALIDACION_HUMANA` con `requiereValidacionHumana: true` y `exportable: false`. No existe una ruta para aprobarlo o exportarlo. Una salida imprevista devuelve 502. Un fallo o espera superior a 1,5 segundos devuelve 503. El registro ABC, los videos y el reporte básico son independientes.
+
+Referencias para contrastar barreras de participación en la [LOEI, art. 47 de la edición consultada](https://educacion.gob.ec/wp-content/uploads/downloads/2024/01/Ley-organica-de-educacion-intercultural-LOEI-reformada.pdf#page=49), planificación individual en el [acuerdo sobre DIAC, arts. 12 y 13](https://educacion.gob.ec/wp-content/uploads/downloads/2022/10/Acuerdo-No-MINEDUC-ME-2016-00122-A_Codificado.pdf#page=6), ajustes del entorno en los [lineamientos de atención a NEE, arts. 7 a 9](https://educacion.gob.ec/wp-content/uploads/downloads/2023/11/MINEDUC-MINEDUC-2023-00084-A.pdf#page=6) y bienestar en el ámbito educativo en la [Ley Orgánica de Salud Mental, p. 8](https://educacion.gob.ec/wp-content/uploads/downloads/2024/07/LEY-ORGANICA-SALUD-MENTAL.pdf#page=8). Verificar vigencia, pertinencia institucional y revisión jurídica antes de cualquier uso real.
+
 ## Instituciones y privacidad
 
 - `002_institutions.sql` convierte `usuarios` y `perfiles_ninos` en `users` y `students`, con referencias compuestas por institución. Crea además `institutions`, `courses`, `teacher_assignments`, `clinical_records` y `classroom_guidelines`. Conserva la relación con consentimientos, sesiones y episodios.

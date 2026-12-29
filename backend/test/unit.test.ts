@@ -1,9 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cierre, nuevoPerfil, seleccion, valoracion } from '../src/dtos/requests';
+import { createServer, type IncomingMessage } from 'node:http';
+import { once } from 'node:events';
+import { analisis, cierre, nuevoPerfil, seleccion, valoracion } from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
-import { aviso, permite } from '../src/services/perfiles.service';
+import { aviso, avisoAnalisis, avisoAnalisisExterno, permite, permiteAnalisis } from '../src/services/perfiles.service';
+import { anonimizar } from '../src/services/anonimizacion';
+import { prepararBorrador } from '../src/services/borrador';
+import { consultarMotor } from '../src/services/analisis.service';
+import {
+  configurarGemini, GeminiApiAdapter, parsearTimeoutGemini, proveedorIA,
+} from '../src/repositories/gemini-api.adapter';
+import { MotorPedagogicoLocal } from '../src/repositories/motor-pedagogico.local';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { configurarJwt, JwtStrategy } from '../src/auth/jwt.strategy';
@@ -17,6 +26,269 @@ const registro: Consentimiento = {
   autorizanteId: perfil.familiaId, destinatarioId: perfil.familiaId, decision: 'ACEPTAR',
 };
 const historial: Consentimiento = { ...registro, finalidad: 'HISTORIAL', destinatarioId: psicologo.id };
+
+void test('OH-35 G1 | el motor local recibe una sola categoría general de una mayoría recurrente', async () => {
+  const motor = new MotorPedagogicoLocal();
+  for (const [antecedente, categoria] of [['RUIDO','AMBIENTE'], ['CAMBIO','TRANSICIONES'], ['ESPERA','TIEMPOS']] as const) {
+    const contexto = anonimizar([{ antecedente }, { antecedente }, { antecedente }, { antecedente: 'OTRO' }]);
+    assert.equal(contexto, categoria);
+    const respuesta = await consultarMotor(motor, contexto);
+    const borrador = prepararBorrador(contexto, 'GENERAL', respuesta);
+    assert.equal(borrador.estado, 'PENDIENTE_VALIDACION_HUMANA');
+    assert.equal(borrador.requiereValidacionHumana, true);
+    assert.equal(borrador.exportable, false);
+    assert.ok(borrador.sugerencias[0]);
+  }
+});
+
+void test('OH-35 G2 | sin historial y autorización posterior, sin mayoría o con datos residuales se bloquea', () => {
+  const permiso: Consentimiento = { ...historial, finalidad: 'ANALISIS_LOCAL', version: avisoAnalisis.version };
+  assert.ok(permiteAnalisis(psicologo, perfil, [permiso, historial, registro]));
+  for (const decisiones of [[registro], [permiso, registro], [historial, registro],
+    [historial, permiso, registro], [registro, permiso, historial],
+    [{ ...permiso, version: '0' }, historial, registro],
+    [{ ...permiso, destinatarioId: randomUUID() }, historial, registro],
+    [{ ...permiso, decision: 'RETIRAR' as const }, historial, registro]]) {
+    assert.ok(!permiteAnalisis(psicologo, perfil, decisiones));
+  }
+  const ruido = { antecedente: 'RUIDO' };
+  const cambio = { antecedente: 'CAMBIO' };
+  for (const filas of [[], [ruido, ruido], [ruido, ruido, ruido, cambio, cambio, cambio],
+    [ruido, ruido, ruido, { antecedente: 'Sol' }], [ruido, ruido, { ...ruido, audio: Buffer.of(1) }]]) {
+    assert.throws(() => anonimizar(filas), { motivo: 'riesgo' });
+  }
+  for (const campo of ['nombre','cedula','correo','telefono','direccion','documento','adjunto','imagen','voz']) {
+    assert.ok(!analisis.safeParse({ ambito: 'AULA', [campo]: 'sintético' }).success);
+  }
+});
+
+void test('OH-35 | ANALISIS_EXTERNO_IA es independiente de ANALISIS_LOCAL y requiere autorización vigente', () => {
+  const local: Consentimiento = { ...historial, finalidad: 'ANALISIS_LOCAL', version: avisoAnalisis.version };
+  const externo: Consentimiento = { ...historial, finalidad: 'ANALISIS_EXTERNO_IA', version: avisoAnalisisExterno.version };
+  // Solo ANALISIS_LOCAL nunca autoriza el envío externo.
+  assert.ok(permiteAnalisis(psicologo, perfil, [local, historial, registro], 'ANALISIS_LOCAL'));
+  assert.ok(!permiteAnalisis(psicologo, perfil, [local, historial, registro], 'ANALISIS_EXTERNO_IA'));
+  // Con autorización externa vigente posterior a HISTORIAL se permite.
+  assert.ok(permiteAnalisis(psicologo, perfil, [externo, local, historial, registro], 'ANALISIS_EXTERNO_IA'));
+  for (const decisiones of [
+    [registro],
+    [externo, registro],
+    [historial, externo, registro],
+    [registro, externo, historial],
+    [{ ...externo, version: '0' }, historial, registro],
+    [{ ...externo, destinatarioId: randomUUID() }, historial, registro],
+    [{ ...externo, decision: 'RECHAZAR' as const }, externo, historial, registro],
+    [{ ...externo, decision: 'RETIRAR' as const }, externo, historial, registro],
+  ]) {
+    assert.ok(!permiteAnalisis(psicologo, perfil, decisiones, 'ANALISIS_EXTERNO_IA'));
+  }
+  // Retirar el permiso externo no invalida ANALISIS_LOCAL ni HISTORIAL.
+  const retiroExterno: Consentimiento = { ...externo, decision: 'RETIRAR' };
+  assert.ok(permite(psicologo, perfil, 'HISTORIAL', [retiroExterno, local, historial, registro]));
+  assert.ok(permiteAnalisis(psicologo, perfil, [retiroExterno, local, historial, registro], 'ANALISIS_LOCAL'));
+  assert.ok(!permiteAnalisis(psicologo, perfil, [retiroExterno, local, historial, registro], 'ANALISIS_EXTERNO_IA'));
+});
+
+void test('OH-35 G3 | ningún texto del motor, prescripción, diagnóstico ni cita inventada llega al borrador', () => {
+  for (const salida of [null, 'texto', { ajuste: 'Diagnóstico clínico' }, { ajuste: 'Prescribir medicamento' },
+    { ajuste: 'ESPACIO_TRANQUILO', fuente: 'inventada' }, { ajuste: 'TURNO_VISIBLE', exportable: true },
+    { ajuste: 'SECUENCIA_VISUAL', requiereValidacionHumana: false }]) {
+    assert.throws(() => prepararBorrador('AMBIENTE', 'AULA', salida), { motivo: 'salida' });
+  }
+});
+
+void test('OH-35 G4 | el vencimiento cancela la espera aunque el motor no responda', async () => {
+  let cancelacion: AbortSignal | undefined;
+  const resultado = consultarMotor({ analizar: (_, signal) => {
+    cancelacion = signal;
+    return new Promise<never>(() => undefined);
+  } }, 'AMBIENTE', 10);
+  await assert.rejects(resultado, { motivo: 'indisponible' });
+  assert.equal(cancelacion?.aborted, true);
+});
+
+interface PeticionSimulada {
+  method: string | undefined;
+  url: string | undefined;
+  apiKey: string | string[] | undefined;
+  body: string;
+}
+
+async function servidorGeminiSimulado(
+  responder: (req: PeticionSimulada) => { status: number; body: string; delayMs?: number },
+) {
+  const recibidas: PeticionSimulada[] = [];
+  const server = createServer((req: IncomingMessage, res) => {
+    const trozos: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => { trozos.push(chunk); });
+    req.on('end', () => {
+      const registro: PeticionSimulada = {
+        method: req.method,
+        url: req.url,
+        apiKey: req.headers['x-goog-api-key'],
+        body: Buffer.concat(trozos).toString('utf8'),
+      };
+      recibidas.push(registro);
+      const { status, body, delayMs } = responder(registro);
+      const enviar = () => {
+        if (res.writableEnded || res.destroyed) return;
+        res.statusCode = status;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(body);
+      };
+      if (delayMs) {
+        const timer = setTimeout(enviar, delayMs);
+        res.on('close', () => clearTimeout(timer));
+      } else {
+        enviar();
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    recibidas,
+    cerrar: async () => {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    },
+  };
+}
+
+void test('OH-35 Gemini | configuración de proveedor y valores por defecto', () => {
+  assert.equal(proveedorIA({}), 'local');
+  assert.equal(proveedorIA({ IA_PROVIDER: '   ' }), 'local');
+  assert.equal(proveedorIA({ IA_PROVIDER: 'local' }), 'local');
+  assert.equal(proveedorIA({ IA_PROVIDER: 'GEMINI' }), 'gemini');
+  assert.throws(() => proveedorIA({ IA_PROVIDER: 'otro' }), /IA_PROVIDER/);
+  assert.deepEqual(configurarGemini({}), {
+    apiKey: '',
+    model: 'gemini-2.5-flash',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    timeoutMs: 8000,
+  });
+  assert.equal(
+    configurarGemini({ GEMINI_API_BASE_URL: 'http://127.0.0.1:9999///' }).baseUrl,
+    'http://127.0.0.1:9999',
+  );
+  assert.equal(parsearTimeoutGemini('0'), 8000);
+  assert.equal(parsearTimeoutGemini('-5'), 8000);
+  assert.equal(parsearTimeoutGemini('abc'), 8000);
+  assert.equal(parsearTimeoutGemini('2500'), 2500);
+});
+
+void test('OH-35 Gemini G1 | envía solo la categoría con x-goog-api-key y produce borrador validable', async t => {
+  const ajustes = { AMBIENTE: 'ESPACIO_TRANQUILO', TRANSICIONES: 'SECUENCIA_VISUAL', TIEMPOS: 'TURNO_VISIBLE' };
+  const sim = await servidorGeminiSimulado(req => {
+    const parsed = JSON.parse(req.body) as { contents: [{ parts: [{ text: string }] }] };
+    const { categoria } = JSON.parse(parsed.contents[0].parts[0].text) as { categoria: keyof typeof ajustes };
+    const parts = categoria === 'TRANSICIONES'
+      ? [{ thought: true, text: 'razonamiento interno' }, { text: JSON.stringify({ ajuste: ajustes[categoria] }) }]
+      : [{ text: JSON.stringify({ ajuste: ajustes[categoria] }) }];
+    return { status: 200, body: JSON.stringify({ candidates: [{ content: { parts } }] }) };
+  });
+  t.after(() => sim.cerrar());
+
+  const adapter = new GeminiApiAdapter({
+    apiKey: 'clave-sintetica-unit',
+    model: 'gemini-2.5-flash',
+    baseUrl: sim.baseUrl,
+    timeoutMs: 2000,
+  });
+
+  for (const [antecedente, categoria] of [['RUIDO', 'AMBIENTE'], ['CAMBIO', 'TRANSICIONES'], ['ESPERA', 'TIEMPOS']] as const) {
+    const contexto = anonimizar([{ antecedente }, { antecedente }, { antecedente }, { antecedente: 'OTRO' }]);
+    assert.equal(contexto, categoria);
+    const respuesta = await consultarMotor(adapter, contexto, 2000);
+    const borrador = prepararBorrador(contexto, 'AULA', respuesta);
+    assert.equal(borrador.estado, 'PENDIENTE_VALIDACION_HUMANA');
+    assert.equal(borrador.requiereValidacionHumana, true);
+    assert.equal(borrador.exportable, false);
+    assert.deepEqual(borrador.referencias.map(r => r.tema), ['LOEI', 'DIAC', 'NEE', 'SALUD_MENTAL']);
+  }
+
+  assert.equal(sim.recibidas.length, 3);
+  for (const [indice, categoria] of (['AMBIENTE', 'TRANSICIONES', 'TIEMPOS'] as const).entries()) {
+    const req = sim.recibidas[indice]!;
+    assert.equal(req.method, 'POST');
+    assert.equal(req.url, '/v1beta/models/gemini-2.5-flash:generateContent');
+    assert.equal(req.apiKey, 'clave-sintetica-unit');
+    assert.ok(!req.url.includes('clave-sintetica-unit'));
+    const body = JSON.parse(req.body) as { contents: [{ role: string; parts: [{ text: string }] }] };
+    assert.deepEqual(body.contents, [{ role: 'user', parts: [{ text: JSON.stringify({ categoria }) }] }]);
+    for (const dato of ['Sol', 'LLANTO', 'PAUSA', 'RUIDO', 'CAMBIO', 'ESPERA', 'clave-sintetica-unit']) {
+      assert.ok(!req.body.includes(dato));
+    }
+  }
+});
+
+void test('OH-35 Gemini G3 | rechaza diagnósticos, prescripciones, prosa, campos extra y sobres vacíos', async t => {
+  const respuestas = [
+    JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ajuste":"Diagnóstico clínico TEA"}' }] } }] }),
+    JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ajuste":"Prescribir medicamento"}' }] } }] }),
+    JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Texto libre sin JSON' }] } }] }),
+    JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ajuste":"ESPACIO_TRANQUILO","fuente":"inventada"}' }] } }] }),
+    JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ajuste":"TURNO_VISIBLE","requiereValidacionHumana":false}' }] } }] }),
+    JSON.stringify({ candidates: [] }),
+    'no-es-json',
+  ];
+  let idx = 0;
+  const sim = await servidorGeminiSimulado(() => ({ status: 200, body: respuestas[idx++] ?? '{}' }));
+  t.after(() => sim.cerrar());
+
+  const adapter = new GeminiApiAdapter({
+    apiKey: 'clave-sintetica-unit',
+    model: 'gemini-2.5-flash',
+    baseUrl: sim.baseUrl,
+    timeoutMs: 2000,
+  });
+
+  for (let i = 0; i < respuestas.length; i++) {
+    const respuesta = await consultarMotor(adapter, 'AMBIENTE', 2000);
+    assert.throws(() => prepararBorrador('AMBIENTE', 'AULA', respuesta), { motivo: 'salida' });
+  }
+});
+
+void test('OH-35 Gemini G4 | 503, 429, 500, clave vacía, timeout y abort devuelven indisponible', async t => {
+  let modo: 'status' | 'lento' = 'status';
+  let statusActual = 503;
+  const sim = await servidorGeminiSimulado(() => modo === 'lento'
+    ? { status: 200, body: '{}', delayMs: 400 }
+    : { status: statusActual, body: JSON.stringify({ error: { message: 'detalle-interno' } }) });
+  t.after(() => sim.cerrar());
+
+  const sinClave = new GeminiApiAdapter({
+    apiKey: '',
+    model: 'gemini-2.5-flash',
+    baseUrl: sim.baseUrl,
+    timeoutMs: 2000,
+  });
+  await assert.rejects(sinClave.analizar('AMBIENTE', new AbortController().signal), { motivo: 'indisponible' });
+  assert.equal(sim.recibidas.length, 0);
+
+  const adapter = new GeminiApiAdapter({
+    apiKey: 'clave-sintetica-unit',
+    model: 'gemini-2.5-flash',
+    baseUrl: sim.baseUrl,
+    timeoutMs: 80,
+  });
+  for (const status of [503, 429, 500]) {
+    statusActual = status;
+    await assert.rejects(adapter.analizar('AMBIENTE', new AbortController().signal), { motivo: 'indisponible' });
+  }
+
+  modo = 'lento';
+  await assert.rejects(adapter.analizar('AMBIENTE', new AbortController().signal), { motivo: 'indisponible' });
+
+  const abortado = new AbortController();
+  abortado.abort();
+  const llamadasAntes = sim.recibidas.length;
+  await assert.rejects(adapter.analizar('AMBIENTE', abortado.signal), { motivo: 'indisponible' });
+  assert.equal(sim.recibidas.length, llamadasAntes);
+});
 
 void test('Sin datos o en empate se mantiene el orden base y el catálogo no muta', () => {
   assert.deepEqual(priorizar(base, []), base);

@@ -21,6 +21,8 @@ export const consentimiento = z.strictObject({
   decision: z.enum(decisiones), version,
 });
 export const consultaPerfil = z.strictObject({ perfilId: uuid });
+export const permisoAnalisis = consentimiento.pick({ destinatarioId: true, decision: true, version: true });
+export const analisis = z.strictObject({ ambito: z.enum(['AULA', 'GENERAL']) });
 export const sinParametros = z.strictObject({});
 export const consultaEstudiantes = z.strictObject({ cursoId: uuid.optional() });
 export const seleccion = z.strictObject({

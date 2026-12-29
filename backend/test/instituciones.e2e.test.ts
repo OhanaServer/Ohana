@@ -105,8 +105,9 @@ void test('OH-10 G1 | migraciones repetibles, siete tablas, claves compuestas y 
   const registro = await admin.query<{ archivo: string; revision: number }>(
     'SELECT archivo,revision FROM migraciones ORDER BY archivo');
   assert.deepEqual(registro.rows.map(r => r.archivo),
-    ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1]);
+    ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql',
+      '006_analisis_local.sql','007_analisis_externo.sql']);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -374,6 +375,27 @@ void test('OH-10 G4 | cierre ABC, consentimiento y valoración persisten sin col
   const triggers = await admin.query(`SELECT tgname FROM pg_trigger t JOIN pg_class c ON t.tgrelid=c.oid
     WHERE c.relnamespace=current_schema()::regnamespace AND NOT t.tgisinternal`);
   assert.deepEqual(triggers.rows, []);
+});
+
+void test('OH-35 RLS | las decisiones de análisis quedan entre titular y destinatario de la institución', async () => {
+  for (const finalidad of ['ANALISIS_LOCAL', 'ANALISIS_EXTERNO_IA'] as const) {
+    const datos = {
+      perfilId: b.estudiante, autorizanteId: b.familia.id, destinatarioId: b.dece.id,
+      finalidad, decision: 'RECHAZAR', version: '1.0.0',
+    } as const;
+    await sesion(b, b.familia, sql => new PgPerfiles(sql).guardarConsentimiento(datos));
+    for (const actor of [b.familia, b.dece, b.docente, b.otraFamilia, a.dece]) {
+      const resultado = await sesion(b, actor, sql => sql.query(
+        'SELECT 1 FROM consentimientos_lopdp WHERE finalidad=$1', [finalidad]));
+      assert.equal(resultado.rowCount, actor === b.familia || actor === b.dece ? 1 : 0, finalidad);
+    }
+    await assert.rejects(sesion(b, b.docente, sql => new PgPerfiles(sql).guardarConsentimiento({
+      ...datos, autorizanteId: b.docente.id,
+    })), { code: '42501' });
+  }
+  await sesion(a, a.dece, async sql => {
+    assert.deepEqual(await new PgCrisis(sql, new CatalogoLocal()).antecedentesRecientes(b.estudiante), []);
+  });
 });
 
 void test('OH-13 RLS | solo el autor con permiso vigente puede cerrar y el retiro impide leer los conteos', async () => {

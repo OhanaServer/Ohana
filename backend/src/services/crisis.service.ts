@@ -76,6 +76,10 @@ export class CrisisService {
     });
   }
 
+  reporteBasico(adulto: Adulto, id: string) {
+    return this.perfiles.autorizado(adulto, id, 'HISTORIAL', repo => repo.reporteBasico(id));
+  }
+
   historial(adulto: Adulto, id: string, { limite, desde }: Paginacion) {
     return this.perfiles.autorizado(adulto, id, 'HISTORIAL', async repo => {
       return repo.historial(id, limite, desde);

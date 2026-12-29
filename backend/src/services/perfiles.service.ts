@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorDominio } from '../entities/errores';
-import type { Adulto, CambioPerfil, Consentimiento, Decision, Finalidad, NuevoPerfil, Perfil } from '../entities/domain';
+import type {
+  Adulto, CambioPerfil, Consentimiento, Decision, DecisionAnalisis, Finalidad, FinalidadAnalisis, NuevoPerfil, Perfil,
+} from '../entities/domain';
 import { TRANSACCIONES, type CrisisRepository, type PerfilesRepository, type Transacciones } from '../ports/output';
 
 export const aviso = {
@@ -16,6 +18,27 @@ export const aviso = {
 };
 
 type Uso = Exclude<Finalidad, 'REGISTRO_ABC'>;
+
+export const avisoAnalisis = {
+  version: '1.0.0',
+  finalidad: 'ANALISIS_LOCAL',
+  alcance: 'Preparar un borrador educativo local con una categoría recurrente de los últimos 20 registros ABC. Requiere revisión humana.',
+  acceso: 'Solo psicología o DECE/Inclusión con historial y permiso específico. Sin envío externo ni exportación.',
+  retiro: 'La familia puede rechazar o retirar este permiso. Se conservan las decisiones y la ayuda inmediata sigue disponible.',
+} as const;
+
+export const avisoAnalisisExterno = {
+  version: '1.0.0',
+  finalidad: 'ANALISIS_EXTERNO_IA',
+  alcance: 'Enviar únicamente una categoría pedagógica general anonimizada (AMBIENTE, TRANSICIONES o TIEMPOS) a un proveedor externo de IA para preparar un borrador educativo. No envía datos personales, audios, imágenes ni documentos. Requiere revisión humana.',
+  acceso: 'Opcional y desactivado por defecto. Solo psicología o DECE/Inclusión con historial vigente y esta autorización explícita adicional, independiente de ANALISIS_LOCAL. Sin exportación.',
+  retiro: 'La familia o representante puede rechazar o retirar este permiso en cualquier momento. El retiro bloquea envíos externos futuros y conserva las decisiones, la ayuda local de crisis y el reporte básico.',
+} as const;
+
+export const avisosAnalisis = {
+  ANALISIS_LOCAL: avisoAnalisis,
+  ANALISIS_EXTERNO_IA: avisoAnalisisExterno,
+} as const;
 
 function representa(adulto: Adulto) {
   return adulto.rol === 'FAMILIA' || adulto.rol === 'REPRESENTANTE';
@@ -45,6 +68,21 @@ export function permite(adulto: Adulto, perfil: Perfil, uso: Uso, ultimas: Conse
   const permiso = ultimas.slice(0, base).find(c => c.perfilId === perfil.id && c.autorizanteId === perfil.familiaId
     && c.destinatarioId === adulto.id && c.finalidad === uso);
   return admite(adulto, uso) && permiso?.decision === 'ACEPTAR' && permiso.version === aviso.version;
+}
+
+export function permiteAnalisis(
+  adulto: Adulto,
+  perfil: Perfil,
+  ultimas: Consentimiento[],
+  finalidad: FinalidadAnalisis = 'ANALISIS_LOCAL',
+) {
+  if (!admite(adulto, 'HISTORIAL') || !permite(adulto, perfil, 'HISTORIAL', ultimas)) return false;
+  // La última delegación de historial debe ser anterior al permiso específico.
+  const propias = ultimas.filter(c => c.destinatarioId === adulto.id && c.perfilId === perfil.id
+    && c.autorizanteId === perfil.familiaId && (c.finalidad === 'HISTORIAL' || c.finalidad === finalidad));
+  const [ultima] = propias;
+  return ultima?.finalidad === finalidad && ultima.version === avisosAnalisis[finalidad].version
+    && ultima.decision === 'ACEPTAR';
 }
 
 function validarPerfil(datos: CambioPerfil) {
@@ -107,7 +145,43 @@ export class PerfilesService {
   }
 
   decisiones(adulto: Adulto, id: string) {
-    return this.gestionar(adulto, id, repo => repo.decisiones(id));
+    return this.gestionar(adulto, id, async repo =>
+      (await repo.decisiones(id)).filter(c => c.finalidad !== 'ANALISIS_LOCAL' && c.finalidad !== 'ANALISIS_EXTERNO_IA'));
+  }
+
+  decisionesAnalisis(adulto: Adulto, id: string, finalidad: FinalidadAnalisis = 'ANALISIS_LOCAL') {
+    return this.gestionar(adulto, id, async repo =>
+      (await repo.decisiones(id)).filter(c => c.finalidad === finalidad));
+  }
+
+  decidirAnalisis(adulto: Adulto, id: string, datos: DecisionAnalisis, finalidad: FinalidadAnalisis = 'ANALISIS_LOCAL') {
+    return this.gestionar(adulto, id, async (repo, perfil) => {
+      if (datos.version !== avisosAnalisis[finalidad].version) throw new ErrorDominio('conflicto');
+      const destino = await repo.adulto(datos.destinatarioId);
+      if (!destino || !admite(destino, 'HISTORIAL')) throw new ErrorDominio('datos');
+      if (datos.decision === 'ACEPTAR') {
+        const ultimas = await repo.decisiones(id, [perfil.familiaId, destino.id]);
+        if (!permite(destino, perfil, 'HISTORIAL', ultimas)) throw new ErrorDominio('permiso');
+      }
+      return repo.guardarConsentimiento({
+        ...datos, perfilId: id, autorizanteId: adulto.id, finalidad,
+      });
+    });
+  }
+
+  conPermisoAnalisis<T>(
+    adulto: Adulto,
+    id: string,
+    fn: (repo: CrisisRepository) => Promise<T>,
+    finalidad: FinalidadAnalisis = 'ANALISIS_LOCAL',
+  ) {
+    return this.db.ejecutar(async ({ perfiles, crisis }) => {
+      const perfil = await perfiles.bloquear(id);
+      if (!perfil) throw new ErrorDominio('permiso');
+      const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
+      if (!permiteAnalisis(adulto, perfil, ultimas, finalidad)) throw new ErrorDominio('permiso');
+      return fn(crisis);
+    });
   }
 
   decidir(adulto: Adulto, datos: Decision) {
