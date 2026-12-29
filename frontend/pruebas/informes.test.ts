@@ -18,6 +18,11 @@ const { createRoot } = await import('react-dom/client')
 // Vite sigue abierto durante las pruebas: el modo de prueba carga sus datos al usarlos.
 const vite = await createServer({
   configFile: false, mode: 'prueba', logLevel: 'error',
+  // En Node, la librería de PDF necesita la ruta real de su worker.
+  plugins: [{
+    name: 'worker-en-node', enforce: 'pre',
+    load: (id) => id.endsWith('pdf.worker.min.mjs?url') ? `export default ${JSON.stringify(import.meta.resolve('pdfjs-dist/legacy/build/pdf.worker.min.mjs'))}` : null,
+  }],
   server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true },
 })
 after(async () => {
@@ -25,6 +30,16 @@ after(async () => {
   await ventana.happyDOM.close()
 })
 const { App } = await vite.ssrLoadModule('/src/App.tsx')
+
+// happy-dom no dibuja: este lienzo acepta todas las órdenes y anota cuántas páginas pintaron algo.
+let pintadas = 0
+const matriz = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, invertSelf: () => matriz, multiplySelf: () => matriz }
+const pincel = (canvas: unknown) => new Proxy({ canvas } as Record<string | symbol, unknown>, {
+  get: (o, orden) => orden in o ? o[orden]
+    : orden === 'getTransform' ? () => matriz
+    : (...datos: unknown[]) => { if (orden === 'fill' && datos.length) pintadas++ },
+})
+ventana.HTMLCanvasElement.prototype.getContext = function (this: unknown) { return pincel(this) } as never
 
 const SOL = '/inclusion/estudiantes/00000000-0000-4000-8000-000000000111/informe'
 const texto = () => document.body.textContent!
@@ -115,12 +130,36 @@ async function elegirPdf(contenido: BlobPart[], nombre = 'informe.pdf') {
   Object.defineProperty(entrada, 'files', { value: [new File(contenido, nombre, { type: 'application/pdf' })], configurable: true })
   await act(async () => { entrada.dispatchEvent(new window.Event('change', { bubbles: true })) })
 }
+/** PDF ficticio con un cuadro por página. "extra" agrega entradas al documento. */
+function crearPdf({ paginas = 1, extra = '', cola = '', anotaciones = '' } = {}): string {
+  const objetos = [
+    `<</Type/Catalog/Pages 2 0 R${extra}>>`,
+    `<</Type/Pages/Count ${paginas}/Kids[${Array.from({ length: paginas }, () => '4 0 R').join(' ')}]>>`,
+    '<</Length 17>>\nstream\n10 10 50 50 re f\n\nendstream',
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]/Contents 3 0 R${anotaciones}>>`,
+  ]
+  let pdf = '%PDF-1.7\n'
+  const lugares = objetos.map((o, i) => {
+    const lugar = pdf.length
+    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`
+    return `${String(lugar).padStart(10, '0')} 00000 n \n`
+  })
+  return `${pdf}xref\n0 5\n0000000000 65535 f \n${lugares.join('')}trailer\n<</Size 5/Root 1 0 R${cola}>>\nstartxref\n${pdf.length}\n%%EOF`
+}
+
+/** Elige un PDF válido y espera su vista previa. */
+async function verPdf(contenido = crearPdf()) {
+  await elegirPdf([contenido])
+  await esperar('ver la vista previa', () => /Página 1 de/.test(texto()))
+}
 const revision = () => document.querySelector('.informe-revision')!.textContent!
 
 for (const [caso, contenido, mensaje] of [
   ['otro archivo con nombre .pdf', ['<html>hola</html>'], 'no es un PDF'],
   ['un archivo vacío', [], 'está vacío'],
   ['un PDF de más de 10 MB', ['%PDF-1.7\n', new Uint8Array(10 * MB)], 'pesa más de 10 MB'],
+  ['un PDF dañado', ['%PDF-1.7\nbasura'], 'está dañado'],
+  ['un PDF con clave', [crearPdf({ cola: `/ID[<00><00>]/Encrypt<</Filter/Standard/V 1/R 2/P -4/O<${'41'.repeat(32)}>/U<${'42'.repeat(32)}>>>` })], 'tiene clave'],
 ] as [string, BlobPart[], string][]) {
   test(`${caso} se rechaza con su motivo`, async (t) => {
     await abrirInforme(t)
@@ -133,13 +172,11 @@ for (const [caso, contenido, mensaje] of [
 
 test('un PDF elegido no cuenta hasta usarlo, y se puede descartar o quitar', async (t) => {
   await abrirInforme(t)
-  await elegirPdf(['%PDF-1.7\n'])
-  await esperar('ver el PDF elegido', () => texto().includes('Usar este PDF'))
+  await verPdf()
   assert.match(revision(), /Todavía no hay nada/)
   await pulsar('Descartar')
   assert.doesNotMatch(texto(), /informe\.pdf/)
-  await elegirPdf(['%PDF-1.7\n'])
-  await esperar('ver el PDF elegido', () => texto().includes('Usar este PDF'))
+  await verPdf()
   await pulsar('Usar este PDF')
   assert.match(revision(), /informe\.pdf/)
   await pulsar('Quitar el PDF')
@@ -148,10 +185,36 @@ test('un PDF elegido no cuenta hasta usarlo, y se puede descartar o quitar', asy
 
 test('el borrador de un estudiante no pasa a otro', async (t) => {
   const { ir } = await abrirInforme(t)
-  await elegirPdf(['%PDF-1.7\n'])
-  await esperar('ver el PDF elegido', () => texto().includes('Usar este PDF'))
+  await verPdf()
   await pulsar('Usar este PDF')
   await ir(SOL.replace('0111', '0112'))
   await esperar('abrir otro informe', () => /Informe externo de (?!Sol)/.test(texto()) && texto().includes('Revisión'))
   assert.doesNotMatch(texto(), /informe\.pdf/)
+})
+
+test('la vista previa muestra cada página antes de poder usar el PDF', async (t) => {
+  await abrirInforme(t)
+  pintadas = 0
+  await elegirPdf([crearPdf({ paginas: 3 })])
+  await esperar('elegir el PDF', () => texto().includes('Usar este PDF'))
+  await esperar('ver la página 1', () => texto().includes('Página 1 de 3'))
+  assert.ok(pintadas > 0)
+  await pulsar('Siguiente')
+  await esperar('ver la página 2', () => texto().includes('Página 2 de 3'))
+  await pulsar('Anterior')
+  await esperar('volver a la página 1', () => texto().includes('Página 1 de 3'))
+})
+
+test('los enlaces, formularios y scripts del PDF no llegan a la página', async (t) => {
+  await abrirInforme(t)
+  const alerta = t.mock.fn()
+  Object.assign(globalThis, { alert: alerta })
+  const enlacesAntes = document.querySelectorAll('a').length
+  await verPdf(crearPdf({
+    extra: '/OpenAction<</S/JavaScript/JS(app.alert\\(1\\);alert\\(1\\))>>/AcroForm<</Fields[]>>',
+    anotaciones: '/Annots[<</Type/Annot/Subtype/Link/Rect[0 0 200 300]/A<</S/URI/URI(https://example.test)>>>><</Type/Annot/Subtype/Widget/FT/Tx/T(campo)/Rect[0 0 90 90]>>]',
+  }))
+  assert.equal(document.querySelectorAll('a').length, enlacesAntes)
+  assert.equal(document.querySelectorAll('.vista-pdf input, .vista-pdf iframe, .vista-pdf script').length, 0)
+  assert.equal(alerta.mock.callCount(), 0)
 })

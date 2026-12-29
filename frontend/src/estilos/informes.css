@@ -11,3 +11,6 @@
   .informe-aviso, .informe-uso { grid-column: 1 / -1; }
   .informe-revision { position: sticky; top: var(--e4); }
 }
+.vista-pdf { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3); }
+.vista-pdf canvas:not([hidden]) { display: block; width: 100%; height: auto; border: 1px solid var(--borde-control); }
+.informe .boton[aria-disabled='true'] { border-style: dashed; color: var(--texto-suave); background: var(--superficie); cursor: not-allowed; }

@@ -14,6 +14,7 @@ export default defineConfig({
       workbox: {
         // Solo archivos de la página. /api no se guarda ni se responde desde la caché.
         globPatterns: ['**/*.{html,js,css,webp,woff2}'],
+        globIgnores: ['**/VistaPdf-*'], // el visor de PDF se descarga solo al usarlo
         navigateFallbackDenylist: [/^\/api(\/|$)/],
         // La versión nueva reemplaza a la vieja sin esperar a que se cierren las pestañas.
         skipWaiting: true,

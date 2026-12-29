@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { Icono } from '../componentes/Icono'
 import { LIMITES, tamano } from './servicio'
+import type { FalloVista, VistaPdf } from './VistaPdf'
 
-type Fallo = 'noEsPdf' | 'vacio' | 'grande' | 'ilegible'
+type Fallo = 'noEsPdf' | 'vacio' | 'grande' | 'ilegible' | FalloVista
+type Elegido = { archivo: File; Vista: ComponentType<Parameters<typeof VistaPdf>[0]>; lista: boolean; turno: number }
 type Props = { hayPdf: boolean; onUsar: (pdf: File) => void; onPendiente: (pendiente: boolean) => void }
 
 const FALLOS: Record<Fallo, string> = {
@@ -10,6 +12,9 @@ const FALLOS: Record<Fallo, string> = {
   vacio: 'Este archivo está vacío. Elige otro.',
   grande: `Este archivo pesa más de ${tamano(LIMITES.pdfBytes)}. Elige uno más liviano.`,
   ilegible: 'No pudimos leer este archivo. Elige otro.',
+  danado: 'Este PDF está dañado y no se puede abrir. Elige otro.',
+  clave: 'Este PDF tiene clave. Elige una copia sin clave.',
+  visor: 'No pudimos cargar la vista previa. Revisa tu internet y vuelve a elegir el archivo.',
 }
 
 /** Revisa el contenido, no solo el nombre: un PDF lleva su marca en los primeros 1024 bytes. */
@@ -24,9 +29,9 @@ async function revisar(archivo: File): Promise<Fallo | null> {
   return archivo.size > LIMITES.pdfBytes ? 'grande' : null
 }
 
-/** Elegir un PDF. El archivo vive solo en memoria y no cuenta hasta pulsar "Usar este PDF". */
+/** Elegir un PDF. El archivo vive solo en memoria y no cuenta hasta verlo y pulsar "Usar este PDF". */
 export function ElegirPdf({ hayPdf, onUsar, onPendiente }: Props) {
-  const [elegido, setElegido] = useState<File | null>(null)
+  const [elegido, setElegido] = useState<Elegido | null>(null)
   const [fallo, setFallo] = useState<Fallo | null>(null)
   const entrada = useRef<HTMLInputElement>(null)
   const boton = useRef<HTMLButtonElement>(null)
@@ -34,7 +39,7 @@ export function ElegirPdf({ hayPdf, onUsar, onPendiente }: Props) {
   const turno = useRef(0) // solo cuenta el último archivo elegido
 
   useEffect(() => () => { turno.current++ }, [])
-  useEffect(() => { if (elegido) titulo.current?.focus() }, [elegido])
+  useEffect(() => { if (elegido?.archivo) titulo.current?.focus() }, [elegido?.archivo])
 
   async function elegir(archivo: File | undefined) {
     // El campo se vacía para no retener el archivo y poder elegir el mismo otra vez.
@@ -42,10 +47,17 @@ export function ElegirPdf({ hayPdf, onUsar, onPendiente }: Props) {
     if (!archivo) return
     const mio = ++turno.current
     const motivo = await revisar(archivo)
+    // La librería de PDF pesa: se descarga solo cuando hace falta.
+    const modulo = motivo ? null : await import('./VistaPdf').catch(() => null)
     if (mio !== turno.current) return
+    setFallo(motivo ?? (modulo ? null : 'visor'))
+    setElegido(modulo && { archivo, Vista: modulo.VistaPdf, lista: false, turno: mio })
+    onPendiente(modulo !== null)
+  }
+
+  function rechazar(motivo: FalloVista) {
+    soltar()
     setFallo(motivo)
-    setElegido(motivo ? null : archivo)
-    onPendiente(!motivo)
   }
 
   function soltar() {
@@ -64,10 +76,11 @@ export function ElegirPdf({ hayPdf, onUsar, onPendiente }: Props) {
       <div role="alert">{fallo && <p className="login-error"><Icono nombre="alerta" /><span>{FALLOS[fallo]}</span></p>}</div>
       {elegido && (
         <div className="confirmar">
-          <h3 ref={titulo} tabIndex={-1}>{elegido.name}</h3>
-          <p>{tamano(elegido.size)}</p>
+          <h3 ref={titulo} tabIndex={-1}>{elegido.archivo.name}</h3>
+          <p>{tamano(elegido.archivo.size)}</p>
+          <elegido.Vista key={elegido.turno} pdf={elegido.archivo} onFallo={rechazar} onLista={() => setElegido((e) => e && { ...e, lista: true })} />
           <div className="decisiones">
-            <button type="button" className="boton secundario" onClick={() => { onUsar(elegido); soltar() }}>Usar este PDF</button>
+            <button type="button" className="boton secundario" aria-disabled={!elegido.lista} onClick={() => { if (elegido.lista) { onUsar(elegido.archivo); soltar() } }}>Usar este PDF</button>
             <button type="button" className="boton secundario" onClick={soltar}>Descartar</button>
           </div>
         </div>
