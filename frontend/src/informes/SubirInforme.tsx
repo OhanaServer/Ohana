@@ -75,11 +75,11 @@ function Informe({ id, sesion, salir, onSesionTerminada }: Props & { id: string 
   )
 }
 
-type Via = 'pdf' | 'foto'
+type Via = 'pdf' | 'foto' | 'resumen'
 type Paso = 'editar' | 'confirmar' | 'enviando' | 'simulado'
 type PropsFormulario = { estudiante: Estudiante; sesion: Sesion; onSesionTerminada: () => void }
 
-const VIAS: Record<Via, string> = { pdf: '"Archivo PDF"', foto: '"Foto del informe"' }
+const VIAS: Record<Via, string> = { pdf: '"Archivo PDF"', foto: '"Foto del informe"', resumen: '"Resumen"' }
 const FALLOS_ENVIO: Record<Exclude<FalloServicio, 'sesion'>, string> = {
   sinRed: 'No hay conexión. No se envió nada. Tu informe sigue aquí: vuelve a intentarlo cuando tengas internet.',
   incierto: 'No pudimos confirmar si se guardó, así que no lo des por guardado. Tu informe sigue aquí.',
@@ -129,9 +129,14 @@ function Formulario({ estudiante, sesion, onSesionTerminada }: PropsFormulario) 
     setPaso('confirmar')
   }
 
+  function sesionVigente() {
+    if (Date.parse(sesion.vence) > Date.now()) return true
+    onSesionTerminada()
+    return false
+  }
+
   async function adjuntar() {
-    if (!servicio || paso !== 'confirmar') return
-    if (Date.parse(sesion.vence) <= Date.now()) return onSesionTerminada()
+    if (!servicio || paso !== 'confirmar' || !sesionVigente()) return
     const control = new AbortController()
     envio.current = control
     setPaso('enviando')
@@ -187,7 +192,7 @@ function Formulario({ estudiante, sesion, onSesionTerminada }: PropsFormulario) 
   return (
     <div className="informe">
       <p className="informe-aviso"><Icono nombre="atencion" /><span>{servicio
-        ? 'Modo de prueba: guardar es una simulación. Nada se guarda de verdad.'
+        ? 'Modo de prueba: guardar y transcribir son simulaciones. Nada se guarda ni se envía de verdad.'
         : 'Guardar y transcribir todavía no están disponibles. Nada de lo que hagas aquí se guardará.'}</span></p>
       <div className="permiso informe-uso">
         <h2>Para qué se usa</h2>
@@ -202,7 +207,7 @@ function Formulario({ estudiante, sesion, onSesionTerminada }: PropsFormulario) 
           setFotos((antes) => [...antes, { id, imagen }])
           setAviso('La foto está en la revisión.')
         }} />
-        <ResumenVoz texto={resumen} onTexto={setResumen} />
+        <ResumenVoz texto={resumen} onTexto={setResumen} onPendiente={marcar('resumen')} sesionVigente={sesionVigente} onSesionTerminada={onSesionTerminada} />
       </div>
       <section className="permiso informe-revision" aria-labelledby="revision">
         <h2 id="revision" ref={revision} tabIndex={-1}>Revisión</h2>

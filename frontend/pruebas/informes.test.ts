@@ -475,4 +475,138 @@ test('fuera del modo de prueba no se puede adjuntar y la pantalla lo dice', asyn
   await pulsar('Adjuntar al perfil de Sol')
   assert.doesNotMatch(texto(), /Sí, adjuntar|Simulación/)
   assert.match(texto(), /Guardar todavía no está disponible/)
+  // Sin transcripción no tiene sentido grabar: no se pide el micrófono.
+  const { pedidos } = aparatos(t)
+  await pulsar('Grabar')
+  assert.deepEqual(pedidos, [])
+  assert.match(texto(), /Transcribir todavía no está disponible/)
+})
+
+// Grabadora falsa: al detenerse entrega un audio y avisa, como la real.
+class GrabadoraFalsa {
+  static isTypeSupported = () => true
+  state = 'inactive'
+  mimeType = 'audio/webm'
+  ondataavailable?: (e: { data: Blob }) => void
+  onstop?: () => void
+  start() { this.state = 'recording' }
+  stop() {
+    this.state = 'inactive'
+    this.ondataavailable?.({ data: new Blob(['audio ficticio']) })
+    this.onstop?.()
+  }
+}
+Object.assign(globalThis, { MediaRecorder: GrabadoraFalsa })
+ventana.HTMLMediaElement.prototype.pause = () => {}
+
+async function grabar() {
+  await act(async () => document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+  await pulsar('Grabar')
+}
+const audios = () => [...direcciones.values()].filter((b) => b.type.startsWith('audio')).length
+
+test('al confirmar la transcripción corregida queda el texto y se borra el audio', async (t) => {
+  const { pedidos, apagados } = aparatos(t)
+  const guardar = t.mock.method(servicio, 'guardar')
+  await abrirInforme(t)
+  await escribir('Escrito antes.')
+  // Sin confirmar que es solo su voz, ni siquiera se pide el micrófono.
+  await pulsar('Grabar')
+  assert.deepEqual(pedidos, [])
+  await grabar()
+  assert.deepEqual(pedidos, ['audio'])
+  assert.match(texto(), /Grabando tu voz/)
+  assert.match(texto(), /0:00 de 3:00/)
+  await pulsar('Adjuntar al perfil de Sol')
+  assert.doesNotMatch(texto(), /Sí, adjuntar/)
+  await pulsar('Detener')
+  assert.ok(apagados())
+  assert.equal(audios(), 1)
+  await pulsar('Transcribir')
+  await esperar('ver la transcripción', () => texto().includes('Corrige la transcripción'))
+  await escribir('Texto corregido.', '.confirmar textarea')
+  await pulsar('Usar este texto')
+  assert.equal(document.querySelector('textarea')!.value, 'Escrito antes.\nTexto corregido.')
+  assert.equal(audios(), 0)
+  assert.equal(document.querySelector('audio'), null)
+  await pulsar('Adjuntar al perfil de Sol')
+  await pulsar('Sí, adjuntar')
+  await esperar('terminar', () => texto().includes('Simulación terminada'))
+  assert.deepEqual(guardar.mock.calls[0].arguments[1], { pdf: null, fotos: [], resumen: 'Escrito antes.\nTexto corregido.' })
+})
+
+for (const [error, mensaje] of [['NotAllowedError', 'No hay permiso para usar el micrófono'], ['NotFoundError', 'No encontramos un micrófono']]) {
+  test(`micrófono con ${error}: se ofrecen las otras vías y no se pierde nada`, async (t) => {
+    aparatos(t, { audio: error })
+    await abrirInforme(t)
+    await verPdf()
+    await pulsar('Usar este PDF')
+    await escribir('Escrito antes.')
+    await grabar()
+    await esperar('ver el motivo', () => texto().includes(mensaje))
+    assert.match(texto(), /Puedes escribir el resumen, elegir un PDF o tomar una foto/)
+    assert.match(revision(), /informe\.pdf/)
+    assert.match(revision(), /Escrito antes\./)
+  })
+}
+
+test('si falla la transcripción, el audio sigue para reintentar y se puede descartar', async (t) => {
+  aparatos(t)
+  t.mock.method(servicio, 'transcribir', async () => 'servidor')
+  await abrirInforme(t)
+  await grabar()
+  await pulsar('Detener')
+  await pulsar('Transcribir')
+  await esperar('ver el motivo', () => texto().includes('No pudimos transcribir el audio'))
+  assert.equal(audios(), 1)
+  await pulsar('Descartar audio')
+  assert.equal(audios(), 0)
+  assert.match(revision(), /Todavía no hay nada/)
+})
+
+test('la grabación para a los 3 minutos y al ocultar la página', async (t) => {
+  const { apagados } = aparatos(t)
+  await abrirInforme(t)
+  const ahora = Date.now()
+  const reloj = t.mock.method(Date, 'now', () => ahora)
+  await grabar()
+  reloj.mock.mockImplementation(() => ahora + 180_000)
+  await esperar('llegar al máximo', () => texto().includes('se detuvo al llegar al máximo'))
+  reloj.mock.restore()
+  assert.ok(apagados())
+  await pulsar('Descartar audio')
+  await grabar()
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+  await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')) })
+  Reflect.deleteProperty(document, 'hidden')
+  assert.ok(apagados())
+  assert.match(texto(), /se detuvo porque saliste de la página/)
+})
+
+test('al salir o cerrar sesión se apaga el micrófono y se borra el audio', async (t) => {
+  const { apagados } = aparatos(t)
+  const { ir } = await abrirInforme(t)
+  await grabar()
+  await ir('/inclusion')
+  assert.ok(apagados())
+  await ir(SOL)
+  await esperar('abrir el informe', () => document.querySelector('input[type=checkbox]'))
+  await grabar()
+  await pulsar('Detener')
+  assert.equal(audios(), 1)
+  await pulsar('Cerrar sesión')
+  assert.ok(apagados())
+  assert.equal(direcciones.size, 0)
+})
+
+test('un permiso de micrófono que llega después de salir no deja nada encendido', async (t) => {
+  const permiso = Promise.withResolvers<unknown>()
+  const pista = Object.assign(new EventTarget(), { readyState: 'live', stop() { this.readyState = 'ended' } })
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: () => permiso.promise }, configurable: true })
+  t.after(() => Reflect.deleteProperty(navigator, 'mediaDevices'))
+  const { ir } = await abrirInforme(t)
+  await grabar()
+  await ir('/inclusion')
+  await act(async () => permiso.resolve({ getTracks: () => [pista], getAudioTracks: () => [pista] }))
+  assert.equal(pista.readyState, 'ended')
 })

@@ -4,6 +4,7 @@ const MB = 1024 * 1024
 export const LIMITES = {
   pdfBytes: 10 * MB,
   fotos: 5,
+  audioSegundos: 3 * 60,
 }
 
 /** Tamaño legible, por ejemplo "2,4 MB". */
@@ -20,10 +21,12 @@ export type FalloServicio = 'sinRed' | 'incierto' | 'sesion' | 'permiso' | 'serv
 
 export type ServicioInformes = {
   guardar: (perfilId: string, informe: Informe, cancelar: AbortSignal) => Promise<'ok' | FalloServicio>
+  /** El texto es un borrador: el adulto lo corrige antes de usarlo. */
+  transcribir: (audio: Blob, cancelar: AbortSignal) => Promise<{ texto: string } | FalloServicio>
 }
 
 /**
- * TODO (OH-43): el backend todavía no guarda informes. Fuera del modo de prueba no hay servicio
+ * TODO (OH-43 y OH-40): el backend todavía no guarda informes ni transcribe. Fuera del modo de prueba no hay servicio
  * y la pantalla lo dice. Al compilar, la simulación se elimina.
  */
 export const servicio: ServicioInformes | null = import.meta.env.DEV && import.meta.env.MODE === 'prueba'
@@ -31,6 +34,10 @@ export const servicio: ServicioInformes | null = import.meta.env.DEV && import.m
       guardar: async (perfilId, informe) => {
         const prueba = await import('./prueba').catch(() => null)
         return prueba ? prueba.guardar(perfilId, informe) : 'sinRed'
+      },
+      transcribir: async () => {
+        const prueba = await import('./prueba').catch(() => null)
+        return prueba ? prueba.transcribir() : 'sinRed'
       },
     }
   : null

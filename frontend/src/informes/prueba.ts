@@ -1,4 +1,4 @@
-// Simulación para npm run dev:prueba. No guarda nada y no entra en la compilación.
+// Simulación para npm run dev:prueba. No guarda ni transcribe nada y no entra en la compilación.
 import type { FalloServicio, Informe } from './servicio'
 
 // Resúmenes que provocan cada error. Están en el README.
@@ -15,4 +15,11 @@ export async function guardar(_perfilId: string, informe: Informe): Promise<'ok'
   await pausa()
   if (!navigator.onLine) return 'sinRed'
   return ERRORES[informe.resumen.toLowerCase()] ?? 'ok'
+}
+
+/** Devuelve siempre el mismo texto. No recibe el audio. */
+export async function transcribir(): Promise<{ texto: string } | FalloServicio> {
+  await pausa()
+  if (!navigator.onLine) return 'sinRed'
+  return { texto: 'Texto de ejemplo: el informe ficticio sugiere pausas cortas y avisar antes de cada cambio.' }
 }
