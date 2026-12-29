@@ -342,3 +342,24 @@ test('la cámara se apaga al ocultar la página, al salir y al cerrar sesión', 
   assert.ok(apagados())
   assert.equal(direcciones.size, 0)
 })
+
+async function escribir(valor: string, campo = 'textarea') {
+  const area = document.querySelector<HTMLTextAreaElement>(campo)!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(ventana.HTMLTextAreaElement.prototype, 'value')!.set!.call(area, valor)
+    area.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+}
+
+test('el resumen escrito aparece en la revisión y se conserva si falla la cámara', async (t) => {
+  aparatos(t, { video: 'NotAllowedError' })
+  await abrirInforme(t)
+  await escribir('Le ayudan las pausas cortas.')
+  await pulsar('Abrir la cámara')
+  await esperar('ver el motivo', () => texto().includes('No hay permiso para usar la cámara'))
+  assert.match(texto(), /o escribir un resumen/)
+  assert.match(revision(), /Le ayudan las pausas cortas\./)
+  assert.equal(document.querySelector('textarea')!.value, 'Le ayudan las pausas cortas.')
+  await escribir('   ')
+  assert.match(revision(), /Todavía no hay nada/)
+})

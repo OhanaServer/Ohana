@@ -3,7 +3,7 @@ import { Icono } from '../componentes/Icono'
 import { LIMITES } from './servicio'
 import { useCamara, type EstadoCamara } from './useCamara'
 
-const OTRAS_VIAS = 'Puedes agregar el informe como PDF. Lo que ya elegiste sigue aquí.'
+const OTRAS_VIAS = 'Puedes agregar el informe como PDF o escribir un resumen. Lo que ya elegiste sigue aquí.'
 const FALLOS: Partial<Record<EstadoCamara, string>> = {
   denegada: `No hay permiso para usar la cámara. Puedes darlo en los ajustes del navegador. ${OTRAS_VIAS}`,
   'no-disponible': `No encontramos una cámara en este equipo. ${OTRAS_VIAS}`,

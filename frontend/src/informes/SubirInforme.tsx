@@ -6,6 +6,7 @@ import { Icono } from '../componentes/Icono'
 import { MarcoEntrada } from '../componentes/MarcoEntrada'
 import '../estilos/informes.css'
 import { ElegirPdf } from './ElegirPdf'
+import { ResumenVoz } from './ResumenVoz'
 import { tamano } from './servicio'
 import { Foto, TomarFoto } from './TomarFoto'
 
@@ -80,11 +81,12 @@ type Via = 'pdf' | 'foto'
 function Formulario({ estudiante }: { estudiante: Estudiante }) {
   const [pdf, setPdf] = useState<File | null>(null)
   const [fotos, setFotos] = useState<{ id: number; imagen: Blob }[]>([])
+  const [resumen, setResumen] = useState('')
   const [pendientes, setPendientes] = useState<Via[]>([])
   const [aviso, setAviso] = useState('')
   const revision = useRef<HTMLHeadingElement>(null)
   const siguiente = useRef(1)
-  const hayContenido = pdf !== null || fotos.length > 0
+  const hayContenido = pdf !== null || fotos.length > 0 || resumen.trim() !== ''
   const hayBorrador = hayContenido || pendientes.length > 0
 
   useEffect(() => {
@@ -127,6 +129,7 @@ function Formulario({ estudiante }: { estudiante: Estudiante }) {
           setFotos((antes) => [...antes, { id, imagen }])
           setAviso('La foto está en la revisión.')
         }} />
+        <ResumenVoz texto={resumen} onTexto={setResumen} />
       </div>
       <section className="permiso informe-revision" aria-labelledby="revision">
         <h2 id="revision" ref={revision} tabIndex={-1}>Revisión</h2>
@@ -150,6 +153,12 @@ function Formulario({ estudiante }: { estudiante: Estudiante }) {
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+        {resumen.trim() && (
+          <div className="ficha">
+            <h3>Resumen</h3>
+            <p className="informe-resumen">{resumen.trim()}</p>
           </div>
         )}
       </section>

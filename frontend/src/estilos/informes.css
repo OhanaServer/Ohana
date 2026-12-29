@@ -17,3 +17,5 @@
 .informe-foto { display: block; width: 100%; max-height: 70vh; object-fit: contain; border: 1px solid var(--borde-control); border-radius: var(--radio); background: var(--fondo); }
 .informe-fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); gap: var(--e3); width: 100%; margin: 0; padding: 0; list-style: none; }
 .informe-fotos li { display: grid; gap: var(--e2); align-content: start; }
+.informe textarea { width: 100%; min-height: 8rem; padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; resize: vertical; scroll-margin-block: var(--e4); }
+.informe-resumen { white-space: pre-wrap; }
