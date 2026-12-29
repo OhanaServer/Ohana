@@ -19,3 +19,5 @@
 .informe-fotos li { display: grid; gap: var(--e2); align-content: start; }
 .informe textarea { width: 100%; min-height: 8rem; padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; resize: vertical; scroll-margin-block: var(--e4); }
 .informe-resumen { white-space: pre-wrap; }
+.informe-fin { max-width: 40rem; margin: var(--e5) auto 0; text-align: left; }
+.informe [inert] { opacity: 0.6; }

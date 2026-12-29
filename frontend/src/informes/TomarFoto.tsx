@@ -32,6 +32,12 @@ export function TomarFoto({ cuantas, onUsar, onPendiente }: Props) {
   const titulo = useRef<HTMLHeadingElement>(null)
   const boton = useRef<HTMLButtonElement>(null)
   const lleno = cuantas >= LIMITES.fotos
+  const abierta = foto !== null || estado === 'pidiendo' || estado === 'encendida'
+  const avisar = useRef(onPendiente)
+
+  useEffect(() => { avisar.current = onPendiente })
+  // Con la cámara abierta o una foto sin decidir, todavía no se puede adjuntar.
+  useEffect(() => avisar.current(abierta), [abierta])
 
   useEffect(() => {
     if (!flujo || !video.current) return
@@ -42,7 +48,7 @@ export function TomarFoto({ cuantas, onUsar, onPendiente }: Props) {
 
   function abrir() {
     if (lleno || estado === 'pidiendo') return
-    descartar()
+    setFoto(null)
     setLista(false)
     void encender()
   }
@@ -50,19 +56,12 @@ export function TomarFoto({ cuantas, onUsar, onPendiente }: Props) {
   async function capturar() {
     if (!lista || !video.current) return
     const nueva = await tomar(video.current)
-    if (!nueva) return
-    setFoto(nueva)
-    onPendiente(true)
-  }
-
-  function descartar() {
-    setFoto(null)
-    onPendiente(false)
+    if (nueva) setFoto(nueva)
   }
 
   function cerrar() {
     apagar()
-    descartar()
+    setFoto(null)
     boton.current?.focus()
   }
 

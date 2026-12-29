@@ -253,7 +253,7 @@ URL.createObjectURL = (b) => { const d = crearDireccion(b as Blob); direcciones.
 URL.revokeObjectURL = (d) => { direcciones.delete(d); soltarDireccion(d) }
 
 async function abrirCamara() {
-  await pulsar('Abrir la cámara')
+  if (!document.querySelector('video')) await pulsar('Abrir la cámara')
   await esperar('encender la cámara', () => document.querySelector('video'))
   await act(async () => { document.querySelector('video')!.dispatchEvent(new window.Event('loadeddata')) })
 }
@@ -362,4 +362,117 @@ test('el resumen escrito aparece en la revisión y se conserva si falla la cáma
   assert.equal(document.querySelector('textarea')!.value, 'Le ayudan las pausas cortas.')
   await escribir('   ')
   assert.match(revision(), /Todavía no hay nada/)
+})
+
+const { servicio } = await vite.ssrLoadModule('/src/informes/servicio.ts')
+const ID_SOL = SOL.split('/')[3]
+
+test('nada se adjunta sin confirmar, y se adjunta solo lo revisado y solo al perfil confirmado', async (t) => {
+  aparatos(t)
+  const guardar = t.mock.method(servicio, 'guardar')
+  await abrirInforme(t)
+  await verPdf()
+  await pulsar('Usar este PDF')
+  await tomarFoto()
+  await pulsar('Descartar')
+  await abrirCamara()
+  await pulsar('Adjuntar al perfil de Sol')
+  assert.doesNotMatch(texto(), /Sí, adjuntar/)
+  await tomarFoto()
+  await pulsar('Adjuntar al perfil de Sol')
+  assert.match(revision(), /usa o descarta lo que dejaste abierto en "Foto del informe"/)
+  assert.doesNotMatch(texto(), /Sí, adjuntar/)
+  const usada = [...direcciones.values()].at(-1)
+  await pulsar('Usar esta foto')
+  await escribir(' Resumen de ejemplo ')
+  await pulsar('Adjuntar al perfil de Sol')
+  assert.match(texto(), /¿Adjuntar al perfil de Sol, Inicial 2\?/)
+  await pulsar('Seguir editando')
+  assert.equal(guardar.mock.callCount(), 0)
+  await pulsar('Adjuntar al perfil de Sol')
+  await pulsar('Sí, adjuntar')
+  await esperar('terminar', () => texto().includes('Simulación terminada'))
+  assert.equal(guardar.mock.callCount(), 1)
+  const [perfil, informe] = guardar.mock.calls[0].arguments
+  assert.equal(perfil, ID_SOL)
+  assert.equal(informe.pdf.name, 'informe.pdf')
+  assert.deepEqual(informe.fotos, [usada])
+  assert.equal(informe.resumen, 'Resumen de ejemplo')
+  // Al terminar no queda nada y no se dice que se guardó.
+  assert.match(texto(), /No se guardó nada de verdad/)
+  assert.equal(direcciones.size, 0)
+  await pulsar('Empezar otro informe')
+  assert.match(revision(), /Todavía no hay nada/)
+  assert.equal(document.querySelector('textarea')!.value, '')
+})
+
+for (const [resumen, mensaje] of [['error respuesta', 'no lo des por guardado'], ['error permiso', 'No se guardó nada'], ['error servidor', 'no pudo guardar']]) {
+  test(`${resumen}: se explica y el informe sigue ahí, sin reintentos`, async (t) => {
+    const guardar = t.mock.method(servicio, 'guardar')
+    await abrirInforme(t)
+    await escribir(resumen)
+    await pulsar('Adjuntar al perfil de Sol')
+    await pulsar('Sí, adjuntar')
+    await esperar('ver el motivo', () => texto().includes(mensaje))
+    assert.equal(document.querySelector('textarea')!.value, resumen)
+    assert.equal(guardar.mock.callCount(), 1)
+  })
+}
+
+test('sin conexión no se envía y el informe sigue ahí', async (t) => {
+  await abrirInforme(t)
+  await escribir('Resumen de ejemplo')
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+  t.after(() => Object.defineProperty(navigator, 'onLine', { value: true, configurable: true }))
+  await pulsar('Adjuntar al perfil de Sol')
+  await pulsar('Sí, adjuntar')
+  await esperar('ver el motivo', () => texto().includes('No se envió nada'))
+  assert.match(revision(), /Resumen de ejemplo/)
+})
+
+test('con la sesión vencida se borra todo y se pide entrar', async (t) => {
+  const { router } = await abrirInforme(t)
+  await escribir('error sesion')
+  await pulsar('Adjuntar al perfil de Sol')
+  await pulsar('Sí, adjuntar')
+  await esperar('volver a entrar', () => router.state.location.pathname === '/login')
+  assert.doesNotMatch(texto(), /error sesion|Inicial 2/)
+})
+
+test('si se sale durante el envío, se cancela y la respuesta tardía no cuenta', async (t) => {
+  const respuesta = Promise.withResolvers<string>()
+  const guardar = t.mock.method(servicio, 'guardar', () => respuesta.promise)
+  const { ir } = await abrirInforme(t)
+  await escribir('Resumen de ejemplo')
+  await pulsar('Adjuntar al perfil de Sol')
+  await pulsar('Sí, adjuntar')
+  assert.ok(document.querySelector('.informe-vias')!.hasAttribute('inert'))
+  await ir(SOL.replace('0111', '0112'))
+  assert.equal(guardar.mock.calls[0].arguments[2].aborted, true)
+  await act(async () => respuesta.resolve('ok'))
+  await esperar('abrir otro informe', () => texto().includes('Todavía no hay nada'))
+  assert.doesNotMatch(texto(), /Simulación terminada|Resumen de ejemplo/)
+})
+
+test('fuera del modo de prueba no se puede adjuntar y la pantalla lo dice', async (t) => {
+  const normal = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  t.after(() => normal.close())
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/cursos')) return Response.json({ cursos: [{ id: 'c1', nombre: 'Inicial 2', age_segment: 'INFANTIL' }] })
+    if (url.endsWith('/estudiantes')) return Response.json({ estudiantes: [{ id: 'e1', alias: 'Sol', cursoId: 'c1', cursoNombre: 'Inicial 2' }] })
+    throw new Error('Petición inesperada ' + url)
+  })
+  const { SubirInforme } = await normal.ssrLoadModule('/src/informes/SubirInforme.tsx')
+  const sesion = { id: 'a', rol: 'DECE_INCLUSION', token: 'x', vence: new Date(Date.now() + 60_000).toISOString() }
+  const Pagina = () => createElement(SubirInforme, { sesion, salir: null, onSesionTerminada: () => {} })
+  const router = createMemoryRouter([{ path: '/:id', Component: Pagina }], { initialEntries: ['/e1'] })
+  const contenedor = document.body.appendChild(document.createElement('div'))
+  const raiz = createRoot(contenedor)
+  t.after(async () => { await act(async () => raiz.unmount()); router.dispose(); contenedor.remove() })
+  await act(async () => raiz.render(createElement(RouterProvider, { router })))
+  await esperar('abrir el informe', () => texto().includes('Guardar y transcribir todavía no están disponibles'))
+  await escribir('Resumen de ejemplo')
+  await pulsar('Adjuntar al perfil de Sol')
+  assert.doesNotMatch(texto(), /Sí, adjuntar|Simulación/)
+  assert.match(texto(), /Guardar todavía no está disponible/)
 })
