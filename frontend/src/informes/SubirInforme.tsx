@@ -7,6 +7,7 @@ import { MarcoEntrada } from '../componentes/MarcoEntrada'
 import '../estilos/informes.css'
 import { ElegirPdf } from './ElegirPdf'
 import { tamano } from './servicio'
+import { Foto, TomarFoto } from './TomarFoto'
 
 type FalloVisible = Exclude<FalloDirectorio, 'sesion'> | 'ajeno'
 type Props = { sesion: Sesion; salir: ReactNode; onSesionTerminada: () => void }
@@ -73,15 +74,18 @@ function Informe({ id, sesion, salir, onSesionTerminada }: Props & { id: string 
   )
 }
 
-type Via = 'pdf'
+type Via = 'pdf' | 'foto'
 
 /** El borrador vive solo en este estado: al salir o cerrar sesión desaparece con la pantalla. */
 function Formulario({ estudiante }: { estudiante: Estudiante }) {
   const [pdf, setPdf] = useState<File | null>(null)
+  const [fotos, setFotos] = useState<{ id: number; imagen: Blob }[]>([])
   const [pendientes, setPendientes] = useState<Via[]>([])
   const [aviso, setAviso] = useState('')
   const revision = useRef<HTMLHeadingElement>(null)
-  const hayBorrador = pdf !== null || pendientes.length > 0
+  const siguiente = useRef(1)
+  const hayContenido = pdf !== null || fotos.length > 0
+  const hayBorrador = hayContenido || pendientes.length > 0
 
   useEffect(() => {
     if (!hayBorrador) return
@@ -101,6 +105,12 @@ function Formulario({ estudiante }: { estudiante: Estudiante }) {
     revision.current?.focus()
   }
 
+  function quitarFoto(id: number) {
+    setFotos((antes) => antes.filter((f) => f.id !== id))
+    setAviso('Quitaste la foto.')
+    revision.current?.focus()
+  }
+
   return (
     <div className="informe">
       <p className="informe-aviso"><Icono nombre="atencion" /><span>Guardar y transcribir todavía no están disponibles. Nada de lo que hagas aquí se guardará.</span></p>
@@ -112,16 +122,34 @@ function Formulario({ estudiante }: { estudiante: Estudiante }) {
       </div>
       <div className="informe-vias">
         <ElegirPdf hayPdf={pdf !== null} onPendiente={marcar('pdf')} onUsar={(nuevo) => { setPdf(nuevo); setAviso('El PDF está en la revisión.') }} />
+        <TomarFoto cuantas={fotos.length} onPendiente={marcar('foto')} onUsar={(imagen) => {
+          const id = siguiente.current++
+          setFotos((antes) => [...antes, { id, imagen }])
+          setAviso('La foto está en la revisión.')
+        }} />
       </div>
       <section className="permiso informe-revision" aria-labelledby="revision">
         <h2 id="revision" ref={revision} tabIndex={-1}>Revisión</h2>
         <p role="status">{aviso}</p>
-        {!pdf && <p>Todavía no hay nada para el perfil de {estudiante.alias}.</p>}
+        {!hayContenido && <p>Todavía no hay nada para el perfil de {estudiante.alias}.</p>}
         {pdf && (
           <div className="ficha">
             <h3>PDF</h3>
             <p>{pdf.name}, {tamano(pdf.size)}</p>
             <button type="button" className="boton secundario" onClick={quitarPdf}>Quitar el PDF</button>
+          </div>
+        )}
+        {fotos.length > 0 && (
+          <div className="ficha">
+            <h3>Fotos</h3>
+            <ul className="informe-fotos">
+              {fotos.map((f, i) => (
+                <li key={f.id}>
+                  <Foto imagen={f.imagen} descripcion={`Foto ${i + 1} del informe`} />
+                  <button type="button" className="boton secundario" onClick={() => quitarFoto(f.id)}>Quitar la foto {i + 1}</button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </section>

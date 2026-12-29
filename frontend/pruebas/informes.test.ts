@@ -218,3 +218,127 @@ test('los enlaces, formularios y scripts del PDF no llegan a la página', async 
   assert.equal(document.querySelectorAll('.vista-pdf input, .vista-pdf iframe, .vista-pdf script').length, 0)
   assert.equal(alerta.mock.callCount(), 0)
 })
+
+type Aparato = 'video' | 'audio'
+type Pista = EventTarget & { kind: Aparato; readyState: string; stop: () => void }
+
+/** Cámara y micrófono falsos. Anota cada permiso pedido y cada pista entregada. */
+function aparatos(t: TestContext, falla: Partial<Record<Aparato, string>> = {}) {
+  const pedidos: Aparato[] = []
+  const pistas: Pista[] = []
+  const getUserMedia = async (pide: MediaStreamConstraints) => {
+    assert.ok(!(pide.video && pide.audio), 'Cada canal pide solo su permiso')
+    const kind = pide.video ? 'video' : 'audio'
+    pedidos.push(kind)
+    if (falla[kind]) throw new DOMException('', falla[kind])
+    const pista = Object.assign(new EventTarget(), { kind, readyState: 'live', stop() { this.readyState = 'ended' } }) as Pista
+    pistas.push(pista)
+    return { getTracks: () => [pista], getVideoTracks: () => [pista], getAudioTracks: () => [pista] }
+  }
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+  t.after(() => Reflect.deleteProperty(navigator, 'mediaDevices'))
+  return { pedidos, pistas, apagados: () => pistas.every((p) => p.readyState === 'ended') }
+}
+
+// happy-dom no tiene video ni JPEG: se imita solo lo que usa la cámara.
+Object.defineProperties(ventana.HTMLMediaElement.prototype, { srcObject: { value: null, writable: true } })
+Object.defineProperties(ventana.HTMLVideoElement.prototype, { videoWidth: { value: 640 }, videoHeight: { value: 480 } })
+let numeroDeFoto = 0
+ventana.HTMLCanvasElement.prototype.toBlob = ((listo: (b: Blob) => void) => listo(new Blob([`foto ${++numeroDeFoto}`], { type: 'image/jpeg' }))) as never
+// Direcciones temporales que siguen vivas.
+const direcciones = new Map<string, Blob>()
+const crearDireccion = URL.createObjectURL
+const soltarDireccion = URL.revokeObjectURL
+URL.createObjectURL = (b) => { const d = crearDireccion(b as Blob); direcciones.set(d, b as Blob); return d }
+URL.revokeObjectURL = (d) => { direcciones.delete(d); soltarDireccion(d) }
+
+async function abrirCamara() {
+  await pulsar('Abrir la cámara')
+  await esperar('encender la cámara', () => document.querySelector('video'))
+  await act(async () => { document.querySelector('video')!.dispatchEvent(new window.Event('loadeddata')) })
+}
+async function tomarFoto() {
+  await abrirCamara()
+  await pulsar('Tomar foto')
+  await esperar('ver la foto', () => texto().includes('¿Se lee bien?'))
+}
+
+test('abrir la pantalla no pide permisos, y la cámara pide solo el suyo', async (t) => {
+  const { pedidos } = aparatos(t)
+  await abrirInforme(t)
+  assert.deepEqual(pedidos, [])
+  assert.match(texto(), /Fotografía solo el documento, sin niñas ni niños/)
+  assert.equal(document.querySelector('input[capture]'), null)
+  await abrirCamara()
+  assert.deepEqual(pedidos, ['video'])
+})
+
+test('cancelar, descartar o repetir apaga la cámara y no deja la foto', async (t) => {
+  const { apagados } = aparatos(t)
+  await abrirInforme(t)
+  await abrirCamara()
+  await pulsar('Cancelar')
+  assert.ok(apagados())
+  await tomarFoto()
+  assert.ok(apagados())
+  await pulsar('Descartar')
+  assert.equal(direcciones.size, 0)
+  await tomarFoto()
+  await pulsar('Repetir')
+  await esperar('volver a la cámara', () => document.querySelector('video'))
+  assert.equal(direcciones.size, 0)
+  await pulsar('Cancelar')
+  assert.ok(apagados())
+  assert.match(revision(), /Todavía no hay nada/)
+})
+
+test('solo la foto usada llega a la revisión, con un máximo de 5', async (t) => {
+  const { pedidos } = aparatos(t)
+  await abrirInforme(t)
+  for (let i = 1; i <= 5; i++) {
+    await tomarFoto()
+    await pulsar('Usar esta foto')
+    assert.equal(document.querySelectorAll('.informe-fotos li').length, i)
+  }
+  await pulsar('Abrir la cámara')
+  assert.equal(pedidos.length, 5)
+  assert.match(texto(), /Ya tienes 5 fotos/)
+  await pulsar('Quitar la foto 1')
+  assert.equal(document.querySelectorAll('.informe-fotos li').length, 4)
+  assert.equal(direcciones.size, 4)
+})
+
+for (const [error, mensaje] of [['NotAllowedError', 'No hay permiso para usar la cámara'], ['NotFoundError', 'No encontramos una cámara'], ['NotReadableError', 'No pudimos usar la cámara']]) {
+  test(`cámara con ${error}: se explica y el PDF elegido sigue ahí`, async (t) => {
+    aparatos(t, { video: error })
+    await abrirInforme(t)
+    await verPdf()
+    await pulsar('Usar este PDF')
+    await pulsar('Abrir la cámara')
+    await esperar('ver el motivo', () => texto().includes(mensaje))
+    assert.match(texto(), /Puedes agregar el informe como PDF/)
+    assert.match(revision(), /informe\.pdf/)
+  })
+}
+
+test('la cámara se apaga al ocultar la página, al salir y al cerrar sesión', async (t) => {
+  const { apagados } = aparatos(t)
+  const { ir } = await abrirInforme(t)
+  await abrirCamara()
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+  await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')) })
+  Reflect.deleteProperty(document, 'hidden')
+  assert.ok(apagados())
+  assert.match(texto(), /La cámara se apagó/)
+  await abrirCamara()
+  await ir('/inclusion')
+  assert.ok(apagados())
+  await ir(SOL)
+  await esperar('abrir el informe', () => texto().includes('Abrir la cámara'))
+  await tomarFoto()
+  await pulsar('Usar esta foto')
+  await abrirCamara()
+  await pulsar('Cerrar sesión')
+  assert.ok(apagados())
+  assert.equal(direcciones.size, 0)
+})
