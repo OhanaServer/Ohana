@@ -64,6 +64,28 @@ En el modo de prueba, entra con `inclusion@example.test`. "Tercero EGB" está va
 
 Para probar sin conexión, entra con `inclusion@example.test`, elige "Offline" en la pestaña Network y cambia de grado.
 
+## Informes externos (OH-41)
+
+En `/inclusion`, elige "Agregar informe" en la tarjeta de un estudiante. Se puede agregar un PDF, fotos y un resumen escrito o grabado. Usa solo datos ficticios.
+
+**Guardar (OH-43) y transcribir (OH-40) todavía no existen en el backend.** Fuera del modo de prueba, la pantalla lo dice y no deja adjuntar ni grabar. En el modo de prueba los dos pasos son simulados: no se guarda nada y la transcripción es siempre el mismo texto de ejemplo.
+
+- **Privacidad:** el PDF, las fotos, el audio y el texto quedan solo en memoria. Se borran al descartar, confirmar, salir o cerrar sesión. La cámara se abre dentro de la página y no se usa el reconocimiento de voz del navegador.
+- **Límites provisionales:** 10 MB por PDF, 5 fotos y 3 minutos de audio. Se cambian en `LIMITES`, en `src/informes/servicio.ts`.
+- **Vista previa:** `pdfjs-dist` dibuja las páginas como imagen. Se descarga al elegir un PDF, no al abrir Ohana. El servidor real debe entregar los archivos `.mjs` como `text/javascript`.
+- **Cámara y micrófono:** funcionan en `localhost` o con HTTPS. Para probar en un Android, conéctalo por USB y reenvía el puerto 5173 desde `chrome://inspect`.
+
+Para ver cada error en el modo de prueba, escribe uno de estos textos como resumen y adjunta el informe:
+
+| Resumen | Imita |
+| --- | --- |
+| error respuesta | Se envió, pero no llegó la respuesta |
+| error sesion | Sesión vencida: vuelve al inicio de sesión |
+| error permiso | La cuenta no puede agregar informes |
+| error servidor | Fallo del servidor |
+
+Para ver el permiso negado, bloquea la cámara o el micrófono en los ajustes del sitio. Para probar sin conexión, elige "Offline" en la pestaña Network antes de adjuntar o transcribir.
+
 ## Sin internet
 
 Después de abrir Ohana una vez, siguen funcionando la portada, `/crisis`, el aviso educativo, Modo Calma y A−/A+. Iniciar sesión necesita conexión, y las respuestas de `/api` nunca se guardan.
@@ -80,6 +102,7 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - `src/Login.tsx` y `src/Espacio.tsx`: inicio de sesión y página provisional de cada rol.
 - `src/Paginas.tsx`: ayuda en crisis, recursos e historial.
 - `src/Directorio.tsx`: estudiantes para DECE / Inclusión. Lee los datos con `src/api/directorio.ts`.
+- `src/informes/`: informes externos. `servicio.ts` es la interfaz que conectarán OH-43 y OH-40, y `prueba.ts` su simulación. El diseño está en `src/estilos/informes.css`.
 - `src/Consentimiento.tsx`: permisos sobre los datos. Lee el aviso con `src/api/consentimiento.ts`.
 - `src/api/pedir.ts`: base de todas las llamadas al backend. `src/api/sesion.ts`: inicio y cierre de sesión. `src/api/prueba.ts`: datos ficticios.
 - `src/estilos/componentes.css`: diseño de los componentes para Login, DECE y Docente.
@@ -93,4 +116,5 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - **Backend:** `GET /ninos` no devuelve a los niños con el permiso base retirado. Al salir de `/consentimiento` o recargar, la familia ya no puede volver a aceptarlo. Falta una forma de listarlos (OH-30).
 - Elegir a la persona de los permisos opcionales: la API no tiene una ruta para listar docentes ni DECE (OH-30).
 - Validar los textos del aviso y las bases legales antes de producción (OH-30).
+- Conectar el guardado (OH-43) y la transcripción (OH-40) de los informes externos. El servidor debe comprobar el permiso de la familia: el directorio no lo indica (OH-41).
 - Registro, voz y videos de la ayuda en crisis (OH-20).
