@@ -9,6 +9,14 @@ const campos = `perfil_id AS "perfilId", autorizante_id AS "autorizanteId",
 export class PgPerfiles implements PerfilesRepository {
   constructor(private readonly sql: PoolClient) {}
 
+  async tieneExpediente(id: string, expedienteId: string) {
+    // clinical_dece_only y la vinculación al estudiante limitan la consulta. No leer notas.
+    const consulta = await this.sql.query(
+      'SELECT 1 FROM clinical_records WHERE student_id=$1 AND id=$2', [id, expedienteId],
+    );
+    return consulta.rowCount === 1;
+  }
+
   async pautas(id: string) {
     // RLS limita la lectura al curso y materia asignados en esta institución.
     return (await this.sql.query<Pauta>(

@@ -419,6 +419,850 @@
     }
   },
   "paths": {
+    "/ninos/{id}/voz": {
+      "post": {
+        "operationId": "procesarVozDocente",
+        "summary": "DOCENTE con INTERVENCION. Dictado ABC efímero en RAM, sin registro. Ante rechazo, desconexión o 503 continuar por tres toques.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "PCM firmado de 16 bits little-endian, mono, 16000 Hz, de 2 a 256000 bytes pares, sin contenedor ni base64. Ejemplo sintético de dictado continuo «ruido llanto pausa».",
+          "content": {
+            "audio/pcm": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "student_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                    },
+                    "abc": {
+                      "type": "object",
+                      "properties": {
+                        "antecedente": {
+                          "type": "string",
+                          "enum": [
+                            "RUIDO",
+                            "CAMBIO",
+                            "ESPERA",
+                            "OTRO"
+                          ]
+                        },
+                        "conducta": {
+                          "type": "string",
+                          "enum": [
+                            "LLANTO",
+                            "SE_CUBRE_LOS_OIDOS",
+                            "SE_ALEJA",
+                            "OTRA"
+                          ]
+                        },
+                        "consecuencia": {
+                          "type": "string",
+                          "enum": [
+                            "PAUSA",
+                            "MENOS_RUIDO",
+                            "ACOMPANAMIENTO",
+                            "OTRA"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "antecedente",
+                        "conducta",
+                        "consecuencia"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "requiereValidacionHumana": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "registrado": {
+                      "type": "boolean",
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "student_id",
+                    "abc",
+                    "requiereValidacionHumana",
+                    "registrado"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "student_id": "00000000-0000-4000-8000-000000000001",
+                  "abc": {
+                    "antecedente": "RUIDO",
+                    "conducta": "LLANTO",
+                    "consecuencia": "PAUSA"
+                  },
+                  "requiereValidacionHumana": true,
+                  "registrado": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/chat": {
+      "post": {
+        "operationId": "consultarChatPedagogico",
+        "summary": "DOCENTE con INTERVENCION. Consulta local sobre ruido, cambios o esperas. El id es el student_id. Sin memoria entre solicitudes.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "consulta": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "consulta"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "consulta": "¿Qué puedo probar si hay ruido?"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "student_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                    },
+                    "respuesta": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "requiereValidacionHumana": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "student_id",
+                    "respuesta",
+                    "requiereValidacionHumana"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "student_id": "00000000-0000-4000-8000-000000000001",
+                  "respuesta": "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo.",
+                  "requiereValidacionHumana": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/diac": {
+      "post": {
+        "operationId": "prepararDiac",
+        "summary": "DECE_INCLUSION con HISTORIAL y permiso del motor. Verifica expediente y mayoría ABC de OH-35. Ante caída, respaldo con ANALISIS_LOCAL vigente. Edición sin aprobación.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expedienteId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                  },
+                  "grado": {
+                    "type": "number",
+                    "enum": [
+                      1,
+                      2,
+                      3
+                    ]
+                  }
+                },
+                "required": [
+                  "expedienteId",
+                  "grado"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "expedienteId": "00000000-0000-4000-8000-000000000009",
+                "grado": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "estado": {
+                      "type": "string",
+                      "const": "PENDIENTE_VALIDACION_HUMANA"
+                    },
+                    "requiereValidacionHumana": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "exportable": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "observaciones": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "sugerencias": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "limites": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "referencias": {
+                      "minItems": 4,
+                      "maxItems": 4,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tema": {
+                            "type": "string",
+                            "enum": [
+                              "LOEI",
+                              "DIAC",
+                              "NEE",
+                              "SALUD_MENTAL"
+                            ]
+                          },
+                          "fuente": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "revision": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "tema",
+                          "fuente",
+                          "url",
+                          "revision"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "grado": {
+                      "type": "number",
+                      "enum": [
+                        1,
+                        2,
+                        3
+                      ]
+                    },
+                    "editable": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "aprobado": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "respaldoLocal": {
+                      "type": "boolean"
+                    },
+                    "campos": {
+                      "type": "object",
+                      "properties": {
+                        "objetivo": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "estrategia": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "evaluacion": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "apoyo": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "objetivo",
+                        "estrategia",
+                        "evaluacion",
+                        "apoyo"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "estado",
+                    "requiereValidacionHumana",
+                    "exportable",
+                    "observaciones",
+                    "sugerencias",
+                    "limites",
+                    "referencias",
+                    "grado",
+                    "editable",
+                    "aprobado",
+                    "respaldoLocal",
+                    "campos"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "estado": "PENDIENTE_VALIDACION_HUMANA",
+                  "requiereValidacionHumana": true,
+                  "exportable": false,
+                  "observaciones": [
+                    "En la mayoría de los registros recientes se señaló ruido antes del episodio."
+                  ],
+                  "sugerencias": [
+                    "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo."
+                  ],
+                  "referencias": [
+                    {
+                      "tema": "LOEI",
+                      "fuente": "Ley Orgánica de Educación Intercultural, edición consultada de 2024, art. 47",
+                      "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2024/01/Ley-organica-de-educacion-intercultural-LOEI-reformada.pdf#page=49",
+                      "revision": "Comprobar si el apoyo facilita la participación y reduce una barrera del entorno."
+                    },
+                    {
+                      "tema": "DIAC",
+                      "fuente": "Acuerdo MINEDUC-ME-2016-00122-A codificado, arts. 12 y 13",
+                      "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2022/10/Acuerdo-No-MINEDUC-ME-2016-00122-A_Codificado.pdf#page=6",
+                      "revision": "Contrastar el ajuste con la planificación individual aplicable y la planificación del aula."
+                    },
+                    {
+                      "tema": "NEE",
+                      "fuente": "Acuerdo MINEDUC-MINEDUC-2023-00084-A, arts. 7 a 9",
+                      "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2023/11/MINEDUC-MINEDUC-2023-00084-A.pdf#page=6",
+                      "revision": "Revisar la accesibilidad del material y del espacio con el equipo educativo."
+                    },
+                    {
+                      "tema": "SALUD_MENTAL",
+                      "fuente": "Ley Orgánica de Salud Mental, Registro Oficial 471 de 2024, p. 8",
+                      "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2024/07/LEY-ORGANICA-SALUD-MENTAL.pdf#page=8",
+                      "revision": "Valorar el bienestar en el entorno educativo y mantener el alcance pedagógico."
+                    }
+                  ],
+                  "limites": [
+                    "Requiere validación humana antes de cualquier uso o exportación. Verificar vigencia y pertinencia de las referencias.",
+                    "Los registros no establecen causas ni permiten diagnosticar o prescribir tratamientos.",
+                    "Revisar la propuesta con el docente. Los registros pueden incluir situaciones fuera del aula."
+                  ],
+                  "grado": 2,
+                  "editable": true,
+                  "aprobado": false,
+                  "respaldoLocal": false,
+                  "campos": {
+                    "objetivo": "Mantener el objetivo del grupo y ofrecer distintas formas de participar.",
+                    "estrategia": "Presentar la tarea en pasos breves y modelar el primero.",
+                    "evaluacion": "Permitir una respuesta oral, visual o práctica con el mismo criterio de logro.",
+                    "apoyo": "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/crisis/tres-toques": {
+      "put": {
+        "operationId": "cerrarTresToques",
+        "summary": "Registrar y cerrar una vez con INTERVENCION, sin voz ni IA. Reusar la clave del intento incluso tras POST /crisis. Cambios en ABC o cierre producen 409.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000004"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "antecedente": {
+                    "type": "string",
+                    "enum": [
+                      "RUIDO",
+                      "CAMBIO",
+                      "ESPERA",
+                      "OTRO"
+                    ]
+                  },
+                  "conducta": {
+                    "type": "string",
+                    "enum": [
+                      "LLANTO",
+                      "SE_CUBRE_LOS_OIDOS",
+                      "SE_ALEJA",
+                      "OTRA"
+                    ]
+                  },
+                  "consecuencia": {
+                    "type": "string",
+                    "enum": [
+                      "PAUSA",
+                      "MENOS_RUIDO",
+                      "ACOMPANAMIENTO",
+                      "OTRA"
+                    ]
+                  },
+                  "efectividad": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "SI",
+                          "PARCIAL",
+                          "NO"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "antecedente",
+                  "conducta",
+                  "consecuencia"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "antecedente": "RUIDO",
+                "conducta": "LLANTO",
+                "consecuencia": "PAUSA",
+                "efectividad": null
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "episodio": {
+                      "type": "object",
+                      "properties": {
+                        "perfilId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "antecedente": {
+                          "type": "string",
+                          "enum": [
+                            "RUIDO",
+                            "CAMBIO",
+                            "ESPERA",
+                            "OTRO"
+                          ]
+                        },
+                        "conducta": {
+                          "type": "string",
+                          "enum": [
+                            "LLANTO",
+                            "SE_CUBRE_LOS_OIDOS",
+                            "SE_ALEJA",
+                            "OTRA"
+                          ]
+                        },
+                        "consecuencia": {
+                          "type": "string",
+                          "enum": [
+                            "PAUSA",
+                            "MENOS_RUIDO",
+                            "ACOMPANAMIENTO",
+                            "OTRA"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "momento": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "tecnica": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "video": {
+                          "type": "string",
+                          "pattern": "^\\/api\\/v1\\/videos\\/[\\w.-]+\\.mp4$"
+                        },
+                        "efectividad": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "SI",
+                                "PARCIAL",
+                                "NO"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "valoradaEn": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "cerradoEn": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        }
+                      },
+                      "required": [
+                        "perfilId",
+                        "antecedente",
+                        "conducta",
+                        "consecuencia",
+                        "id",
+                        "momento",
+                        "tecnica",
+                        "video",
+                        "efectividad",
+                        "valoradaEn",
+                        "cerradoEn"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "episodio",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "episodio": {
+                    "perfilId": "00000000-0000-4000-8000-000000000001",
+                    "antecedente": "RUIDO",
+                    "conducta": "LLANTO",
+                    "consecuencia": "PAUSA",
+                    "id": "00000000-0000-4000-8000-000000000002",
+                    "momento": "2026-01-10T10:05:00.000Z",
+                    "tecnica": "CIRCULO",
+                    "video": "/api/v1/videos/circulo.mp4",
+                    "efectividad": null,
+                    "valoradaEn": null,
+                    "cerradoEn": "2026-01-10T10:08:00.000Z"
+                  },
+                  "aviso": {
+                    "version": "1.1.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
+                    },
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
     "/ninos/{id}/consentimiento-analisis": {
       "get": {
         "operationId": "consultarPermisoAnalisis",

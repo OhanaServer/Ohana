@@ -1,14 +1,19 @@
 import { test } from 'node:test';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import { PassThrough, Readable } from 'node:stream';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
-import { analisis, cierre, nuevoPerfil, seleccion, valoracion } from '../src/dtos/requests';
+import { analisis, chat, cierre, diac, nuevoPerfil, seleccion, tresToques, valoracion } from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
 import { aviso, avisoAnalisis, avisoAnalisisExterno, permite, permiteAnalisis } from '../src/services/perfiles.service';
 import { anonimizar } from '../src/services/anonimizacion';
-import { prepararBorrador } from '../src/services/borrador';
-import { consultarMotor } from '../src/services/analisis.service';
+import { prepararBorrador, prepararDiac } from '../src/services/borrador';
+import { consultarMotor, temaDeAula } from '../src/services/analisis.service';
+import { procesarVoz } from '../src/services/voz.service';
+import { VozLocal } from '../src/repositories/voz.local';
 import {
   configurarGemini, GeminiApiAdapter, parsearTimeoutGemini, proveedorIA,
 } from '../src/repositories/gemini-api.adapter';
@@ -423,5 +428,79 @@ void test('OH-12 G3 | la última decisión prevalece y una versión anterior no 
   assert.ok(permite(psicologo, perfil, 'HISTORIAL', [historial, anterior]));
   for (const decision of ['RETIRAR', 'RECHAZAR'] as const) {
     assert.ok(!permite(psicologo, perfil, 'HISTORIAL', [{ ...historial, decision }, historial, anterior]));
+  }
+});
+
+const abcVoz = { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
+
+void test('OH-40 G1 | RAM a cero ante éxito, error, cancelación y plazo, sin escrituras ni transporte externo', async t => {
+  const salidas = [
+    t.mock.method(fs, 'writeFile'), t.mock.method(fs, 'writeFileSync'), t.mock.method(fs, 'createWriteStream'),
+    t.mock.method(fs, 'appendFile'), t.mock.method(fs, 'appendFileSync'), t.mock.method(fsp, 'writeFile'),
+    t.mock.method(fsp, 'appendFile'), t.mock.method(globalThis, 'fetch'),
+    t.mock.method(console, 'info'), t.mock.method(console, 'error'), t.mock.method(console, 'log'),
+  ];
+  for (const caso of ['éxito', 'fallo', 'cancelar', 'timeout']) {
+    const control = new AbortController();
+    const partes = [Buffer.alloc(1024, 37), Buffer.alloc(4096, 42)];
+    const vistas: Buffer[] = [];
+    const reconocer = (pcm: Buffer) => {
+      vistas.push(pcm);
+      assert.equal(pcm[0], 37);
+      assert.equal(pcm.at(-1), 42);
+      if (caso === 'éxito') return Promise.resolve(abcVoz);
+      if (caso === 'fallo') throw new Error('No propagar datos');
+      if (caso === 'cancelar') {
+        control.abort();
+        assert.ok(pcm.every(b => b === 0));
+      }
+      return new Promise<never>(() => undefined);
+    };
+    const resultado = procesarVoz(Readable.from(partes), { reconocer }, control.signal, 50);
+    if (caso === 'éxito') assert.deepEqual(await resultado, abcVoz);
+    else await assert.rejects(resultado, { motivo: 'indisponible' });
+    assert.equal(vistas.length, 1);
+    for (const bloque of [...partes, ...vistas]) assert.ok(bloque.every(b => b === 0));
+  }
+  const flujo = new PassThrough();
+  const parte = Buffer.alloc(500, 87);
+  const interrumpido = procesarVoz(flujo, new VozLocal(), new AbortController().signal, 10);
+  flujo.write(parte);
+  await assert.rejects(interrumpido, { motivo: 'indisponible' });
+  flujo.end();
+  assert.ok(parte.every(b => b === 0));
+  for (const salida of salidas) assert.equal(salida.mock.callCount(), 0);
+});
+
+void test('OH-40 G2 | el chat no admite contexto, identificadores ni historial del cliente', () => {
+  const consulta = '¿Cómo anticipar una transición?';
+  assert.equal(temaDeAula(consulta), 'TRANSICIONES');
+  assert.equal(temaDeAula('¿Y el turno?'), 'TIEMPOS');
+  assert.equal(temaDeAula('¿Qué hago?'), undefined);
+  for (const extra of [{ student_id: randomUUID() }, { historial: [] }, { contexto: consulta }, { rol: 'DOCENTE' }]) {
+    assert.ok(!chat.safeParse({ consulta, ...extra }).success);
+  }
+  for (const texto of ['   ', 'x'.repeat(501)]) assert.ok(!chat.safeParse({ consulta: texto }).success);
+});
+
+void test('OH-40 G3 | el DTO limita grado y la edición de un DIAC nunca aprueba el siguiente', () => {
+  const expedienteId = randomUUID();
+  const base = prepararBorrador('TIEMPOS', 'AULA', { ajuste: 'TURNO_VISIBLE' });
+  for (const grado of [1, 2, 3] as const) {
+    assert.ok(diac.safeParse({ grado, expedienteId }).success);
+    const actual = prepararDiac(grado, base, false);
+    actual.campos.apoyo = 'Cambio en el cliente';
+    const siguiente = prepararDiac(grado, base, true);
+    assert.notEqual(siguiente.campos.apoyo, actual.campos.apoyo);
+    assert.equal(siguiente.aprobado, false);
+    assert.equal(siguiente.requiereValidacionHumana, true);
+  }
+  for (const grado of [0, 4, 2.5, '1', true]) assert.ok(!diac.safeParse({ expedienteId, grado }).success);
+});
+
+void test('OH-40 G4 | las tres selecciones bastan sin audio, IA o valoración', () => {
+  assert.deepEqual(tresToques.parse(abcVoz), abcVoz);
+  for (const extra of [{ audio: [] }, { aprobado: true }, { perfilId: randomUUID() }, { efectividad: 'OTRA' }]) {
+    assert.ok(!tresToques.safeParse({ ...abcVoz, ...extra }).success);
   }
 });

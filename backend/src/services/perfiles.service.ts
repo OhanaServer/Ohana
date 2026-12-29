@@ -172,7 +172,7 @@ export class PerfilesService {
   conPermisoAnalisis<T>(
     adulto: Adulto,
     id: string,
-    fn: (repo: CrisisRepository) => Promise<T>,
+    fn: (repo: CrisisRepository, perfiles: PerfilesRepository) => Promise<T>,
     finalidad: FinalidadAnalisis = 'ANALISIS_LOCAL',
   ) {
     return this.db.ejecutar(async ({ perfiles, crisis }) => {
@@ -180,7 +180,7 @@ export class PerfilesService {
       if (!perfil) throw new ErrorDominio('permiso');
       const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
       if (!permiteAnalisis(adulto, perfil, ultimas, finalidad)) throw new ErrorDominio('permiso');
-      return fn(crisis);
+      return fn(crisis, perfiles);
     });
   }
 
@@ -218,12 +218,16 @@ export class PerfilesService {
     });
   }
 
-  pautas(adulto: Adulto, id: string) {
+  conDocente<T>(adulto: Adulto, id: string, fn: (repo: PerfilesRepository) => Promise<T>) {
     if (adulto.rol !== 'DOCENTE') throw new ErrorDominio('permiso');
     return this.db.ejecutar(async ({ perfiles }) => {
       if (!(await this.permisos(perfiles, adulto, id)).intervencion) throw new ErrorDominio('permiso');
-      return perfiles.pautas(id);
+      return fn(perfiles);
     });
+  }
+
+  pautas(adulto: Adulto, id: string) {
+    return this.conDocente(adulto, id, repo => repo.pautas(id));
   }
 
   // Mantener el bloqueo del perfil hasta terminar el caso de uso evita carreras con el retiro.

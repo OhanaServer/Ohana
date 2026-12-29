@@ -10,7 +10,10 @@ import { SesionGuard } from './controllers/http';
 import { IdentidadController } from './controllers/identidad.controller';
 import { PerfilesController } from './controllers/perfiles.controller';
 import { OpenApiController } from './controllers/openapi.controller';
-import { IDENTIDAD, MOTOR_ANALISIS, TOKENS, TRANSACCIONES, VIDEOS, type MotorAnalisisIAPort } from './ports/output';
+import { VozController } from './controllers/voz.controller';
+import { IDENTIDAD, MOTOR_ANALISIS, TOKENS, TRANSACCIONES, VIDEOS, VOZ_LOCAL, type MotorAnalisisIAPort } from './ports/output';
+import { VozLocal } from './repositories/voz.local';
+import { VozService } from './services/voz.service';
 import { GeminiApiAdapter, proveedorIA } from './repositories/gemini-api.adapter';
 import { MotorPedagogicoLocal } from './repositories/motor-pedagogico.local';
 import { AnalisisService } from './services/analisis.service';
@@ -25,9 +28,11 @@ import { PerfilesService } from './services/perfiles.service';
 @Module({
   imports: [JwtModule.registerAsync({ useFactory: configurarJwt })],
   controllers: [AnalisisController, CrisisController, DirectorioController, IdentidadController, PerfilesController,
-    OpenApiController],
+    OpenApiController, VozController],
   providers: [
     Database, CrisisService, DirectorioService, IdentidadService, PerfilesService, AnalisisService,
+    MotorPedagogicoLocal, VozService,
+    { provide: VOZ_LOCAL, useClass: VozLocal },
     {
       provide: MOTOR_ANALISIS,
       useFactory: (): MotorAnalisisIAPort =>

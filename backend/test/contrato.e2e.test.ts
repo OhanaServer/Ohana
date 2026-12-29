@@ -11,7 +11,9 @@ import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
 import { IdentidadService } from '../src/services/identidad.service';
 import { Database } from '../src/repositories/database';
-import { MOTOR_ANALISIS, type MotorAnalisisIAPort } from '../src/ports/output';
+import { MOTOR_ANALISIS, VOZ_LOCAL, type MotorAnalisisIAPort, type VozLocalPort } from '../src/ports/output';
+import { vozSintetica } from './voz-sintetica';
+import { MotorPedagogicoLocal } from '../src/repositories/motor-pedagogico.local';
 import { ClienteContrato, compatible, comprobarDocumento } from './validar-contrato';
 import { postgres } from './postgres';
 import { claveDePrueba } from './entorno';
@@ -39,6 +41,11 @@ const reporte = '/ninos/{id}/reporte-basico';
 const valorar = '/ninos/{id}/crisis/{episodioId}/valoracion';
 const cierre = '/ninos/{id}/crisis/{episodioId}/cierre';
 const catalogo = '/ninos/{id}/catalogo';
+const voz = '/ninos/{id}/voz';
+const chat = '/ninos/{id}/chat';
+const diac = '/ninos/{id}/diac';
+const toques = '/ninos/{id}/crisis/tres-toques';
+const observado = { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
 const abc = (perfilId: string) => ({ perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' });
 const version = '1.1.0';
 const datos = { alias: 'Sol', edad: 5 };
@@ -106,6 +113,12 @@ async function contextoAutorizado() {
   return id;
 }
 
+async function expediente(id: string) {
+  const { rows } = await admin.query<{ id: string }>(`INSERT INTO clinical_records (institution_id,student_id,notes)
+    SELECT institution_id,id,'Contenido reservado sintético' FROM students WHERE id=$1 RETURNING id`, [id]);
+  return rows[0]!.id;
+}
+
 before(async () => {
   db = await postgres();
   await migrar(db.url, db.rol);
@@ -138,7 +151,7 @@ after(async () => {
   }
 });
 
-void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas HTTP reales', async () => {
+void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas HTTP reales', async t => {
   const token = familia.token;
   const path = { id: perfilId };
   const query = { perfilId };
@@ -183,6 +196,13 @@ void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas 
   await api.enviar('GET', permisoExterno, 200, { path: { id: autorizado }, token: representante.token });
   await analizar(autorizado);
   await api.enviar('GET', reporte, 200, { path: { id: autorizado }, token: dece.token });
+  const aula = { token: docente.token, path: { id } };
+  t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer', () => Promise.resolve(observado));
+  await api.enviar('POST', voz, 200, { ...aula, pcm: Buffer.alloc(3200, 12) });
+  await api.enviar('POST', chat, 200, { ...aula, body: { consulta: '¿Cómo anticipar el cambio?' } });
+  await api.enviar('PUT', toques, 200, { ...aula, headers, body: observado });
+  await api.enviar('POST', diac, 200, { token: dece.token, path: { id: autorizado },
+    body: { grado: 2, expedienteId: await expediente(autorizado) } });
   api.verificarCobertura();
 });
 
@@ -348,6 +368,11 @@ void test('OH-12 G2 | dos instancias con la misma clave aíslan los tres roles p
     const alta = await destino.enviar('POST', '/ninos', 201,
       { token: titular.token, body: { ...datos, consentimiento: aceptacion } });
     const path = z.object({ perfil: z.object({ id: z.uuid() }) }).parse(alta).perfil;
+    for (const [ruta, actor, body] of [[chat, docente, { consulta: 'ruido' }],
+      [diac, dece, { grado: 2, expedienteId: randomUUID() }]] as const) {
+      await destino.enviar('POST', ruta, 401, { path, token: actor.token, body });
+      await api.enviar('POST', ruta, 403, { path, token: actor.token, body });
+    }
     await destino.enviar('POST', analisis, 401, { path, token: dece.token, body: { ambito: 'GENERAL' } });
     await analizar(path.id, 403);
     await api.enviar('GET', reporte, 403, { path, token: dece.token });
@@ -687,9 +712,28 @@ void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y
   const errTimeout = error.parse(await pendiente);
   assert.equal(errTimeout.code, 'ANALISIS_NO_DISPONIBLE');
 
+  // OH-40. Con el proveedor realmente conectado al doble HTTP, validar ambos fallos y el retiro.
+  const ficha = await expediente(id);
+  const pedirDiac = (estado: number) => clienteGemini.enviar('POST', diac, estado, {
+    path: { id }, token: dece.token, body: { expedienteId: ficha, grado: 3 },
+  });
+  for (const fallo of ['lento', 'error503'] as const) {
+    modo = fallo;
+    z.object({ respaldoLocal: z.literal(true), aprobado: z.literal(false) }).parse(await pedirDiac(200));
+    assert.equal(peticiones.at(-1)!.body, unica.body);
+  }
+  await consentir(id, 'RETIRAR');
+  await pedirDiac(403);
+  await consentir(id);
+  modo = 'diagnostico';
+  await pedirDiac(502);
+  modo = 'normal';
+  z.object({ respaldoLocal: z.literal(false) }).parse(await pedirDiac(200));
+
   // Retiro inmediato de ANALISIS_EXTERNO_IA: bloquea Gemini sin afectar crisis, reporte básico ni análisis local.
   const llamadasAntesDelRetiro = peticiones.length;
   await consentirExterno(id, 'RETIRAR', 201, dece, clienteGemini);
+  await pedirDiac(403);
   await clienteGemini.enviar('POST', analisis, 403, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
   assert.equal(peticiones.length, llamadasAntesDelRetiro);
   await clienteGemini.enviar('POST', '/crisis', 201, {
@@ -851,4 +895,193 @@ void test('OH-76 | directorio escolar con dos instituciones en la misma base', a
     assert.equal(inexistente.status, 404);
     assert.equal(error.parse(await inexistente.json()).message, 'Recurso no disponible.');
   });
+});
+
+void test('OH-40 G1 | dictado, timeout y desconexión vacían RAM sin registrar ABC', { timeout: 30000 }, async t => {
+  const id = await crearPerfil();
+  const path = { id };
+  const token = docente.token;
+  const real = Boolean(process.env.VOSK_LIBRARY && process.env.VOSK_MODEL);
+  const pcm = real ? vozSintetica() : Buffer.alloc(16000, 42);
+  t.after(() => { pcm.fill(0); });
+  const reconocer = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer');
+  if (!real) reconocer.mock.mockImplementation(() => Promise.resolve(observado));
+  const ia = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(m => t.mock.method(console, m));
+  await api.enviar('POST', voz, 401, { path, pcm });
+  await api.enviar('POST', voz, 403, { path, token, pcm });
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await api.enviar('POST', voz, 403, { path, token: representante.token, pcm });
+  await api.enviar('POST', voz, 400, { path, token, body: { audio: 'prohibido' } });
+  await api.enviar('POST', voz, 400, { path, token, pcm: Buffer.alloc(3) });
+  await api.enviar('POST', voz, 413, { path, token, pcm: Buffer.alloc(256002) });
+  assert.equal(reconocer.mock.callCount(), 0);
+  const enviar = (estado: number) => api.enviar('POST', voz, estado, { path, token, pcm });
+  assert.deepEqual(await enviar(200), { student_id: id, abc: observado, registrado: false, requiereValidacionHumana: true });
+  const borrado = () => {
+    const [buffer] = reconocer.mock.calls.at(-1)!.arguments;
+    assert.equal(buffer.length, pcm.length);
+    assert.ok(buffer.every(b => b === 0));
+  };
+  borrado();
+  reconocer.mock.mockImplementation(() => Promise.resolve({ ...observado, texto: 'reservado' }));
+  await enviar(422);
+  borrado();
+  const entrada = diferida<void>();
+  const cancelado = diferida<void>();
+  reconocer.mock.mockImplementation((buffer: Buffer, signal: AbortSignal) => {
+    assert.ok(buffer.equals(pcm));
+    entrada.resolve();
+    signal.addEventListener('abort', () => cancelado.resolve(), { once: true });
+    return new Promise<never>(() => undefined);
+  });
+  const control = new AbortController();
+  const pendiente = fetch(await app.getUrl() + '/api/v1/ninos/' + id + '/voz', {
+    method: 'POST', body: pcm, signal: control.signal,
+    headers: { 'Content-Type': 'audio/pcm', Authorization: 'Bearer ' + token },
+  });
+  await Promise.race([entrada.promise, pendiente.then(() => assert.fail('No llegó al reconocedor'))]);
+  control.abort();
+  await assert.rejects(pendiente, { name: 'AbortError' });
+  await cancelado.promise;
+  borrado();
+  await enviar(503);
+  borrado();
+  assert.equal(reconocer.mock.calls.at(-1)!.arguments[1].aborted, true);
+  assert.equal(ia.mock.callCount(), 0);
+  assert.ok(logs.every(l => l.mock.callCount() === 0));
+  assert.equal((await admin.query('SELECT 1 FROM registros_crisis_abc WHERE perfil_id=$1', [id])).rowCount, 0);
+  t.diagnostic(real ? 'Vosk local con voz sintetizada en RAM' : 'Puerto de voz sustituido con PCM sintético');
+});
+
+void test('OH-40 G2 | chat con dos student_id, respuesta tardía, sin asignación y 403 uniforme', async t => {
+  const a = await crearPerfil();
+  const b = await crearPerfil();
+  for (const [id, pauta] of [[a, 'Ruido en el aula'], [b, 'Anticipar el cambio']] as const) {
+    await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+    await admin.query(`INSERT INTO classroom_guidelines (institution_id,student_id,subject,guidance,authorized)
+      SELECT institution_id,id,'Arte',$2,true FROM students WHERE id=$1`, [id, pauta]);
+  }
+  const body = { consulta: '¿Qué puedo probar?' };
+  const token = docente.token;
+  const preguntar = (id: string, estado = 200) => api.enviar('POST', chat, estado, { token, path: { id }, body });
+  const externo = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const inicio = diferida<void>();
+  const fin = diferida<{ ajuste: string }>();
+  const motor = t.mock.method(app.get(MotorPedagogicoLocal), 'analizar');
+  motor.mock.mockImplementationOnce(() => { inicio.resolve(); return fin.promise; });
+  const primera = preguntar(a);
+  await Promise.race([inicio.promise, primera.then(() => assert.fail('No se invocó el motor'))]);
+  const segunda = await preguntar(b);
+  fin.resolve({ ajuste: 'ESPACIO_TRANQUILO' });
+  z.object({ student_id: z.literal(a), respuesta: z.string().regex(/ruido/) }).parse(await primera);
+  z.object({ student_id: z.literal(b), respuesta: z.string().regex(/cambio/) }).parse(segunda);
+  assert.ok(!JSON.stringify(segunda).includes(a) && !JSON.stringify(segunda).includes('ruido'));
+  assert.deepEqual(motor.mock.calls.map(c => c.arguments[0]), ['AMBIENTE', 'TRANSICIONES']);
+  assert.equal(externo.mock.callCount(), 0);
+  await api.enviar('POST', chat, 400, { token, path: { id: a }, body: { ...body, student_id: b } });
+  await api.enviar('POST', chat, 401, { path: { id: a }, body });
+  await api.enviar('POST', chat, 403, { token: dece.token, path: { id: a }, body });
+  await decidir(b, docente, 'INTERVENCION', 'RETIRAR');
+  await preguntar(b, 403);
+  const fuera = await aprovisionar('DOCENTE');
+  await decidir(a, fuera, 'INTERVENCION', 'ACEPTAR');
+  const denegado = error.parse(await api.enviar('POST', chat, 403, { token: fuera.token, path: { id: a }, body }));
+  assert.equal(denegado.code, 'ACCESO_DENEGADO');
+  assert.equal(denegado.message, error.parse(await preguntar(randomUUID(), 403)).message);
+  assert.equal(motor.mock.callCount(), 2);
+  const inicioRetiro = diferida<void>();
+  const liberar = diferida<{ ajuste: string }>();
+  motor.mock.mockImplementation(() => { inicioRetiro.resolve(); return liberar.promise; });
+  const tardia = preguntar(a, 403);
+  await Promise.race([inicioRetiro.promise, tardia.then(() => assert.fail('Falta la consulta pendiente'))]);
+  await decidir(a, docente, 'INTERVENCION', 'RETIRAR');
+  liberar.resolve({ ajuste: 'ESPACIO_TRANQUILO' });
+  error.parse(await tardia);
+});
+
+void test('OH-40 G3 | solo DECE y expediente autorizado, grados 1–3 editables y salida no clínica', async t => {
+  const id = await contextoAutorizado();
+  const expedienteId = await expediente(id);
+  const path = { id };
+  const token = dece.token;
+  const pedir = (grado: number, estado = 200) => api.enviar('POST', diac, estado, {
+    token, path, body: { grado, expedienteId },
+  });
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const body = { grado: 2, expedienteId };
+  await api.enviar('POST', diac, 401, { path, body });
+  for (const actor of [representante, docente]) await api.enviar('POST', diac, 403, { path, token: actor.token, body });
+  await api.enviar('POST', diac, 404, { path, token, body: { grado: 1, expedienteId: await expediente(await crearPerfil()) } });
+  for (const grado of [0, 1.5, 4]) await pedir(grado, 400);
+  await api.enviar('POST', diac, 400, { path, token, body: { ...body, aprobado: true } });
+  assert.equal(motor.mock.callCount(), 0);
+  const objetivos = new Set<string>();
+  for (const grado of [1, 2, 3]) {
+    const resultado = await pedir(grado);
+    const { campos } = z.object({
+      grado: z.literal(grado), editable: z.literal(true), aprobado: z.literal(false),
+      estado: z.literal('PENDIENTE_VALIDACION_HUMANA'), requiereValidacionHumana: z.literal(true),
+      exportable: z.literal(false), campos: z.object({ objetivo: z.string(), apoyo: z.string() }),
+    }).parse(resultado);
+    objetivos.add(campos.objetivo);
+    assert.ok(campos.apoyo.includes('ruido'));
+    for (const dato of [id, expedienteId, 'Contenido reservado', 'LLANTO']) assert.ok(!JSON.stringify(resultado).includes(dato));
+  }
+  assert.equal(objetivos.size, 3);
+  assert.deepEqual(motor.mock.calls.map(c => c.arguments[0]), ['AMBIENTE', 'AMBIENTE', 'AMBIENTE']);
+  motor.mock.mockImplementation(() => Promise.resolve({ ajuste: 'ESPACIO_TRANQUILO', diagnostico: 'clínico' }));
+  await pedir(1, 502);
+  await consentir(id, 'RETIRAR');
+  await pedir(1, 403);
+  assert.equal(motor.mock.callCount(), 4);
+});
+
+void test('OH-40 G4 | IA caída, tres toques sin audio, cierre único concurrente y prioridad por perfil', async t => {
+  const id = await contextoAutorizado();
+  const path = { id };
+  const token = docente.token;
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  const microfono = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer');
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar',
+    () => Promise.reject(new Error('Fallo sintético')));
+  const resultado = await api.enviar('POST', diac, 200, { token: dece.token, path,
+    body: { expedienteId: await expediente(id), grado: 3 } });
+  z.object({ respaldoLocal: z.literal(true), requiereValidacionHumana: z.literal(true) }).parse(resultado);
+  const antes = await api.enviar('GET', '/catalogo', 200);
+  assert.deepEqual(await api.enviar('GET', catalogo, 200, { token, path }), antes);
+  const headers = { 'Idempotency-Key': randomUUID() };
+  const body = { ...observado, efectividad: 'NO' };
+  const cerrar = () => api.enviar('PUT', toques, 200, { token, path, headers, body });
+  const [primero, segundo] = await Promise.all([cerrar(), cerrar()]);
+  assert.deepEqual(primero, segundo);
+  const { episodio } = z.object({ episodio: z.object({
+    id: z.uuid(), cerradoEn: z.iso.datetime(), tecnica: z.literal('CIRCULO'), efectividad: z.literal('NO'),
+  }) }).parse(primero);
+  const reenvio = await api.enviar('POST', '/crisis', 201, { token, headers, body: abc(id) });
+  z.object({ episodioId: z.literal(episodio.id) }).parse(reenvio);
+  await api.enviar('PUT', toques, 400, { token, path, body });
+  await api.enviar('PUT', toques, 409, { token, path, headers, body: { ...body, antecedente: 'OTRO' } });
+  await api.enviar('PUT', toques, 409, { token, path, headers, body: { ...body, efectividad: 'SI' } });
+  await api.enviar('PUT', toques, 400, { token, path, headers, body: { ...body, audio: 'rechazar' } });
+  const orden = await api.enviar('GET', catalogo, 200, { token, path });
+  const tecnicas = z.object({ recursos: z.array(z.object({ tecnica: z.string() })) });
+  assert.deepEqual(tecnicas.parse(orden).recursos.map(r => r.tecnica), ['HORIZONTE', 'CIRCULO']);
+  assert.deepEqual(await api.enviar('GET', reporte, 200, { token: dece.token, path }),
+    { total: 4, si: 0, parcial: 0, no: 1, sinValoracion: 3 });
+  const filas = await admin.query(`SELECT antecedente,conducta,consecuencia,efectividad FROM registros_crisis_abc
+    WHERE perfil_id=$1 AND autor_id=$2 AND cerrado_en IS NOT NULL`, [id, docente.id]);
+  assert.deepEqual(filas.rows, [body]);
+  // Retomar también un intento que llegó a registrarse antes de perder la respuesta.
+  const reintento = { 'Idempotency-Key': randomUUID() };
+  const inicio = await api.enviar('POST', '/crisis', 201, { token, body: abc(id), headers: reintento });
+  const abierto = z.object({ episodioId: z.uuid() }).parse(inicio);
+  const final = await api.enviar('PUT', toques, 200, { token, path, body: observado, headers: reintento });
+  z.object({ episodio: z.object({ id: z.literal(abierto.episodioId), efectividad: z.null() }) }).parse(final);
+  await api.enviar('PUT', toques, 401, { path, headers, body });
+  await decidir(id, docente, 'INTERVENCION', 'RETIRAR');
+  await api.enviar('PUT', toques, 403, { token, path, headers, body });
+  assert.deepEqual(await api.enviar('GET', '/catalogo', 200), antes);
+  assert.equal(microfono.mock.callCount(), 0);
+  assert.equal(motor.mock.callCount(), 1);
 });

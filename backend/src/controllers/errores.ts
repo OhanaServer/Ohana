@@ -23,7 +23,7 @@ export type EstadoError = keyof typeof errores;
 
 const estados: Record<Motivo, EstadoError> = {
   datos: 400, sesion: 401, permiso: 403, ausente: 404, conflicto: 409,
-  riesgo: 422, salida: 502, indisponible: 503,
+  riesgo: 422, salida: 502, indisponible: 503, exceso: 413,
 };
 
 function estado(error: unknown): EstadoError {
@@ -61,6 +61,9 @@ export class ErroresHttp implements ExceptionFilter {
     // También cubre el rechazo del guard y los errores del lector JSON previo al controlador.
     if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/analisis\/?(?:\?|$)/i.test(req.url ?? '')) {
       console.info({ evento: this.eventoAnalisis, resultado: code });
+    }
+    if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/diac\/?(?:\?|$)/i.test(req.url ?? '')) {
+      console.info({ evento: 'DIAC', resultado: code });
     }
     const traceId = randomUUID();
     if (status === 500) console.error({ code, traceId, exceptionName: tipoInterno(error) });

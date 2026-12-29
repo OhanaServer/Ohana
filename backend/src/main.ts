@@ -6,9 +6,16 @@ import { AppModule } from './app.module';
 export async function iniciar(port: number) {
   const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
   app.setGlobalPrefix('api/v1');
-  app.use((_req: IncomingMessage, res: ServerResponse, next: () => void) => {
+  app.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/voz\/?(?:\?|$)/i.test(req.url ?? '')) {
+      // Evitar los lectores JSON/form y descartar también las cargas rechazadas antes del controlador.
+      if (req.headers['content-type'] !== 'audio/pcm') delete req.headers['content-type'];
+      res.once('finish', () => {
+        if (!req.readableEnded) req.on('data', (trozo: Buffer) => trozo.fill(0));
+      });
+    }
     next();
   });
   app.enableShutdownHooks();

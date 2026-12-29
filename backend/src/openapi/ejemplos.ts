@@ -1,5 +1,5 @@
 import { aviso, avisoAnalisis, avisoAnalisisExterno } from '../services/perfiles.service';
-import { prepararBorrador } from '../services/borrador';
+import { prepararBorrador, prepararDiac } from '../services/borrador';
 
 // Solo valores sintéticos y constantes. El documento se genera también sin base de datos.
 export const perfilId = '00000000-0000-4000-8000-000000000001';
@@ -33,6 +33,12 @@ export const constanciaAnalisisExterno = {
   ...constancia, ...decisionAnalisisExterno, finalidad: avisoAnalisisExterno.finalidad, momento: '2026-01-10T10:04:30.000Z',
 };
 export const borrador = prepararBorrador('AMBIENTE', 'AULA', { ajuste: 'ESPACIO_TRANQUILO' });
+export const expedienteId = '00000000-0000-4000-8000-000000000009';
+export const diac = prepararDiac(2, borrador, false);
+export const voz = {
+  student_id: perfilId, abc: { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' },
+  requiereValidacionHumana: true, registrado: false,
+};
 export const seleccion = { perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
 export const recurso = {
   tecnica: 'CIRCULO', video: '/api/v1/videos/circulo.mp4',

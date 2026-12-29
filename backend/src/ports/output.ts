@@ -8,6 +8,11 @@ export const TRANSACCIONES = Symbol('Transacciones');
 export const VIDEOS = Symbol('AlmacenamientoVideoPort');
 export const TOKENS = Symbol('Tokens');
 export const MOTOR_ANALISIS = Symbol('MotorAnalisisIAPort');
+export const VOZ_LOCAL = Symbol('VozLocalPort');
+
+export interface VozLocalPort {
+  reconocer(pcm: Buffer, cancelacion: AbortSignal): Promise<unknown>;
+}
 
 export interface MotorAnalisisIAPort {
   analizar(categoria: Categoria, cancelacion: AbortSignal): Promise<unknown>;
@@ -28,6 +33,7 @@ export interface IdentidadRepository {
 }
 
 export interface PerfilesRepository {
+  tieneExpediente(id: string, expedienteId: string): Promise<boolean>;
   pautas(id: string): Promise<Pauta[]>;
   listar(familia: string): Promise<(Perfil & Pick<Consentimiento, 'version' | 'decision'>)[]>;
   crear(familia: string, alias: string, edad: number): Promise<Perfil>;

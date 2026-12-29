@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Categoria } from '../entities/domain';
+import type { Categoria, Grado } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
 
 const documentos = 'https://educacion.gob.ec/wp-content/uploads/downloads/';
@@ -40,15 +40,19 @@ const propuestas = {
 // No se admite prosa del motor, ni siquiera junto a una opción válida.
 const salida = z.strictObject({ ajuste: z.enum(['ESPACIO_TRANQUILO', 'SECUENCIA_VISUAL', 'TURNO_VISIBLE']) });
 
-export function prepararBorrador(categoria: Categoria, ambito: 'AULA' | 'GENERAL', respuesta: unknown) {
+export function sugerencia(respuesta: unknown) {
   const resultado = salida.safeParse(respuesta);
   if (!resultado.success) throw new ErrorDominio('salida');
+  return propuestas[resultado.data.ajuste];
+}
+
+export function prepararBorrador(categoria: Categoria, ambito: 'AULA' | 'GENERAL', respuesta: unknown) {
   return {
     estado: 'PENDIENTE_VALIDACION_HUMANA' as const,
     requiereValidacionHumana: true as const,
     exportable: false as const,
     observaciones: [observaciones[categoria]],
-    sugerencias: [propuestas[resultado.data.ajuste]],
+    sugerencias: [sugerencia(respuesta)],
     referencias,
     limites: [
       'Requiere validación humana antes de cualquier uso o exportación. Verificar vigencia y pertinencia de las referencias.',
@@ -56,5 +60,30 @@ export function prepararBorrador(categoria: Categoria, ambito: 'AULA' | 'GENERAL
       ambito === 'AULA' ? 'Revisar la propuesta con el docente. Los registros pueden incluir situaciones fuera del aula.'
         : 'Revisar el contexto de cada registro con la familia.',
     ],
+  };
+}
+
+const adaptaciones = {
+  1: {
+    objetivo: 'Facilitar el acceso a la actividad con el mismo objetivo del grupo.',
+    estrategia: 'Acordar un lugar y materiales accesibles antes de iniciar la actividad.',
+    evaluacion: 'Registrar si pudo acceder a la consigna con el apoyo elegido.',
+  },
+  2: {
+    objetivo: 'Mantener el objetivo del grupo y ofrecer distintas formas de participar.',
+    estrategia: 'Presentar la tarea en pasos breves y modelar el primero.',
+    evaluacion: 'Permitir una respuesta oral, visual o práctica con el mismo criterio de logro.',
+  },
+  3: {
+    objetivo: 'Definir con el DECE una destreza prioritaria y un objetivo individual observable.',
+    estrategia: 'Dividir la destreza elegida en pasos y acordar los apoyos para cada uno.',
+    evaluacion: 'Acordar un criterio individual y documentar los avances en cada paso.',
+  },
+};
+
+export function prepararDiac(grado: Grado, borrador: ReturnType<typeof prepararBorrador>, respaldoLocal: boolean) {
+  return {
+    ...borrador, grado, editable: true, aprobado: false, respaldoLocal,
+    campos: { ...adaptaciones[grado], apoyo: borrador.sugerencias[0]! },
   };
 }

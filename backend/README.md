@@ -133,9 +133,62 @@ Para publicar una ampliación compatible, modifica los DTO y la definición en `
 
 El job `api` de `CI Ohana` ejecuta las pruebas con PostgreSQL 16 y una cuenta `ohana_app` sin privilegios de propietario ni BYPASSRLS. Para comprobar la compatibilidad, recupera el JSON de la base del PR cuando ya existe. `OPENAPI_BASE` permite repetir esa comparación localmente con la ruta a una copia previa. Se admiten operaciones nuevas y cambios de ejemplos. Las firmas de las operaciones ya publicadas quedan protegidas, incluidos parámetros, cuerpos, seguridad y respuestas. Conserva v1 y publica los cambios incompatibles con una versión de ruta independiente.
 
+## [OH-40](https://arquitectura5.atlassian.net/browse/OH-40) · Voz, chat, DIAC y tres toques
+
+Las cuatro rutas requieren JWT y usan `/api/v1/ninos/{id}`. El UUID v4 de la ruta es el `student_id` del directorio. El servidor toma la institución y el rol de la sesión. No envíes identificadores del actor, otros estudiantes ni contexto previo. El contrato incluye [esquemas y ejemplos sintéticos](contracts/openapi.v1.json).
+
+| Método y sufijo | Entrada de ejemplo | Resultado HTTP 200 |
+| --- | --- | --- |
+| `POST /voz` | Bytes `audio/pcm` del dictado «ruido llanto pausa» | Selección ABC para revisar. No crea un episodio |
+| `POST /chat` | `{"consulta":"¿Cómo anticipar un cambio?"}` | `student_id`, `respuesta` y `requiereValidacionHumana: true` |
+| `POST /diac` | `{"expedienteId":"00000000-0000-4000-8000-000000000009","grado":2}` | Borrador con campos editables, referencias, límites y estado pendiente |
+| `PUT /crisis/tres-toques` | `{"antecedente":"RUIDO","conducta":"LLANTO","consecuencia":"PAUSA","efectividad":"NO"}` | `episodio` con `id`, `tecnica`, `video`, `cerradoEn` y valoración, más el `aviso` |
+
+**Docente.** Voz y chat requieren asignación al curso y permiso vigente de `INTERVENCION` posterior a `REGISTRO_ABC`. Se comprueban al inicio y antes de entregar el resultado. La familia puede retirar el permiso en `POST /consentimientos`. El chat responde en el servidor local sobre ruido, cambios y esperas. Si la consulta no indica un tema, busca uno en las pautas autorizadas por curso y materia o pide precisarlo. No guarda conversaciones, no accede a notas clínicas y no remite la consulta a Gemini. Al cambiar de perfil, cancelar lo pendiente y descartar las respuestas cuyo `student_id` difiera del activo.
+
+**Dictado opcional del adulto.** Enviar una frase continua con una opción de cada grupo en orden. Usar PCM mono firmado de 16 bits little-endian a 16 kHz, sin cabecera WAV, compresión, JSON, base64 ni multipart. El máximo son ocho segundos (256000 bytes). El plazo de lectura y reconocimiento es de diez segundos. El servidor procesa hasta dos dictados simultáneos por instancia y devuelve 503 si está ocupado o falta el motor.
+
+| Antes | Conducta | Después |
+| --- | --- | --- |
+| ruido, cambio, espera, otro | llanto, se cubre los oídos, se aleja, otra | pausa, menos ruido, acompañamiento, otra |
+
+Ejemplo de respuesta a `POST /voz`
+
+```json
+{
+  "student_id": "00000000-0000-4000-8000-000000000001",
+  "abc": { "antecedente": "RUIDO", "conducta": "LLANTO", "consecuencia": "PAUSA" },
+  "requiereValidacionHumana": true,
+  "registrado": false
+}
+```
+
+El proceso local lee el audio por entrada estándar. Solo devuelve códigos ABC. Los trozos y el búfer se sobrescriben con ceros y una cancelación o un vencimiento detienen el proceso nativo. La aplicación no escribe grabaciones, transcripciones ni mensajes de audio en archivos, PostgreSQL, logs, colas o MinIO. Antes de un despliegue, verificar que proxies, trazas, volcados y configuración del sistema operativo tampoco conserven cuerpos. La prueba cubre el proceso de aplicación y sus adaptadores.
+
+**Continuidad y cierre.** Mantener disponible `GET /api/v1/catalogo` y sus videos locales incluso sin sesión, audio o IA. Ante cancelación, desconexión, 422 o 503, pasar a la selección visual. Generar una clave UUID v4 por intento y conservarla durante los reenvíos. El PUT requiere, por ejemplo, `Idempotency-Key: 00000000-0000-4000-8000-000000000004`. Registrar y cerrar comparte una transacción con bloqueo de perfil. Si ya se abrió con `POST /api/v1/crisis` usando esa clave, se cierra el mismo episodio. El mismo autor, perfil, clave y contenido recuperan el cierre original. Si cambia la observación o la valoración se recibe 409. Omitir `efectividad` equivale a `null` y cierra sin puntuar. Consultar el orden actualizado en `GET /api/v1/ninos/{id}/catalogo`.
+
+**DECE/Inclusión.** El DIAC comprueba la existencia del expediente asociado al estudiante sin leer sus notas. Requiere `HISTORIAL` y el permiso específico del motor de OH-35. Se conserva el umbral de tres coincidencias y mayoría estricta en los últimos 20 antecedentes. Solo sale una categoría. Un fallo o timeout admite respaldo con permiso independiente `ANALISIS_LOCAL` y se indica con `respaldoLocal: true`. Un resultado no permitido se rechaza. Los grados 1, 2 y 3 ofrecen propuestas diferenciadas de acceso, metodología y objetivos individuales. Editar en el cliente `campos.objetivo`, `estrategia`, `evaluacion` y `apoyo`. El servidor devuelve `editable: true`, `aprobado: false`, `requiereValidacionHumana: true` y `exportable: false`. No guarda ni valida la edición.
+
+Los errores contienen únicamente `code`, `message` y `traceId`. Un cuerpo o UUID inválido devuelve 400, una sesión inválida 401 y la falta de vínculo o permiso 403, incluso para un perfil inexistente. El 404 del DIAC solo se emite dentro de un perfil autorizado si no se encuentra ese expediente. El 413 indica exceso de tamaño, el 422 indica dictado incompleto o contexto insuficiente, el 502 indica una salida no permitida y el 503 indica indisponibilidad.
+
+### Comprobar el reconocedor sin micrófono
+
+El procesamiento de voz necesita una [biblioteca Vosk](https://github.com/alphacep/vosk-api/releases/tag/v0.3.45) local de la arquitectura de Node y el [modelo de español pequeño](https://alphacephei.com/vosk/models) con gramática configurable. La API no los descarga al ejecutarse. Instalar las dependencias de npm antes de preparar los binarios. Mantener los archivos del motor fuera del índice. En Windows se probó la siguiente disposición dentro de `backend/`, con ambos paquetes ya descomprimidos.
+
+```powershell
+$env:VOSK_LIBRARY = (Resolve-Path 'node_modules/.ohana-voz/vosk-win64-0.3.45/libvosk.dll').Path
+$env:VOSK_MODEL = (Resolve-Path 'node_modules/.ohana-voz/vosk-model-small-es-0.42').Path
+npm run lint
+npm run build
+npm run test:contract
+npm test
+```
+
+En otros entornos definir ambas variables con rutas absolutas a la biblioteca y al directorio del modelo. Con ambas variables la prueba HTTP G1 usa meSpeak y Vosk para sintetizar y reconocer en memoria. Sin ellas se sustituye el puerto de reconocimiento con datos ficticios para CI. La API sin motor devuelve 503 en voz. Los ensayos de timeout y desconexión usan un adaptador que ignora la cancelación. El proveedor Gemini se simula con un servidor HTTP local.
+
 ## Contrato de integración
 
-Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, sin campos extra. En las rutas protegidas usa `Authorization: Bearer <token>`. Los identificadores son UUID v4. Las respuestas de error tienen exclusivamente `code`, `message` y `traceId`.
+Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, sin campos extra, salvo el PCM binario de voz. En las rutas protegidas usa `Authorization: Bearer <token>`. Los identificadores son UUID v4. Las respuestas de error tienen exclusivamente `code`, `message` y `traceId`.
 
 | Operación | Acceso y resultado |
 | --- | --- |

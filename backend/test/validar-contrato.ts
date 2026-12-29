@@ -112,6 +112,7 @@ export async function comprobarDocumento(app: INestApplication) {
 }
 
 type Peticion = {
+  pcm?: Buffer<ArrayBuffer>;
   token?: string; body?: unknown; raw?: string; path?: Record<string, string>;
   query?: Record<string, string>; headers?: Record<string, string>;
 };
@@ -128,14 +129,17 @@ export class ClienteContrato {
       (_texto, clave: string) => encodeURIComponent(datos.path?.[clave] ?? '')));
     url.search = new URLSearchParams(datos.query).toString();
     if (datos.token) headers.set('Authorization', 'Bearer ' + datos.token);
-    const body = datos.raw ?? JSON.stringify(datos.body);
-    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    const body = datos.pcm ?? datos.raw ?? JSON.stringify(datos.body);
+    if (body !== undefined) headers.set('Content-Type', datos.pcm ? 'audio/pcm' : 'application/json');
     if (estado < 400) {
       for (const p of op.parameters) {
         const valor = p.in === 'header' ? headers.get(p.name) : datos[p.in]?.[p.name];
         if (valor != null || p.required) validar(p.schema, valor, p.name);
       }
-      if (op.requestBody) validar(op.requestBody.content['application/json']!.schema, datos.body, op.operationId);
+      if (datos.pcm) {
+        assert.deepEqual(op.requestBody?.content['audio/pcm']?.schema, { type: 'string', format: 'binary' });
+        assert.ok(datos.pcm.length > 0 && datos.pcm.length <= 256000 && datos.pcm.length % 2 === 0);
+      } else if (op.requestBody) validar(op.requestBody.content['application/json']!.schema, datos.body, op.operationId);
     }
     const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(15000) });
     assert.equal(res.status, estado, op.operationId);

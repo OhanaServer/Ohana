@@ -57,6 +57,17 @@ const borrador = z.strictObject({
     tema: z.enum(['LOEI','DIAC','NEE','SALUD_MENTAL']), fuente: z.string(), url: z.url(), revision: z.string(),
   })).length(4),
 });
+const resultadoDiac = borrador.extend({
+  grado: dto.diac.shape.grado, editable: z.literal(true), aprobado: z.literal(false), respaldoLocal: z.boolean(),
+  campos: z.strictObject({
+    objetivo: z.string().min(1), estrategia: z.string().min(1),
+    evaluacion: z.string().min(1), apoyo: z.string().min(1),
+  }),
+});
+const cuerpoVoz = {
+  description: 'PCM firmado de 16 bits little-endian, mono, 16000 Hz, de 2 a 256000 bytes pares, sin contenedor ni base64. Ejemplo sintético de dictado continuo «ruido llanto pausa».',
+  content: { 'audio/pcm': { schema: { type: 'string', format: 'binary' } } },
+};
 
 function schema(tipo: z.ZodType) {
   const json = z.toJSONSchema(tipo, { io: 'input' });
@@ -89,7 +100,7 @@ function erroresDe(...estados: EstadoError[]) {
 }
 
 type Opciones = {
-  publico?: boolean; body?: ReturnType<typeof json>; status?: number;
+  publico?: boolean; body?: ReturnType<typeof json> | typeof cuerpoVoz; status?: number;
   parametros?: ReturnType<typeof parametro>[]; errores?: EstadoError[];
 };
 
@@ -127,6 +138,27 @@ export const documento = {
     responses: fallos,
   },
   paths: {
+    '/ninos/{id}/voz': { post: operacion('procesarVozDocente',
+      'DOCENTE con INTERVENCION. Dictado ABC efímero en RAM, sin registro. Ante rechazo, desconexión o 503 continuar por tres toques.',
+      json(z.strictObject({
+        student_id: dto.uuid, abc: dto.seleccion.omit({ perfilId: true }),
+        requiereValidacionHumana: z.literal(true), registrado: z.literal(false),
+      }), ej.voz), { parametros: [id], body: cuerpoVoz, errores: [422, 503] }) },
+    '/ninos/{id}/chat': { post: operacion('consultarChatPedagogico',
+      'DOCENTE con INTERVENCION. Consulta local sobre ruido, cambios o esperas. El id es el student_id. Sin memoria entre solicitudes.',
+      json(z.strictObject({ student_id: dto.uuid, respuesta: z.string().min(1), requiereValidacionHumana: z.literal(true) }),
+        { student_id: ej.perfilId, respuesta: ej.borrador.sugerencias[0], requiereValidacionHumana: true }),
+      { parametros: [id], body: json(dto.chat, { consulta: '¿Qué puedo probar si hay ruido?' }), errores: [502, 503] }) },
+    '/ninos/{id}/diac': { post: operacion('prepararDiac',
+      'DECE_INCLUSION con HISTORIAL y permiso del motor. Verifica expediente y mayoría ABC de OH-35. Ante caída, respaldo con ANALISIS_LOCAL vigente. Edición sin aprobación.',
+      json(resultadoDiac, ej.diac), { parametros: [id], body: json(dto.diac, { expedienteId: ej.expedienteId, grado: 2 }),
+        errores: [404, 422, 502, 503] }) },
+    '/ninos/{id}/crisis/tres-toques': { put: operacion('cerrarTresToques',
+      'Registrar y cerrar una vez con INTERVENCION, sin voz ni IA. Reusar la clave del intento incluso tras POST /crisis. Cambios en ABC o cierre producen 409.',
+      json(z.strictObject({ episodio: episodio.extend({ cerradoEn: fecha }), aviso: avisos }),
+        { episodio: ej.sinValoracion, aviso }),
+      { parametros: [id, parametro('Idempotency-Key', 'header', dto.uuid, ej.claveReenvio, true)],
+        body: json(dto.tresToques, { ...ej.voz.abc, efectividad: null }), errores: [404, 409] }) },
     '/ninos/{id}/consentimiento-analisis': {
       get: operacion('consultarPermisoAnalisis', 'El titular consulta el aviso y las decisiones de análisis local.',
         json(z.strictObject({ aviso: avisoLocal, decisiones: z.array(constanciaLocal) }),
