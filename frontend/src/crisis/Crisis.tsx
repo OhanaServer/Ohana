@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import type { ClienteOhana, Recurso } from '../api/cliente'
 import { Icono } from '../componentes/Icono'
@@ -21,6 +21,13 @@ export function Crisis({ cliente, docente, vencida }: Props) {
   const [sinServidor, setSinServidor] = useState(false)
   const { destino, zona } = useFocoSeguro<HTMLParagraphElement>()
   const [viendo, setViendo] = useState<Recurso | null>(null)
+
+  // Si la sesión venció con el video abierto, el botón que lo abrió ya no existe: el foco va al aviso.
+  const habiaVideo = useRef(false)
+  useEffect(() => {
+    if (!viendo && habiaVideo.current && document.activeElement === document.body) destino.current?.focus()
+    habiaVideo.current = viendo !== null
+  }, [viendo, destino])
 
   // Se muestra de inmediato la copia local. Si hay red, se cambia por la del servidor.
   useEffect(() => {

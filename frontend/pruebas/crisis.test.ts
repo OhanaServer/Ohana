@@ -8,7 +8,7 @@ import { createServer } from 'vite'
 // Node ejecuta este archivo en su propio proceso. Vite carga el TSX real sin abrir un puerto.
 const ventana = new Window({ url: 'http://localhost/' })
 Object.assign(globalThis, {
-  window: ventana, document: ventana.document, history: ventana.history, FormData: ventana.FormData,
+  window: ventana, document: ventana.document, history: ventana.history, FormData: ventana.FormData, HTMLElement: ventana.HTMLElement,
   requestAnimationFrame: ventana.requestAnimationFrame.bind(ventana),
   cancelAnimationFrame: ventana.cancelAnimationFrame.bind(ventana),
   IS_REACT_ACT_ENVIRONMENT: true,
@@ -189,6 +189,8 @@ test('OH-26: con la red caída se dice que no está confirmado; Reintentar emite
   await act(async () => { boton.click(); boton.click() })
   await act(async () => boton.click())
   assert.equal(cuantas(llamadas, 'POST ' + crisis), 4)
+  // El error guarda su espacio, oculto, para que el botón no cambie de lugar.
+  assert.ok(alerta()!.querySelector('.toques-en-espera'))
   assert.equal(document.activeElement, boton)
   // Mientras se guarda no se puede cambiar de respuesta.
   await pulsar('Cambio de actividad')
@@ -217,4 +219,49 @@ test('OH-26: sin servidor se avisa y las guías locales siguen; si vence la sesi
   await registrar()
   assert.match(document.body.textContent!, /Tu sesión terminó/)
   assert.ok(buscar('Mostrar video al niño'))
+})
+
+/** Pierde la respuesta de los primeros `perdidas` envíos; después el servidor rechaza el permiso. */
+const perderYDenegar = (perdidas: number) => (n: number) => n <= perdidas ? Promise.reject(new TypeError('Respuesta perdida')) : denegado()
+const esperar = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
+
+test('OH-26: si se pierde una respuesta y el reintento automático recibe 403, no se afirma que no se guardó', async t => {
+  const { llamadas } = await abrir(t, undefined, { [crisis]: perderYDenegar(1) })
+  await registrar()
+  await esperar(600)
+  assert.equal(cuantas(llamadas, 'POST ' + crisis), 2)
+  assert.match(alerta()!.textContent!, /No pudimos confirmar si el registro se guardó\. Ya no tienes permiso para continuar/)
+  assert.doesNotMatch(alerta()!.textContent!, /no se guardó/)
+  assert.equal(buscar('Reintentar'), undefined)
+  assert.ok(buscar('Mostrar video al niño'))
+})
+
+test('OH-26: si el 403 llega al reintentar a mano, el guardado sigue incierto; otro episodio empieza limpio', async t => {
+  const { llamadas } = await abrir(t, undefined, { [crisis]: perderYDenegar(3) })
+  await registrar()
+  await esperar(1400)
+  await pulsar('Reintentar')
+  assert.equal(cuantas(llamadas, 'POST ' + crisis), 4)
+  assert.match(alerta()!.textContent!, /No pudimos confirmar si el registro se guardó\. Ya no tienes permiso para continuar/)
+  assert.equal(buscar('Reintentar'), undefined)
+
+  // En un episodio nuevo, un 403 directo sí significa que no se guardó.
+  await pulsar('Empezar de nuevo')
+  for (const opcion of ['Mucho ruido', 'Lloró', 'Hicimos una pausa']) await pulsar(opcion)
+  assert.match(alerta()!.textContent!, /El registro no se guardó/)
+})
+
+test('OH-26: si la sesión vence con el video abierto, al salir el foco pasa al aviso', async t => {
+  const pendiente = Promise.withResolvers<Response>()
+  await abrir(t, undefined, { [valoracion]: () => pendiente.promise })
+  await registrar()
+  await pulsar('Sí')
+  const abrirVideo = buscar('Mostrar este video')!
+  abrirVideo.focus()
+  await act(async () => abrirVideo.click())
+  buscar('Salir')!.focus()
+  await act(async () => pendiente.resolve(Response.json({ code: 'NO_AUTENTICADO' }, { status: 401 })))
+  assert.equal(abrirVideo.isConnected, false)
+  await pulsar('Salir')
+  assert.match(document.activeElement!.textContent!, /^\s*Tu sesión terminó/)
 })

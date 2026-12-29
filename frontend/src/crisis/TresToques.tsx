@@ -30,18 +30,28 @@ function falloLista(e: unknown): Fallo {
   return { texto: `${causa}No pudimos cargar tus estudiantes. La ayuda sigue disponible arriba.`, reintentar: pasajero(e) }
 }
 
-/** Siempre dice si el registro se guardó, no se guardó o no se pudo confirmar. */
-function falloRegistro(e: unknown): Fallo {
+/**
+ * Siempre dice si el registro se guardó, no se guardó o no se pudo confirmar.
+ * `incierto`: un intento anterior de este episodio quedó sin respuesta y pudo guardarse. Un rechazo
+ * posterior no lo descarta, así que nunca se afirma que no se guardó.
+ */
+function falloRegistro(e: unknown, incierto: boolean): Fallo {
   if (pasajero(e)) {
     const causa = e instanceof ErrorApi && e.tipo === 'sin-conexion' ? 'No hay conexión. ' : ''
     return { texto: `${causa}No pudimos confirmar si el registro se guardó. Puedes reintentar: no se duplica.`, reintentar: true }
   }
   const tipo = (e as ErrorApi).tipo
+  if (tipo === 'sin-permiso' && incierto) {
+    return { texto: 'No pudimos confirmar si el registro se guardó. Ya no tienes permiso para continuar. La ayuda sigue disponible arriba.', reintentar: false }
+  }
   if (tipo === 'sin-permiso') {
     return { texto: 'El registro no se guardó: la familia de este estudiante no dio permiso para registrar. La ayuda sigue disponible arriba.', reintentar: false }
   }
   if (tipo === 'conflicto') {
     return { texto: 'Este episodio ya estaba registrado con otros datos, así que no se guardó de nuevo.', reintentar: false }
+  }
+  if (incierto) {
+    return { texto: 'No pudimos confirmar si el registro se guardó. Si empiezas de nuevo, podría quedar repetido.', reintentar: false }
   }
   return { texto: 'El registro no se guardó. Puedes empezar de nuevo.', reintentar: false }
 }
@@ -71,6 +81,8 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
   const episodio = useRef(0)
   // Se marca al instante, sin esperar a que React pinte: dos pulsaciones seguidas son una sola solicitud.
   const ocupado = useRef(false)
+  // Algún intento de este episodio quedó sin respuesta: el servidor pudo haberlo guardado.
+  const incierto = useRef(false)
   const { destino, zona } = useFocoSeguro<HTMLHeadingElement>()
 
   useEffect(() => {
@@ -100,6 +112,7 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
   function reiniciar() {
     episodio.current += 1
     ocupado.current = false
+    incierto.current = false
     clave.current = nuevaClave()
     setSeleccion({})
     setRegistro(null)
@@ -121,7 +134,9 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
       setRegistro({ datos, perfilId: perfil })
       setError(null)
     } catch (e) {
-      if (mio === episodio.current) setError(falloRegistro(e))
+      if (mio !== episodio.current) return
+      if (pasajero(e) || (e instanceof ErrorApi && e.intentoPrevioIncierto)) incierto.current = true
+      setError(falloRegistro(e, incierto.current))
     } finally {
       if (mio === episodio.current) {
         ocupado.current = false
@@ -232,7 +247,8 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
       )}
 
       <p role="status" className="toques-ayuda">{textoEstado()}</p>
-      <div role="alert">{fallo && !espera && <p className="login-error"><span>{fallo.texto}</span></p>}</div>
+      {/* Mientras se reintenta, el error no se ve ni se lee, pero guarda su espacio: Reintentar no se mueve. */}
+      <div role="alert">{fallo && <p className={espera ? 'login-error toques-en-espera' : 'login-error'}><span>{fallo.texto}</span></p>}</div>
 
       {registro
         ? <button type="button" className="boton secundario" onClick={reiniciar}>Terminar y registrar otro episodio</button>
