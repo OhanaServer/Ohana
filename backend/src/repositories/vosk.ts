@@ -52,8 +52,17 @@ function ejecutar() {
   const pcm = Buffer.alloc(vozPcm.bytesMaximos);
   let longitud = 0;
   process.stdin.on('data', (parte: Buffer) => {
-    longitud += parte.copy(pcm, longitud);
-    parte.fill(0);
+    try {
+      if (longitud + parte.length > pcm.length) {
+        pcm.fill(0);
+        process.exitCode = 1;
+        process.stdin.destroy();
+        return;
+      }
+      longitud += parte.copy(pcm, longitud);
+    } finally {
+      parte.fill(0);
+    }
   });
   process.stdin.once('end', () => {
     try {

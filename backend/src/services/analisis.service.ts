@@ -91,7 +91,9 @@ export class AnalisisService {
       const datos = await this.borrador(adulto, id, 'AULA', this.motor, this.finalidad, this.plazoMs, expediente);
       return prepararDiac(grado, datos, false);
     } catch (error) {
-      if (!(error instanceof ErrorDominio) || error.motivo !== 'indisponible') throw error;
+      if (this.finalidad === 'ANALISIS_LOCAL' || !(error instanceof ErrorDominio) || error.motivo !== 'indisponible') {
+        throw error;
+      }
       // El permiso externo nunca habilita por sí solo un segundo uso local.
       const datos = await this.borrador(adulto, id, 'AULA', this.local, 'ANALISIS_LOCAL', 1500, expediente);
       return prepararDiac(grado, datos, true);

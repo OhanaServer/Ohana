@@ -15,6 +15,9 @@ export async function procesarVoz(fuente: NodeJS.ReadableStream, voz: VozLocalPo
   const control = new AbortController();
   const pcm = Buffer.alloc(vozPcm.bytesMaximos);
   let usados = 0;
+  let alRecibir: ((trozo: Buffer) => void) | undefined;
+  let alFallar: (() => void) | undefined;
+  let alTerminar: (() => void) | undefined;
   const cancelar = () => control.abort();
   const timer = setTimeout(cancelar, plazoMs);
   desconexion.addEventListener('abort', cancelar, { once: true });
@@ -23,11 +26,12 @@ export async function procesarVoz(fuente: NodeJS.ReadableStream, voz: VozLocalPo
     return await new Promise<z.infer<typeof accion>>((resolve, reject) => {
       const fallo = () => reject(new ErrorDominio('indisponible'));
       control.signal.addEventListener('abort', () => {
+        fuente.pause();
         pcm.fill(0);
         fallo();
       }, { once: true });
-      fuente.once('error', fallo);
-      fuente.once('end', () => {
+      alFallar = fallo;
+      alTerminar = () => {
         if (control.signal.aborted) return;
         if (!usados || usados % 2) return reject(new ErrorDominio('datos'));
         void Promise.resolve().then(() => voz.reconocer(pcm.subarray(0, usados), control.signal))
@@ -36,8 +40,8 @@ export async function procesarVoz(fuente: NodeJS.ReadableStream, voz: VozLocalPo
             if (!datos.success) return reject(new ErrorDominio('riesgo'));
             resolve(datos.data);
           }).catch(fallo);
-      });
-      fuente.on('data', (trozo: Buffer) => {
+      };
+      alRecibir = (trozo: Buffer) => {
         try {
           if (control.signal.aborted) return;
           if (usados + trozo.length > pcm.length) {
@@ -49,9 +53,15 @@ export async function procesarVoz(fuente: NodeJS.ReadableStream, voz: VozLocalPo
         } finally {
           trozo.fill(0);
         }
-      });
+      };
+      fuente.once('error', alFallar);
+      fuente.once('end', alTerminar);
+      fuente.on('data', alRecibir);
     });
   } finally {
+    if (alRecibir) fuente.off('data', alRecibir);
+    if (alFallar) fuente.off('error', alFallar);
+    if (alTerminar) fuente.off('end', alTerminar);
     pcm.fill(0);
     cancelar();
     clearTimeout(timer);

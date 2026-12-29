@@ -467,9 +467,24 @@ void test('OH-40 G1 | RAM a cero ante éxito, error, cancelación y plazo, sin e
   const interrumpido = procesarVoz(flujo, new VozLocal(), new AbortController().signal, 10);
   flujo.write(parte);
   await assert.rejects(interrumpido, { motivo: 'indisponible' });
+  for (const evento of ['data', 'end', 'error']) assert.equal(flujo.listenerCount(evento), 0);
   flujo.end();
   assert.ok(parte.every(b => b === 0));
   for (const salida of salidas) assert.equal(salida.mock.callCount(), 0);
+});
+
+void test('OH-40 G1 | exceder el límite de PCM pausa la lectura, borra los trozos y retira listeners', async () => {
+  const flujo = new PassThrough();
+  const limite = Buffer.alloc(256000, 42);
+  const exceso = Buffer.alloc(1, 37);
+  const resultado = procesarVoz(flujo, new VozLocal(), new AbortController().signal);
+  flujo.write(limite);
+  flujo.write(exceso);
+  await assert.rejects(resultado, { motivo: 'exceso' });
+  assert.ok(flujo.isPaused());
+  assert.ok(limite.every(b => b === 0) && exceso.every(b => b === 0));
+  for (const evento of ['data', 'end', 'error']) assert.equal(flujo.listenerCount(evento), 0);
+  flujo.destroy();
 });
 
 void test('OH-40 G2 | el chat no admite contexto, identificadores ni historial del cliente', () => {

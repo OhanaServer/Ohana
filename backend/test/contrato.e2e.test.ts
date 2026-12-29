@@ -4,12 +4,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage } from 'node:http';
+import { connect } from 'node:net';
 import { Pool } from 'pg';
 import { JwtService } from '@nestjs/jwt';
 import { z } from 'zod';
 import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
 import { IdentidadService } from '../src/services/identidad.service';
+import { ErrorDominio } from '../src/entities/errores';
 import { Database } from '../src/repositories/database';
 import { MOTOR_ANALISIS, VOZ_LOCAL, type MotorAnalisisIAPort, type VozLocalPort } from '../src/ports/output';
 import { vozSintetica } from './voz-sintetica';
@@ -717,9 +719,12 @@ void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y
   const pedirDiac = (estado: number) => clienteGemini.enviar('POST', diac, estado, {
     path: { id }, token: dece.token, body: { expedienteId: ficha, grado: 3 },
   });
+  const respaldo = t.mock.method(appGemini.get(MotorPedagogicoLocal), 'analizar');
   for (const fallo of ['lento', 'error503'] as const) {
     modo = fallo;
+    const llamadas = respaldo.mock.callCount();
     z.object({ respaldoLocal: z.literal(true), aprobado: z.literal(false) }).parse(await pedirDiac(200));
+    assert.equal(respaldo.mock.callCount(), llamadas + 1);
     assert.equal(peticiones.at(-1)!.body, unica.body);
   }
   await consentir(id, 'RETIRAR');
@@ -729,6 +734,7 @@ void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y
   await pedirDiac(502);
   modo = 'normal';
   z.object({ respaldoLocal: z.literal(false) }).parse(await pedirDiac(200));
+  assert.equal(respaldo.mock.callCount(), 2);
 
   // Retiro inmediato de ANALISIS_EXTERNO_IA: bloquea Gemini sin afectar crisis, reporte básico ni análisis local.
   const llamadasAntesDelRetiro = peticiones.length;
@@ -897,6 +903,40 @@ void test('OH-76 | directorio escolar con dos instituciones en la misma base', a
   });
 });
 
+void test('OH-40 G1 | voz rechazada cierra la conexión aunque el emisor no termine el cuerpo', async t => {
+  const id = await crearPerfil();
+  const url = new URL(await app.getUrl());
+  const reconocer = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer');
+  const rechazar = async (estado: number, token?: string, tipo = 'audio/pcm', bytes = 16) => {
+    const socket = connect(Number(url.port), url.hostname);
+    let respuesta = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (datos: string) => { respuesta += datos; });
+    socket.setTimeout(5000, () => socket.destroy(new Error('El servidor dejó abierta la carga de voz')));
+    try {
+      const cierre = once(socket, 'close');
+      socket.write(`POST /api/v1/ninos/${id}/voz HTTP/1.1\r\nHost: ${url.host}\r\n` +
+        'Connection: keep-alive\r\nTransfer-Encoding: chunked\r\n' +
+        (token ? `Authorization: Bearer ${token}\r\n` : '') +
+        `Content-Type: ${tipo}\r\n\r\n${bytes.toString(16)}\r\n`);
+      socket.write(Buffer.alloc(bytes));
+      socket.write('\r\n'); // Sin chunk final ni FIN del cliente. El servidor debe cerrar primero.
+      await cierre;
+      assert.ok(respuesta.startsWith(`HTTP/1.1 ${estado} `), respuesta);
+      assert.match(respuesta, /\r\nconnection: close\r\n/i);
+      assert.match(respuesta, /"traceId":/);
+    } finally {
+      socket.destroy();
+    }
+  };
+  await rechazar(401);
+  await rechazar(403, docente.token);
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await rechazar(400, docente.token, 'application/json');
+  await rechazar(413, docente.token, 'audio/pcm', 256001);
+  assert.equal(reconocer.mock.callCount(), 0);
+});
+
 void test('OH-40 G1 | dictado, timeout y desconexión vacían RAM sin registrar ABC', { timeout: 30000 }, async t => {
   const id = await crearPerfil();
   const path = { id };
@@ -1037,17 +1077,20 @@ void test('OH-40 G3 | solo DECE y expediente autorizado, grados 1–3 editables 
   assert.equal(motor.mock.callCount(), 4);
 });
 
-void test('OH-40 G4 | IA caída, tres toques sin audio, cierre único concurrente y prioridad por perfil', async t => {
+void test('OH-40 G4 | motor local indisponible sin segundo intento, tres toques y cierre único', async t => {
   const id = await contextoAutorizado();
   const path = { id };
   const token = docente.token;
   await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
   const microfono = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer');
+  const respaldo = t.mock.method(app.get(MotorPedagogicoLocal), 'analizar');
   const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar',
-    () => Promise.reject(new Error('Fallo sintético')));
-  const resultado = await api.enviar('POST', diac, 200, { token: dece.token, path,
+    () => Promise.reject(new ErrorDominio('indisponible')));
+  const resultado = await api.enviar('POST', diac, 503, { token: dece.token, path,
     body: { expedienteId: await expediente(id), grado: 3 } });
-  z.object({ respaldoLocal: z.literal(true), requiereValidacionHumana: z.literal(true) }).parse(resultado);
+  assert.equal(error.parse(resultado).code, 'ANALISIS_NO_DISPONIBLE');
+  assert.equal(motor.mock.callCount(), 1);
+  assert.equal(respaldo.mock.callCount(), 0);
   const antes = await api.enviar('GET', '/catalogo', 200);
   assert.deepEqual(await api.enviar('GET', catalogo, 200, { token, path }), antes);
   const headers = { 'Idempotency-Key': randomUUID() };

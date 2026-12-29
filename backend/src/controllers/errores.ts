@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseError } from 'pg';
 import { ErrorDominio, type Motivo } from '../entities/errores';
 import { proveedorIA } from '../repositories/gemini-api.adapter';
+import { esPostVoz } from './http';
 
 // Lista cerrada compartida con OpenAPI. Nunca interpolar mensajes de excepciones.
 export const errores = {
@@ -67,6 +68,12 @@ export class ErroresHttp implements ExceptionFilter {
     }
     const traceId = randomUUID();
     if (status === 500) console.error({ code, traceId, exceptionName: tipoInterno(error) });
+    if (esPostVoz(req)) {
+      // Detener la lectura ahora y dejar salir el error HTTP antes de cerrar el socket.
+      req.pause();
+      if (!res.headersSent) res.setHeader('Connection', 'close');
+      res.once('finish', () => req.destroy());
+    }
     if (res.headersSent) return res.end();
     res.statusCode = status;
     res.setHeader('Cache-Control', 'no-store');
