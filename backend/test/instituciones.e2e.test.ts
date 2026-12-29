@@ -63,6 +63,13 @@ async function sembrar(i: typeof a) {
     (institution_id,perfil_id,autorizante_id,destinatario_id,finalidad,decision,version)
     SELECT institution_id,id,familia_id,familia_id,'REGISTRO_ABC','ACEPTAR','1.0.0'
     FROM students WHERE institution_id=$1`, [i.id]);
+  // Para aislar la asignación al curso, ambos docentes tienen la misma delegación.
+  await admin.query(`INSERT INTO consentimientos_lopdp
+    (institution_id,perfil_id,autorizante_id,destinatario_id,finalidad,decision,version)
+    SELECT s.institution_id,s.id,s.familia_id,u.id,
+      CASE u.role WHEN 'DOCENTE' THEN 'INTERVENCION' ELSE 'HISTORIAL' END,'ACEPTAR',$2
+    FROM students s JOIN users u ON u.institution_id=s.institution_id
+    WHERE s.institution_id=$1 AND u.role IN ('DOCENTE','DECE_INCLUSION')`, [i.id, aviso.version]);
   await admin.query(`INSERT INTO registros_crisis_abc
     (institution_id,perfil_id,autor_id,antecedente,conducta,consecuencia,tecnica,efectividad)
     SELECT institution_id,id,familia_id,'RUIDO','LLANTO','PAUSA','CIRCULO','SI'
@@ -98,8 +105,8 @@ void test('OH-10 G1 | migraciones repetibles, siete tablas, claves compuestas y 
   const registro = await admin.query<{ archivo: string; revision: number }>(
     'SELECT archivo,revision FROM migraciones ORDER BY archivo');
   assert.deepEqual(registro.rows.map(r => r.archivo),
-    ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','006_analisis_local.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1]);
+    ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql','006_analisis_local.sql']);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -340,15 +347,16 @@ void test('OH-10 G4 | cierre ABC, consentimiento y valoración persisten sin col
   const episodio = await sesion(a, a.familia, async sql => {
     const crisis = new PgCrisis(sql, catalogo);
     const inicio = await crisis.registrar(a.estudiante, a.familia.id, seleccion, tecnica);
-    return crisis.valorar(a.estudiante, inicio.id, 'PARCIAL');
+    return crisis.cerrar(a.estudiante, inicio.id, 'PARCIAL');
   });
+  assert.ok(episodio);
   await sesion(a, a.familia, async sql => {
     const crisis = new PgCrisis(sql, catalogo);
     const recuperado = await crisis.buscar(a.estudiante, episodio.id);
     assert.deepEqual(recuperado, {
       ...seleccion, id: episodio.id, autorId: a.familia.id, perfilId: a.estudiante,
       momento: episodio.momento, tecnica: 'HORIZONTE', video: 'horizonte.mp4',
-      efectividad: 'PARCIAL', valoradaEn: episodio.valoradaEn,
+      efectividad: 'PARCIAL', valoradaEn: episodio.valoradaEn, cerradoEn: episodio.valoradaEn,
     });
     assert.ok(recuperado.valoradaEn instanceof Date);
     assert.ok((await crisis.conteos(a.estudiante)).some(r =>
@@ -385,6 +393,42 @@ void test('OH-35 RLS | las decisiones de análisis quedan entre titular y destin
   await sesion(a, a.dece, async sql => {
     assert.deepEqual(await new PgCrisis(sql, new CatalogoLocal()).antecedentesRecientes(b.estudiante), []);
   });
+});
+
+void test('OH-13 RLS | solo el autor con permiso vigente puede cerrar y el retiro impide leer los conteos', async () => {
+  const { estudiante, docente, familia, dece } = b;
+  const catalogo = new CatalogoLocal();
+  const cerrar = (actor: ActorInstitucional, id: string) => sesion(b, actor, sql => sql.query(
+    `UPDATE registros_crisis_abc SET efectividad='SI', valorada_en=now(), cerrado_en=now() WHERE id=$1`, [id]));
+  const conteos = (actor: ActorInstitucional) =>
+    sesion(b, actor, sql => new PgCrisis(sql, catalogo).conteos(estudiante));
+  const decidir = (destino: ActorInstitucional, decision: 'ACEPTAR' | 'RETIRAR') =>
+    sesion(b, familia, sql => new PgPerfiles(sql).guardarConsentimiento({
+      perfilId: estudiante, autorizanteId: familia.id, destinatarioId: destino.id, decision,
+      finalidad: destino.id === familia.id ? 'REGISTRO_ABC' : 'INTERVENCION', version: aviso.version,
+    }));
+  const propio = await sesion(b, docente, sql => new PgCrisis(sql, catalogo).registrar(estudiante, docente.id,
+    { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' }, catalogo.catalogo()[0]));
+  assert.equal((await cerrar(familia, propio.id)).rowCount, 0);
+  assert.equal((await cerrar(dece, propio.id)).rowCount, 0);
+  assert.equal((await cerrar(a.docente, propio.id)).rowCount, 0);
+  await sesion(a, a.docente, async sql => {
+    const crisis = new PgCrisis(sql, catalogo);
+    assert.deepEqual(await crisis.conteos(estudiante), []);
+    assert.equal(await crisis.cerrar(estudiante, propio.id, 'NO'), undefined);
+  });
+  assert.deepEqual(await conteos(docente), [{ tecnica: 'CIRCULO', efectividad: 'SI', cantidad: 1 }]);
+  await decidir(docente, 'RETIRAR');
+  assert.deepEqual(await conteos(docente), []);
+  assert.equal((await cerrar(docente, propio.id)).rowCount, 0);
+  await decidir(docente, 'ACEPTAR');
+  assert.equal((await cerrar(docente, propio.id)).rowCount, 1);
+  assert.equal((await cerrar(docente, propio.id)).rowCount, 0);
+  await decidir(familia, 'RETIRAR');
+  assert.deepEqual(await conteos(familia), []);
+  await decidir(familia, 'ACEPTAR');
+  assert.deepEqual(await conteos(docente), []);
+  assert.deepEqual(await conteos(familia), [{ tecnica: 'CIRCULO', efectividad: 'SI', cantidad: 2 }]);
 });
 
 void test('Actualización desde OH-2 | conserva UUID, titular, decisión y episodio previo', async () => {

@@ -32,6 +32,7 @@ export const seleccion = z.strictObject({
   consecuencia: z.enum(consecuencias),
 });
 export const valoracion = z.strictObject({ efectividad: z.enum(valoraciones) });
+export const cierre = z.strictObject({ efectividad: valoracion.shape.efectividad.nullish() });
 export const pagina = z.strictObject({
   limite: z.string().regex(/^([1-9][0-9]?|100)$/).optional(),
   desde: z.string().regex(/^(0|[1-9][0-9]{0,8})$/).optional(),

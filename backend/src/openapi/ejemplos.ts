@@ -32,7 +32,14 @@ export const recurso = {
   tecnica: 'CIRCULO', video: '/api/v1/videos/circulo.mp4',
   guia: 'Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere.',
 };
+export const horizonte = {
+  tecnica: 'HORIZONTE', video: '/api/v1/videos/horizonte.mp4',
+  guia: 'Invita a observar el horizonte. Deja que elija si quiere continuar.',
+};
 export const episodio = {
   ...seleccion, id: episodioId, momento: '2026-01-10T10:05:00.000Z', tecnica: recurso.tecnica,
   video: recurso.video, efectividad: 'PARCIAL', valoradaEn: '2026-01-10T10:08:00.000Z',
+};
+export const sinValoracion = {
+  ...episodio, efectividad: null, valoradaEn: null, cerradoEn: '2026-01-10T10:08:00.000Z',
 };

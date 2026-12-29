@@ -3246,7 +3246,7 @@
     "/ninos/{id}/crisis/{episodioId}/valoracion": {
       "put": {
         "operationId": "valorar",
-        "summary": "Valorar el episodio propio. Un episodio ausente o de otro autor en un perfil permitido devuelve 404.",
+        "summary": "Cerrar el episodio propio con SI, PARCIAL o NO. Repetir la respuesta es idempotente. Cambiarla devuelve 409.",
         "security": [
           {
             "bearer": []
@@ -3470,6 +3470,291 @@
                     "video": "/api/v1/videos/circulo.mp4",
                     "efectividad": "PARCIAL",
                     "valoradaEn": "2026-01-10T10:08:00.000Z"
+                  },
+                  "aviso": {
+                    "version": "1.1.0",
+                    "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                    "finalidades": {
+                      "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                      "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                      "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
+                    },
+                    "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                    "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/ninos/{id}/crisis/{episodioId}/cierre": {
+      "put": {
+        "operationId": "cerrarCrisis",
+        "summary": "El autor con INTERVENCION cierra una vez. Omitir efectividad o enviar null no suma ni resta. Cambiar el cierre devuelve 409.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "episodioId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+            },
+            "example": "00000000-0000-4000-8000-000000000002"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "efectividad": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "SI",
+                          "PARCIAL",
+                          "NO"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {
+                "efectividad": null
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "episodio": {
+                      "type": "object",
+                      "properties": {
+                        "perfilId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "antecedente": {
+                          "type": "string",
+                          "enum": [
+                            "RUIDO",
+                            "CAMBIO",
+                            "ESPERA",
+                            "OTRO"
+                          ]
+                        },
+                        "conducta": {
+                          "type": "string",
+                          "enum": [
+                            "LLANTO",
+                            "SE_CUBRE_LOS_OIDOS",
+                            "SE_ALEJA",
+                            "OTRA"
+                          ]
+                        },
+                        "consecuencia": {
+                          "type": "string",
+                          "enum": [
+                            "PAUSA",
+                            "MENOS_RUIDO",
+                            "ACOMPANAMIENTO",
+                            "OTRA"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+                        },
+                        "momento": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "tecnica": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "video": {
+                          "type": "string",
+                          "pattern": "^\\/api\\/v1\\/videos\\/[\\w.-]+\\.mp4$"
+                        },
+                        "efectividad": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "SI",
+                                "PARCIAL",
+                                "NO"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "valoradaEn": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "cerradoEn": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "perfilId",
+                        "antecedente",
+                        "conducta",
+                        "consecuencia",
+                        "id",
+                        "momento",
+                        "tecnica",
+                        "video",
+                        "efectividad",
+                        "valoradaEn",
+                        "cerradoEn"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "aviso": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "alcance": {
+                          "type": "string"
+                        },
+                        "acceso": {
+                          "type": "string"
+                        },
+                        "retiro": {
+                          "type": "string"
+                        },
+                        "finalidades": {
+                          "type": "object",
+                          "properties": {
+                            "REGISTRO_ABC": {
+                              "type": "string"
+                            },
+                            "INTERVENCION": {
+                              "type": "string"
+                            },
+                            "HISTORIAL": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "REGISTRO_ABC",
+                            "INTERVENCION",
+                            "HISTORIAL"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "alcance",
+                        "acceso",
+                        "retiro",
+                        "finalidades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "episodio",
+                    "aviso"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "episodio": {
+                    "perfilId": "00000000-0000-4000-8000-000000000001",
+                    "antecedente": "RUIDO",
+                    "conducta": "LLANTO",
+                    "consecuencia": "PAUSA",
+                    "id": "00000000-0000-4000-8000-000000000002",
+                    "momento": "2026-01-10T10:05:00.000Z",
+                    "tecnica": "CIRCULO",
+                    "video": "/api/v1/videos/circulo.mp4",
+                    "efectividad": null,
+                    "valoradaEn": null,
+                    "cerradoEn": "2026-01-10T10:08:00.000Z"
                   },
                   "aviso": {
                     "version": "1.1.0",
@@ -3772,7 +4057,7 @@
     "/ninos/{id}/catalogo": {
       "get": {
         "operationId": "catalogoPerfil",
-        "summary": "Consultar el orden de técnicas con permiso INTERVENCION",
+        "summary": "Técnicas con INTERVENCION por media del perfil (SI +2, PARCIAL +1, NO −1). Sin respuestas, prioridad 0. En empate rige el orden base.",
         "security": [
           {
             "bearer": []
@@ -3880,6 +4165,11 @@
                 "example": {
                   "recursos": [
                     {
+                      "tecnica": "HORIZONTE",
+                      "video": "/api/v1/videos/horizonte.mp4",
+                      "guia": "Invita a observar el horizonte. Deja que elija si quiere continuar."
+                    },
+                    {
                       "tecnica": "CIRCULO",
                       "video": "/api/v1/videos/circulo.mp4",
                       "guia": "Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere."
@@ -3918,7 +4208,7 @@
     "/catalogo": {
       "get": {
         "operationId": "catalogo",
-        "summary": "Ayuda local sin registro",
+        "summary": "Técnicas de calma en orden base, sin registro",
         "security": [],
         "responses": {
           "200": {
@@ -4012,6 +4302,11 @@
                       "tecnica": "CIRCULO",
                       "video": "/api/v1/videos/circulo.mp4",
                       "guia": "Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere."
+                    },
+                    {
+                      "tecnica": "HORIZONTE",
+                      "video": "/api/v1/videos/horizonte.mp4",
+                      "guia": "Invita a observar el horizonte. Deja que elija si quiere continuar."
                     }
                   ],
                   "aviso": {

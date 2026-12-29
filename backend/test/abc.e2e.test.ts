@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import { migrar } from '../src/migrate';
-import type { Rol } from '../src/entities/domain';
+import type { Efectividad, Rol } from '../src/entities/domain';
 import { postgres } from './postgres';
 import { claveDePrueba } from './entorno';
 
@@ -110,6 +110,7 @@ const abc = (perfilId: string) => ({ perfilId, antecedente: 'RUIDO', conducta: '
 const ruta = (id: string) => '/ninos/' + id;
 const historialDe = (id: string) => ruta(id) + '/historial';
 const valorar = (id: string, episodio: string) => ruta(id) + '/crisis/' + episodio + '/valoracion';
+const cierre = (id: string, episodio: string) => ruta(id) + '/crisis/' + episodio + '/cierre';
 const permiso = (destino: Cuenta, finalidad: string, decision: string, perfilId = primero) =>
   ({ perfilId, destinatarioId: destino.id, version, finalidad, decision });
 
@@ -305,4 +306,79 @@ void test('OH-35 | psicología requiere dos permisos vigentes y el retiro base i
   await analizar(403);
   await api(autorizar, 201, familia, datos);
   await analizar(200);
+});
+
+void test('OH-13 G1–G3 | dos técnicas valoradas sobreviven al reinicio y el otro perfil conserva el orden base', async () => {
+  const id = nuevo.parse(await api('/ninos', 201, familia, perfil(5))).perfil.id;
+  const otro = nuevo.parse(await api('/ninos', 201, familia, perfil(5))).perfil.id;
+  const base = catalogo.parse(await api('/catalogo', 200)).recursos;
+  const orden = async (perfilId: string) =>
+    catalogo.parse(await api(ruta(perfilId) + '/catalogo', 200, familia)).recursos;
+  const iniciar = async () => episodio.parse(await api('/crisis', 201, familia, abc(id)));
+  const cerrar = async (inicio: z.infer<typeof episodio>, efectividad?: Efectividad | null) => {
+    const path = cierre(id, inicio.episodioId);
+    const body = { efectividad };
+    const respuesta = await api(path, 200, familia, body, 'PUT');
+    const { episodio: fin } = z.object({ episodio: z.object({
+      id: z.literal(inicio.episodioId), perfilId: z.literal(id), tecnica: z.literal(inicio.tecnica),
+      video: z.literal(inicio.video), efectividad: z.literal(efectividad ?? null),
+      cerradoEn: z.iso.datetime(), valoradaEn: z.iso.datetime().nullable(),
+    }) }).parse(respuesta);
+    assert.equal(fin.valoradaEn, efectividad == null ? null : fin.cerradoEn);
+    assert.deepEqual(await api(path, 200, familia, body, 'PUT'), respuesta);
+    return fin;
+  };
+
+  // Dos episodios del círculo antes de recibir la primera respuesta.
+  const inicial = await iniciar();
+  const pendiente = await iniciar();
+  const no = await cerrar(inicial, 'NO');
+  assert.equal(no.tecnica, 'CIRCULO');
+  assert.deepEqual(await orden(id), [...base].reverse());
+  const omitida = await cerrar(await iniciar());
+  const sinRespuesta = await iniciar();
+  const nula = await cerrar(sinRespuesta, null);
+  const parcial = await cerrar(await iniciar(), 'PARCIAL');
+  assert.equal(parcial.tecnica, 'HORIZONTE');
+  const si = await cerrar(pendiente, 'SI');
+  // HORIZONTE = 1 frente a CIRCULO = 0,5. Incluir las dos ausencias invertiría el orden.
+  assert.deepEqual(await orden(id), [...base].reverse());
+  await api(valorar(id, no.id), 409, familia, { efectividad: 'SI' }, 'PUT');
+  await api(cierre(id, si.id), 409, familia, {}, 'PUT');
+
+  const pid = servidor?.pid;
+  await detener();
+  await arrancar();
+  assert.notEqual(servidor?.pid, pid);
+  const guardados = historial.parse(await api(historialDe(id), 200, familia)).episodios;
+  assert.equal(guardados.length, 5);
+  for (const { id, tecnica, efectividad, valoradaEn } of [no, si, parcial, nula, omitida]) {
+    assert.deepEqual(guardados.find(e => e.id === id), { id, tecnica, efectividad, valoradaEn });
+  }
+  assert.deepEqual(await cerrar(sinRespuesta), nula);
+  assert.deepEqual(await orden(id), [...base].reverse());
+  assert.deepEqual(await orden(otro), base);
+  assert.deepEqual(catalogo.parse(await api('/catalogo', 200)).recursos, base);
+  assert.equal((await iniciar()).tecnica, 'HORIZONTE');
+});
+
+void test('OH-13 G1 | dos cierres simultáneos incompatibles conservan una sola respuesta', async () => {
+  const id = nuevo.parse(await api('/ninos', 201, familia, perfil(6))).perfil.id;
+  const { episodioId } = episodio.parse(await api('/crisis', 201, familia, abc(id)));
+  const enviar = (ruta: string, efectividad: Efectividad) => fetch(url + '/api/v1' + ruta, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + familia.token },
+    body: JSON.stringify({ efectividad }), signal: AbortSignal.timeout(15000),
+  });
+  const [si, no] = await Promise.all([
+    enviar(valorar(id, episodioId), 'SI'), enviar(cierre(id, episodioId), 'NO'),
+  ]);
+  assert.deepEqual([si.status, no.status].sort(), [200, 409]);
+  const esperada = si.ok ? 'SI' : 'NO';
+  const fin = z.object({ episodio: z.object({
+    id: z.literal(episodioId), efectividad: z.literal(esperada), valoradaEn: z.iso.datetime(),
+  }) }).parse(await (si.ok ? si : no).json());
+  z.strictObject({ code: z.literal('CONFLICTO'), message: z.string(), traceId: z.uuid() })
+    .parse(await (si.ok ? no : si).json());
+  const registros = historial.parse(await api(historialDe(id), 200, familia));
+  assert.deepEqual(registros.episodios, [{ ...fin.episodio, tecnica: 'CIRCULO' }]);
 });

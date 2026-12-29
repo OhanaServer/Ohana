@@ -68,6 +68,7 @@ function parametro(name: string, location: 'query' | 'path' | 'header', tipo: z.
 }
 
 const id = parametro('id', 'path', dto.uuid, ej.perfilId, true);
+const episodioId = parametro('episodioId', 'path', dto.uuid, ej.episodioId, true);
 const consulta = parametro('perfilId', 'query', dto.consultaPerfil.shape.perfilId, ej.perfilId, true);
 const fallos = Object.fromEntries(Object.entries(errores).map(([estado, [code, message]]) => [
   'Error' + estado, {
@@ -106,7 +107,6 @@ function operacion(operationId: string, summary: string, respuesta: ReturnType<t
 
 const mp4 = { description: 'MP4 local', content: { 'video/mp4': { schema: { type: 'string', format: 'binary' } } } };
 const ejemploFicha = { perfil: ej.perfil, aviso };
-const ejemploCatalogo = { recursos: [ej.recurso], aviso };
 
 export const documento = {
   openapi: '3.1.0',
@@ -197,19 +197,24 @@ export const documento = {
       { body: json(dto.seleccion, ej.seleccion), status: 201, errores: [404, 409],
         parametros: [parametro('Idempotency-Key', 'header', dto.uuid, ej.claveReenvio)] }) },
     '/ninos/{id}/crisis/{episodioId}/valoracion': { put: operacion('valorar',
-      'Valorar el episodio propio. Un episodio ausente o de otro autor en un perfil permitido devuelve 404.',
+      'Cerrar el episodio propio con SI, PARCIAL o NO. Repetir la respuesta es idempotente. Cambiarla devuelve 409.',
       json(z.strictObject({ episodio, aviso: avisos }), { episodio: ej.episodio, aviso }),
-      { body: json(dto.valoracion, { efectividad: 'PARCIAL' }), errores: [404, 409],
-        parametros: [id, parametro('episodioId', 'path', dto.uuid, ej.episodioId, true)] }) },
+      { body: json(dto.valoracion, { efectividad: 'PARCIAL' }), errores: [404, 409], parametros: [id, episodioId] }) },
+    '/ninos/{id}/crisis/{episodioId}/cierre': { put: operacion('cerrarCrisis',
+      'El autor con INTERVENCION cierra una vez. Omitir efectividad o enviar null no suma ni resta. Cambiar el cierre devuelve 409.',
+      json(z.strictObject({ episodio: episodio.extend({ cerradoEn: fecha.nullable() }), aviso: avisos }),
+        { episodio: ej.sinValoracion, aviso }),
+      { body: json(dto.cierre, { efectividad: null }), errores: [404, 409], parametros: [id, episodioId] }) },
     '/ninos/{id}/historial': { get: operacion('historial',
       'Titular, psicólogo o DECE/Inclusión con permiso HISTORIAL. Orden descendente. Por defecto limite=25 y desde=0.',
       json(historial, { episodios: [ej.episodio], limite: 25, desde: 0, aviso }),
       { parametros: [id, parametro('limite', 'query', dto.pagina.shape.limite.unwrap(), '25'),
         parametro('desde', 'query', dto.pagina.shape.desde.unwrap(), '0')] }) },
-    '/ninos/{id}/catalogo': { get: operacion('catalogoPerfil', 'Consultar el orden de técnicas con permiso INTERVENCION',
-      json(catalogo, ejemploCatalogo), { parametros: [id] }) },
-    '/catalogo': { get: operacion('catalogo', 'Ayuda local sin registro',
-      json(catalogo, ejemploCatalogo), { publico: true }) },
+    '/ninos/{id}/catalogo': { get: operacion('catalogoPerfil',
+      'Técnicas con INTERVENCION por media del perfil (SI +2, PARCIAL +1, NO −1). Sin respuestas, prioridad 0. En empate rige el orden base.',
+      json(catalogo, { recursos: [ej.horizonte, ej.recurso], aviso }), { parametros: [id] }) },
+    '/catalogo': { get: operacion('catalogo', 'Técnicas de calma en orden base, sin registro',
+      json(catalogo, { recursos: [ej.recurso, ej.horizonte], aviso }), { publico: true }) },
     '/videos/{clave}': { get: {
       operationId: 'videoLocal', summary: 'Reproducir video local', security: [],
       parameters: [parametro('clave', 'path', z.string(), 'circulo.mp4', true),

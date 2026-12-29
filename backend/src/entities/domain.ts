@@ -44,8 +44,9 @@ export interface Episodio extends ABC {
   video: string;
   efectividad: Efectividad | null;
   valoradaEn: Date | null;
+  cerradoEn: Date | null;
 }
-export interface Conteo { tecnica: string; efectividad: Efectividad; cantidad: number }
+export interface Conteo { tecnica: string; efectividad: Efectividad | null; cantidad: number }
 
 // Entradas de los casos de uso. El adaptador HTTP convierte y valida los DTO.
 export type Credenciales = { correo: string; clave: string };

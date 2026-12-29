@@ -99,7 +99,7 @@ Referencias para contrastar barreras de participación en la [LOEI, art. 47 de l
 - Para mantener el contrato HTTP se usa una instancia de la API por institución sobre una base compartida. El servidor toma la institución de su configuración y el actor de la sesión autenticada. Solo el backend de confianza debe disponer de la conexión de aplicación. Las variables de sesión no autentican clientes SQL independientes.
 - `003_rls.sql` activa y fuerza RLS en diez tablas. El adaptador usa `set_config(..., true)` con parámetros en cada transacción antes de ejecutar consultas. El contexto desaparece tras COMMIT o ROLLBACK. Véanse las referencias oficiales de PostgreSQL sobre [políticas RLS](https://www.postgresql.org/docs/17/ddl-rowsecurity.html) y [configuración transaccional](https://www.postgresql.org/docs/17/functions-admin.html).
 - Al actualizar desde OH-10 u OH-11, vuelve a ejecutar `npm run migrate` con el propietario y `OHANA_APP_ROLE`. La revisión 3 de `003_rls.sql` sustituye las políticas previas en la misma transacción. La función de consentimiento devuelve un booleano y usa una política de lectura del propietario separada de la del rol de aplicación para evitar recursión.
-- En PostgreSQL, `FAMILIA` y `REPRESENTANTE` acceden a sus propios estudiantes. `DOCENTE` requiere asignación al curso. `PSICOLOGO` necesita una delegación vigente posterior al consentimiento base. Al cambiar la versión del aviso, actualiza también la versión aceptada en `app_psychologist_consent` mediante una nueva revisión. NestJS comprueba la finalidad de cada operación.
+- En PostgreSQL, `FAMILIA` y `REPRESENTANTE` acceden a sus propios estudiantes. `DOCENTE` requiere asignación al curso. `PSICOLOGO` necesita una delegación vigente posterior al consentimiento base. Al cambiar la versión del aviso, actualiza también las versiones aceptadas en `app_psychologist_consent` y `episode_consent` mediante una migración. NestJS comprueba la finalidad de cada operación.
 - El operador autorizado aprovisiona las cuentas profesionales y las asignaciones. Solo `DECE_INCLUSION` de la institución puede gestionar expedientes y pautas. El docente lee las pautas autorizadas del curso asignado que sean generales o de su materia. El rol `PSICOLOGO` carece de acceso clínico.
 - La API solo consulta y cierra la sesión correspondiente a la huella recibida. La depuración de sesiones vencidas queda a cargo del operador de mantenimiento con permisos administrativos. El inicio de sesión ya no ejecuta una limpieza global.
 - Las pruebas G1 a G4 verifican el esquema, el aislamiento en ambos sentidos, el control de pautas y expedientes y la continuidad ABC. También se comprueban el rollback ante un fallo, la actualización de una base histórica y dos instancias HTTP sobre la misma base.
@@ -153,6 +153,7 @@ Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, 
 | GET /ninos/{id}/catalogo | Orden personalizado para quien puede intervenir |
 | POST /crisis | Registra las tres selecciones y devuelve episodioId, tecnica, video, guia y aviso |
 | PUT /ninos/{id}/crisis/{episodioId}/valoracion | El autor con acceso vigente cierra el episodio con SI, PARCIAL o NO. Repetir el valor es idempotente |
+| PUT /ninos/{id}/crisis/{episodioId}/cierre | El mismo autor puede cerrar con una respuesta, con `{"efectividad":null}` o con `{}`. Devuelve el episodio con `cerradoEn` |
 | GET /ninos/{id}/historial | Titular, PSICOLOGO o DECE_INCLUSION con permiso HISTORIAL. Orden descendente, desde=0 y limite=25 por defecto, máximo 100 |
 
 La sesión identifica al adulto. El rol por sí solo no otorga acceso a perfiles ajenos. INTERVENCION permite a un DOCENTE o PSICOLOGO asignado registrar y valorar episodios propios. HISTORIAL se delega a una cuenta concreta de PSICOLOGO o DECE_INCLUSION de la institución. La API no expone expedientes clínicos. El registro base se refiere al titular. Su retiro suspende el uso del perfil. Una nueva aceptación requiere volver a otorgar las delegaciones. La consulta de decisiones sigue disponible para gestionar el consentimiento. El sistema conserva las decisiones y los registros previos.
@@ -190,6 +191,19 @@ Usa la ruta relativa de `video` para recuperar el MP4. La guía está dirigida a
 ```json
 {"efectividad":"NO"}
 ```
+
+## [OH-13](https://arquitectura5.atlassian.net/browse/OH-13) · Cierre y catálogo de calma
+
+Desde `backend/`, compila y ejecuta `npm run migrate` con el propietario y `OHANA_APP_ROLE` antes de iniciar la API actualizada. La migración `005_cierre.sql` agrega la fecha de cierre y restringe el acceso a episodios según el consentimiento vigente. Solo el autor con `INTERVENCION` puede cerrar. El acceso a `HISTORIAL` por sí solo permite consultar el historial.
+
+Usa `PUT /api/v1/ninos/{id}/crisis/{episodioId}/cierre` con un objeto JSON. La técnica y el perfil provienen del episodio registrado. La ruta anterior `/valoracion` conserva el cuerpo obligatorio con una de las tres respuestas.
+
+| Cuerpo de cierre | Resultado |
+| --- | --- |
+| `{"efectividad":"SI"}`, `{"efectividad":"PARCIAL"}` o `{"efectividad":"NO"}` | Guarda la respuesta exacta. La próxima consulta del catálogo y el siguiente episodio usan el nuevo orden. |
+| `{}` o `{"efectividad":null}` | Registra el cierre con `efectividad` y `valoradaEn` en `null`. Se excluye de la suma y del número de respuestas. |
+
+Repetir el mismo cierre devuelve el resultado original. Cambiarlo, incluso después de omitir la respuesta, devuelve 409. Un episodio de otro autor o inexistente en un perfil permitido devuelve 404. El historial v1 conserva su formato. En episodios anteriores a OH-13, `cerradoEn` recupera la fecha de valoración si existe.
 
 ## Arquitectura y decisiones
 

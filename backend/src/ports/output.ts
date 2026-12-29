@@ -42,7 +42,7 @@ export interface CrisisRepository {
   registrar(perfilId: string, autor: string, abc: ABC, recurso: Recurso, clave?: string): Promise<Episodio>;
   reenviado(perfilId: string, autor: string, clave: string): Promise<Episodio | undefined>;
   buscar(perfilId: string, id: string): Promise<Episodio | undefined>;
-  valorar(perfilId: string, id: string, valor: Efectividad): Promise<Episodio>;
+  cerrar(perfilId: string, id: string, valor: Efectividad | null): Promise<Episodio | undefined>;
   conteos(perfilId: string): Promise<Conteo[]>;
   antecedentesRecientes(perfilId: string): Promise<unknown[]>;
   reporteBasico(perfilId: string): Promise<ReporteBasico>;

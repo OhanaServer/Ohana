@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
-import { analisis, nuevoPerfil, seleccion } from '../src/dtos/requests';
+import { analisis, cierre, nuevoPerfil, seleccion, valoracion } from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
 import { aviso, avisoAnalisis, permite, permiteAnalisis } from '../src/services/perfiles.service';
@@ -279,6 +279,33 @@ void test('La media por técnica incorpora SI, PARCIAL y NO, sin premiar el volu
     { tecnica: 'A', efectividad: 'NO', cantidad: 2 },
     { tecnica: 'B', efectividad: 'PARCIAL', cantidad: 1 },
   ])[0]?.tecnica, 'B');
+});
+
+void test('OH-13 G1 | el cierre conserva cada opción y permite omitirla sin ampliar el DTO de valoración', () => {
+  for (const efectividad of ['SI', 'PARCIAL', 'NO']) {
+    assert.deepEqual(cierre.parse({ efectividad }), { efectividad });
+    assert.deepEqual(valoracion.parse({ efectividad }), { efectividad });
+  }
+  for (const datos of [{}, { efectividad: null }]) {
+    assert.deepEqual(cierre.parse(datos), datos);
+    assert.ok(!valoracion.safeParse(datos).success);
+  }
+  for (const datos of [{ efectividad: false }, { efectividad: '' }, { efectividad: 'OTRA' },
+    { efectividad: 'SI', tecnica: 'B' }, { perfilId: perfil.id }]) {
+    assert.ok(!cierre.safeParse(datos).success);
+  }
+});
+
+void test('OH-13 G2 y G3 | la ausencia no diluye la media ni cambia el desempate o el catálogo de otro perfil', () => {
+  const omitidas = { tecnica: 'B', efectividad: null, cantidad: 100 };
+  const parcial = { tecnica: 'A', efectividad: 'PARCIAL', cantidad: 1 } as const;
+  const si = { tecnica: 'B', efectividad: 'SI', cantidad: 1 } as const;
+  const inverso = [...base].reverse();
+  assert.deepEqual(priorizar(base, [omitidas, parcial, si]), inverso);
+  assert.deepEqual(priorizar(base, [si, parcial, omitidas]), inverso);
+  assert.deepEqual(priorizar(inverso, [omitidas]), inverso);
+  assert.deepEqual(priorizar(inverso, [parcial, { ...parcial, tecnica: 'B' }]), inverso);
+  assert.deepEqual(priorizar(base, []).map(r => r.tecnica), ['A', 'B']);
 });
 
 void test('La edad es un entero de 3 a 8 sin conversiones implícitas', () => {

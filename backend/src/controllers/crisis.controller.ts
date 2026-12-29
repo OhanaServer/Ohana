@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { ServerResponse } from 'node:http';
-import { pagina, seleccion, uuid, valoracion } from '../dtos/requests';
+import { cierre, pagina, seleccion, uuid, valoracion } from '../dtos/requests';
 import type { Adulto } from '../entities/domain';
 import { CrisisService } from '../services/crisis.service';
 import { aviso } from '../services/perfiles.service';
@@ -29,9 +29,17 @@ export class CrisisController {
   @Put('ninos/:id/crisis/:episodioId/valoracion')
   async valorar(@Sesion() adulto: Adulto, @Param('id') id: string, @Param('episodioId') episodio: string,
     @Body() body: unknown) {
-    const valorado = await this.crisis.valorar(adulto, validar(uuid, id), validar(uuid, episodio),
+    const valorado = await this.crisis.cerrar(adulto, validar(uuid, id), validar(uuid, episodio),
       validar(valoracion, body).efectividad);
     return { episodio: episodioHttp(valorado), aviso };
+  }
+
+  @Put('ninos/:id/crisis/:episodioId/cierre')
+  async cerrar(@Sesion() adulto: Adulto, @Param('id') id: string, @Param('episodioId') episodio: string,
+    @Body() body: unknown) {
+    const cerrado = await this.crisis.cerrar(adulto, validar(uuid, id), validar(uuid, episodio),
+      validar(cierre, body).efectividad ?? null);
+    return { episodio: { ...episodioHttp(cerrado), cerradoEn: cerrado.cerradoEn }, aviso };
   }
 
   @Get('ninos/:id/historial')
