@@ -106,3 +106,52 @@ test('al cerrar sesión en el informe no queda nada del estudiante', async (t) =
   assert.equal(router.state.location.pathname, '/login')
   assert.doesNotMatch(texto(), /Sol|Inicial 2/)
 })
+
+const MB = 1024 * 1024
+
+/** Elige un archivo como lo haría la persona en el selector. */
+async function elegirPdf(contenido: BlobPart[], nombre = 'informe.pdf') {
+  const entrada = document.querySelector<HTMLInputElement>('input[type=file]')!
+  Object.defineProperty(entrada, 'files', { value: [new File(contenido, nombre, { type: 'application/pdf' })], configurable: true })
+  await act(async () => { entrada.dispatchEvent(new window.Event('change', { bubbles: true })) })
+}
+const revision = () => document.querySelector('.informe-revision')!.textContent!
+
+for (const [caso, contenido, mensaje] of [
+  ['otro archivo con nombre .pdf', ['<html>hola</html>'], 'no es un PDF'],
+  ['un archivo vacío', [], 'está vacío'],
+  ['un PDF de más de 10 MB', ['%PDF-1.7\n', new Uint8Array(10 * MB)], 'pesa más de 10 MB'],
+] as [string, BlobPart[], string][]) {
+  test(`${caso} se rechaza con su motivo`, async (t) => {
+    await abrirInforme(t)
+    await elegirPdf(contenido)
+    await esperar('ver el motivo', () => texto().includes(mensaje))
+    assert.doesNotMatch(texto(), /Usar este PDF/)
+    assert.match(revision(), /Todavía no hay nada/)
+  })
+}
+
+test('un PDF elegido no cuenta hasta usarlo, y se puede descartar o quitar', async (t) => {
+  await abrirInforme(t)
+  await elegirPdf(['%PDF-1.7\n'])
+  await esperar('ver el PDF elegido', () => texto().includes('Usar este PDF'))
+  assert.match(revision(), /Todavía no hay nada/)
+  await pulsar('Descartar')
+  assert.doesNotMatch(texto(), /informe\.pdf/)
+  await elegirPdf(['%PDF-1.7\n'])
+  await esperar('ver el PDF elegido', () => texto().includes('Usar este PDF'))
+  await pulsar('Usar este PDF')
+  assert.match(revision(), /informe\.pdf/)
+  await pulsar('Quitar el PDF')
+  assert.doesNotMatch(texto(), /informe\.pdf/)
+})
+
+test('el borrador de un estudiante no pasa a otro', async (t) => {
+  const { ir } = await abrirInforme(t)
+  await elegirPdf(['%PDF-1.7\n'])
+  await esperar('ver el PDF elegido', () => texto().includes('Usar este PDF'))
+  await pulsar('Usar este PDF')
+  await ir(SOL.replace('0111', '0112'))
+  await esperar('abrir otro informe', () => /Informe externo de (?!Sol)/.test(texto()) && texto().includes('Revisión'))
+  assert.doesNotMatch(texto(), /informe\.pdf/)
+})

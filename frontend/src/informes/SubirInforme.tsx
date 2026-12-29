@@ -5,6 +5,8 @@ import type { Sesion } from '../api/sesion'
 import { Icono } from '../componentes/Icono'
 import { MarcoEntrada } from '../componentes/MarcoEntrada'
 import '../estilos/informes.css'
+import { ElegirPdf } from './ElegirPdf'
+import { tamano } from './servicio'
 
 type FalloVisible = Exclude<FalloDirectorio, 'sesion'> | 'ajeno'
 type Props = { sesion: Sesion; salir: ReactNode; onSesionTerminada: () => void }
@@ -66,12 +68,39 @@ function Informe({ id, sesion, salir, onSesionTerminada }: Props & { id: string 
           {(fallo === 'conexion' || fallo === 'servidor') && <button className="boton secundario" onClick={reintentar}>Reintentar</button>}
         </div>
       )}
-      {estudiante && <Formulario />}
+      {estudiante && <Formulario estudiante={estudiante} />}
     </MarcoEntrada>
   )
 }
 
-function Formulario() {
+type Via = 'pdf'
+
+/** El borrador vive solo en este estado: al salir o cerrar sesión desaparece con la pantalla. */
+function Formulario({ estudiante }: { estudiante: Estudiante }) {
+  const [pdf, setPdf] = useState<File | null>(null)
+  const [pendientes, setPendientes] = useState<Via[]>([])
+  const [aviso, setAviso] = useState('')
+  const revision = useRef<HTMLHeadingElement>(null)
+  const hayBorrador = pdf !== null || pendientes.length > 0
+
+  useEffect(() => {
+    if (!hayBorrador) return
+    // Al recargar o cerrar la pestaña, el navegador pregunta antes de perder el borrador.
+    const preguntar = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', preguntar)
+    return () => window.removeEventListener('beforeunload', preguntar)
+  }, [hayBorrador])
+
+  /** Anota si una vía tiene algo que la persona todavía no usó ni descartó. */
+  const marcar = (via: Via) => (pendiente: boolean) =>
+    setPendientes((antes) => pendiente ? [...antes.filter((v) => v !== via), via] : antes.filter((v) => v !== via))
+
+  function quitarPdf() {
+    setPdf(null)
+    setAviso('Quitaste el PDF.')
+    revision.current?.focus()
+  }
+
   return (
     <div className="informe">
       <p className="informe-aviso"><Icono nombre="atencion" /><span>Guardar y transcribir todavía no están disponibles. Nada de lo que hagas aquí se guardará.</span></p>
@@ -81,6 +110,21 @@ function Formulario() {
         <p>Lo que elijas queda solo en la memoria de esta página. Se borra al descartarlo, al adjuntarlo, al salir y al cerrar sesión.</p>
         <p><strong>Usa solo datos ficticios.</strong></p>
       </div>
+      <div className="informe-vias">
+        <ElegirPdf hayPdf={pdf !== null} onPendiente={marcar('pdf')} onUsar={(nuevo) => { setPdf(nuevo); setAviso('El PDF está en la revisión.') }} />
+      </div>
+      <section className="permiso informe-revision" aria-labelledby="revision">
+        <h2 id="revision" ref={revision} tabIndex={-1}>Revisión</h2>
+        <p role="status">{aviso}</p>
+        {!pdf && <p>Todavía no hay nada para el perfil de {estudiante.alias}.</p>}
+        {pdf && (
+          <div className="ficha">
+            <h3>PDF</h3>
+            <p>{pdf.name}, {tamano(pdf.size)}</p>
+            <button type="button" className="boton secundario" onClick={quitarPdf}>Quitar el PDF</button>
+          </div>
+        )}
+      </section>
     </div>
   )
 }
