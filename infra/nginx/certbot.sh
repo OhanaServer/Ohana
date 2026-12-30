@@ -19,7 +19,7 @@ fi
 DOMAIN_NAME="${DOMAIN_NAME:-ohana.engineer}"
 INCLUDE_WWW="${INCLUDE_WWW:-true}"
 LETSENCRYPT_EMAIL="${LETSENCRYPT_EMAIL:-}"
-CERTBOT_IMAGE="certbot/certbot:latest"
+CERTBOT_IMAGE="${CERTBOT_IMAGE:-certbot/certbot:v5.12.1}"
 
 cd "$REPO_ROOT"
 

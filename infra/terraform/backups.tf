@@ -103,6 +103,7 @@ data "aws_iam_policy_document" "backups_tls_only" {
 }
 
 resource "aws_s3_bucket_policy" "backups_tls_only" {
-  bucket = aws_s3_bucket.backups.id
-  policy = data.aws_iam_policy_document.backups_tls_only.json
+  bucket     = aws_s3_bucket.backups.id
+  policy     = data.aws_iam_policy_document.backups_tls_only.json
+  depends_on = [aws_s3_bucket_public_access_block.backups]
 }

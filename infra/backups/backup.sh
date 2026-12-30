@@ -12,7 +12,7 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 ENV_FILE="${ENV_FILE:-$REPO_ROOT/.env}"
-MC_IMAGE="${MC_IMAGE:-minio/mc:latest}"
+MC_IMAGE="${MC_IMAGE:-pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
 
 if [[ -f "$ENV_FILE" ]]; then
   set -a
@@ -66,7 +66,7 @@ fi
 
 KEY_REAL="$(readlink -f "$BACKUP_KEY_FILE")"
 REPO_REAL="$(readlink -f "$REPO_ROOT")"
-if [[ "$KEY_REAL" == "$REPO_REAL"* ]]; then
+if [[ "$KEY_REAL" == "${REPO_REAL}/"* || "$KEY_REAL" == "$REPO_REAL" ]]; then
   log_json "error" "failed" "BACKUP_KEY_FILE no debe estar dentro del repositorio"
   exit 1
 fi
@@ -122,7 +122,9 @@ mkdir -p "$MINIO_DIR"
 PROJECT_NAME="$(docker compose config --format json | jq -r '.name')"
 PRIVATE_NETWORK="${PROJECT_NAME}_ohana_private"
 
-MC_HOST_URL="http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@minio:9000"
+MINIO_USER_ENC="$(jq -rn --arg v "$MINIO_ROOT_USER" '$v|@uri')"
+MINIO_PASS_ENC="$(jq -rn --arg v "$MINIO_ROOT_PASSWORD" '$v|@uri')"
+MC_HOST_URL="http://${MINIO_USER_ENC}:${MINIO_PASS_ENC}@minio:9000"
 docker run --rm \
   --network "$PRIVATE_NETWORK" \
   -e "MC_HOST_ohana=${MC_HOST_URL}" \
