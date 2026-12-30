@@ -262,18 +262,18 @@ export const documento = {
       json(catalogo, { recursos: [ej.recurso, ej.horizonte], aviso }), { publico: true }) },
     '/documentos': {
       get: operacion('listarDocumentos',
-        'DECE_INCLUSION o PSICOLOGO · Lista referencias mínimas de documentos privados de la institución sin exponer objectKey ni URL pública.',
+        'DECE_INCLUSION (institución) o PSICOLOGO (solo estudiantes con consentimiento vigente) · Lista referencias mínimas de documentos privados sin exponer objectKey ni URL pública.',
         json(z.strictObject({ documentos: z.array(documentoPrivado) }), { documentos: [ej.documentoPrivado] }),
         { parametros: [parametro('studentId', 'query', dto.consultaDocumentos.shape.studentId.unwrap(), ej.perfilId)] }),
       post: operacion('subirDocumento',
-        'DECE_INCLUSION o PSICOLOGO · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible.',
+        'DECE_INCLUSION o PSICOLOGO (solo con studentId y consentimiento vigente) · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible.',
         json(z.strictObject({ documento: documentoPrivado }), { documento: ej.documentoPrivado }),
         { body: json(dto.subirDocumento, ej.subirDocumento), status: 201, errores: [503] }),
     },
     '/documentos/{id}/contenido': {
       get: {
         operationId: 'descargarDocumento',
-        summary: 'DECE_INCLUSION o PSICOLOGO · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404.',
+        summary: 'DECE_INCLUSION o PSICOLOGO (solo estudiante con consentimiento vigente) · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404.',
         security: [{ bearer: [] }],
         parameters: [id],
         responses: {
