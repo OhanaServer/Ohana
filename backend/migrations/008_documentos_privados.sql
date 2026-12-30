@@ -1,7 +1,7 @@
 -- Referencias mínimas de documentos privados almacenados en MinIO (SSE-S3 AES-256).
 -- Sin contenido binario, sin URLs públicas y sin nombres de archivo originales.
 -- Se excluyen explícitamente audio de crisis y grabaciones de menores.
-CREATE TABLE private_documents (
+CREATE TABLE IF NOT EXISTS private_documents (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   institution_id uuid NOT NULL DEFAULT app_institution_id() REFERENCES institutions(id),
   student_id uuid,
@@ -21,22 +21,35 @@ CREATE TABLE private_documents (
   FOREIGN KEY (institution_id, student_id) REFERENCES students(institution_id, id),
   FOREIGN KEY (institution_id, uploaded_by) REFERENCES users(institution_id, id)
 );
-CREATE INDEX private_documents_inst_idx ON private_documents (institution_id, created_at DESC, id DESC);
-CREATE INDEX private_documents_student_idx ON private_documents (institution_id, student_id)
+CREATE INDEX IF NOT EXISTS private_documents_inst_idx ON private_documents (institution_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS private_documents_student_idx ON private_documents (institution_id, student_id)
   WHERE student_id IS NOT NULL;
 
 ALTER TABLE private_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE private_documents FORCE ROW LEVEL SECURITY;
 
--- Solo DECE_INCLUSION y PSICOLOGO miembros de la misma institución acceden a referencias y descarga.
+DROP POLICY IF EXISTS private_documents_read ON private_documents;
+DROP POLICY IF EXISTS private_documents_insert ON private_documents;
+
+-- DECE_INCLUSION accede a documentos de su institución. PSICOLOGO solo accede a documentos vinculados
+-- a un estudiante visible vía RLS en `students` (lo cual exige consentimiento vigente en app_psychologist_consent).
 -- Ninguna otra institución, docente ni familia puede leer ni registrar documentos privados.
 CREATE POLICY private_documents_read ON private_documents FOR SELECT
-  USING (institution_id = app_institution_id()
-    AND app_role() IN ('DECE_INCLUSION', 'PSICOLOGO')
-    AND app_is_member());
+  USING (institution_id = app_institution_id() AND app_is_member() AND (
+    app_role() = 'DECE_INCLUSION'
+    OR (app_role() = 'PSICOLOGO' AND student_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM students s
+      WHERE s.institution_id = private_documents.institution_id
+        AND s.id = private_documents.student_id
+    ))
+  ));
 
 CREATE POLICY private_documents_insert ON private_documents FOR INSERT
-  WITH CHECK (institution_id = app_institution_id()
-    AND uploaded_by = app_user_id()
-    AND app_role() IN ('DECE_INCLUSION', 'PSICOLOGO')
-    AND app_is_member());
+  WITH CHECK (institution_id = app_institution_id() AND uploaded_by = app_user_id() AND app_is_member() AND (
+    app_role() = 'DECE_INCLUSION'
+    OR (app_role() = 'PSICOLOGO' AND student_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM students s
+      WHERE s.institution_id = private_documents.institution_id
+        AND s.id = private_documents.student_id
+    ))
+  ));

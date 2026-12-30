@@ -11,8 +11,8 @@ const migraciones = [
   { archivo: '005_cierre.sql', revision: 1 },
   { archivo: '006_analisis_local.sql', revision: 1 },
   { archivo: '007_analisis_externo.sql', revision: 1 },
-  { archivo: '008_documentos_privados.sql', revision: 1 },
-  { archivo: '009_importaciones_escolares.sql', revision: 1 },
+  { archivo: '008_documentos_privados.sql', revision: 2 },
+  { archivo: '009_importaciones_escolares.sql', revision: 2 },
 ];
 
 async function otorgarAcceso(client: PoolClient, rol: string) {
@@ -27,6 +27,7 @@ async function otorgarAcceso(client: PoolClient, rol: string) {
     GRANT USAGE ON SCHEMA ${app.esquema} TO ${app.nombre};
     ALTER POLICY consent_tenant ON consentimientos_lopdp TO ${app.nombre};
     GRANT EXECUTE ON FUNCTION app_psychologist_consent(uuid, uuid, text) TO ${app.nombre};
+    GRANT EXECUTE ON FUNCTION app_valid_family_ids(uuid[]) TO ${app.nombre};
     GRANT SELECT ON institutions, courses, teacher_assignments, directory_teachers TO ${app.nombre};
     GRANT SELECT, INSERT ON users, consentimientos_lopdp TO ${app.nombre};
     GRANT SELECT, INSERT, DELETE ON sesiones TO ${app.nombre};

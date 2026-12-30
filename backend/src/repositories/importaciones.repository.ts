@@ -26,18 +26,13 @@ export class PgImportaciones implements ImportacionesRepository {
   }
 
   async familiasExistentes(ids: string[]): Promise<Set<string>> {
-    const encontradas = new Set<string>();
-    for (const id of ids) {
-      // Consultar solo el UUID solicitado respetando user_read sin exponer correos ni hashes.
-      await this.sql.query("SELECT set_config('app.lookup_user_id', $1, true)", [id]);
-      const { rows } = await this.sql.query<{ id: string }>(
-        "SELECT id FROM users WHERE id=$1 AND role IN ('FAMILIA', 'REPRESENTANTE')",
-        [id],
-      );
-      if (rows[0]) encontradas.add(rows[0].id);
-    }
-    await this.sql.query("SELECT set_config('app.lookup_user_id', '', true)");
-    return encontradas;
+    if (ids.length === 0) return new Set();
+    // Una sola llamada SECURITY DEFINER devuelve únicamente los UUID válidos de esta institución.
+    const { rows } = await this.sql.query<{ id: string }>(
+      'SELECT app_valid_family_ids($1::uuid[]) AS id',
+      [ids],
+    );
+    return new Set(rows.map(r => r.id));
   }
 
   async buscarLote(idempotencyKey: string): Promise<LoteImportacion | undefined> {
