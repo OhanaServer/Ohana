@@ -47,7 +47,8 @@ log_json() {
   local level="$1"
   local status="$2"
   local message="$3"
-  local extra="${4:-{}}"
+  local extra="${4-}"
+  if [[ -z "$extra" ]]; then extra='{}'; fi
   printf '%s' "$extra" | jq -c \
     --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg level "$level" \
