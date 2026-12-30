@@ -19,54 +19,84 @@ class ErrorCuerpo extends Error {
 type SolicitudJson = IncomingMessage & { body?: unknown };
 
 // Lector JSON propio sin depender de paquetes transitivos (body-parser/express) al usar bodyParser: false.
-function lectorJson(req: SolicitudJson, _res: ServerResponse, next: (err?: unknown) => void) {
+function lectorJson(req: SolicitudJson, res: ServerResponse, next: (err?: unknown) => void) {
   const metodo = req.method ?? '';
   if (metodo !== 'POST' && metodo !== 'PUT' && metodo !== 'PATCH') return next();
   const contentType = req.headers['content-type'] ?? '';
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return next();
 
   const limite = RUTAS_ARCHIVOS_RE.test(req.url ?? '') ? LIMITE_JSON_ARCHIVOS : LIMITE_JSON_ESTANDAR;
-  // Corte temprano por cabecera para evitar reservar memoria ante cuerpos evidentemente excesivos.
-  const contentLength = req.headers['content-length'];
-  if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > limite) {
-    return next(new ErrorCuerpo('entity.too.large'));
-  }
-
   let total = 0;
   let finalizado = false;
   const trozos: Buffer[] = [];
-  // Garantiza que next() se invoque una sola vez aunque lleguen más chunks o un error tardío.
+
+  const limpiar = () => {
+    trozos.length = 0;
+    req.removeListener('data', alRecibir);
+    req.removeListener('error', alFallar);
+    req.removeListener('end', alTerminar);
+    req.removeListener('close', alCerrar);
+  };
+  // Garantiza que next() se invoque una sola vez y libera referencias de memoria inmediatamente.
   const terminar = (err?: unknown) => {
     if (finalizado) return;
     finalizado = true;
+    limpiar();
     next(err);
   };
+  // Corta sin drenar el stream indefinidamente: detiene lectura, envía Connection: close y destruye
+  // el socket una vez entregada la respuesta 413.
+  const rechazarExcesivo = () => {
+    req.pause();
+    if (!res.headersSent) res.setHeader('Connection', 'close');
+    const destruir = () => {
+      if (!req.destroyed) req.destroy();
+    };
+    res.once('finish', destruir);
+    res.once('close', destruir);
+    terminar(new ErrorCuerpo('entity.too.large'));
+  };
 
-  req.on('data', (chunk: Buffer) => {
+  const alRecibir = (chunk: Buffer) => {
     if (finalizado) return;
     total += chunk.length;
     if (total > limite) {
-      terminar(new ErrorCuerpo('entity.too.large'));
-      // Descarta el resto del stream sin acumularlo para que Node cierre la petición limpiamente.
-      req.resume();
+      rechazarExcesivo();
       return;
     }
     trozos.push(chunk);
-  });
-  req.on('error', () => terminar(new ErrorCuerpo('entity.parse.failed')));
-  req.on('end', () => {
+  };
+  const alFallar = () => terminar(new ErrorCuerpo('entity.parse.failed'));
+  const alCerrar = () => {
+    if (finalizado) return;
+    finalizado = true;
+    limpiar();
+  };
+  const alTerminar = () => {
     if (finalizado) return;
     if (total === 0) {
       req.body = {};
       return terminar();
     }
     try {
-      req.body = JSON.parse(Buffer.concat(trozos, total).toString('utf8')) as unknown;
+      const cuerpo = Buffer.concat(trozos, total).toString('utf8');
+      req.body = JSON.parse(cuerpo) as unknown;
       terminar();
     } catch {
       terminar(new ErrorCuerpo('entity.parse.failed'));
     }
-  });
+  };
+
+  // Corte temprano por cabecera para evitar reservar memoria ante cuerpos evidentemente excesivos.
+  const contentLength = req.headers['content-length'];
+  if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > limite) {
+    return rechazarExcesivo();
+  }
+
+  req.on('data', alRecibir);
+  req.on('error', alFallar);
+  req.on('end', alTerminar);
+  req.once('close', alCerrar);
 }
 
 export async function iniciar(port: number) {

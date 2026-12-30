@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { createHash, createHmac } from 'node:crypto';
-import type { TipoDocumento } from '../entities/domain';
+import { TAMANO_MAXIMO_DOCUMENTO, type TipoDocumento } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
 import type { AlmacenamientoDocumentoPort } from '../ports/output';
 
@@ -32,9 +32,9 @@ export function configurarMinio(env: NodeJS.ProcessEnv = process.env): MinioConf
   const endpointRaw = (env.MINIO_ENDPOINT ?? '127.0.0.1').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   const useSsl = (env.MINIO_USE_SSL ?? 'false').trim().toLowerCase() === 'true';
   const port = parsearEnteroPositivo(env.MINIO_PORT, useSsl ? 443 : 9000);
-  // Reutiliza MINIO_ROOT_* de docker-compose si no se definieron credenciales dedicadas de aplicación.
-  const accessKey = (env.MINIO_ACCESS_KEY ?? env.MINIO_ROOT_USER ?? '').trim();
-  const secretKey = (env.MINIO_SECRET_KEY ?? env.MINIO_ROOT_PASSWORD ?? '').trim();
+  // Principio de privilegio mínimo: exige credenciales dedicadas acotadas al bucket; nunca cae a MINIO_ROOT_*.
+  const accessKey = (env.MINIO_ACCESS_KEY ?? '').trim();
+  const secretKey = (env.MINIO_SECRET_KEY ?? '').trim();
   const bucket = (env.MINIO_BUCKET ?? 'ohana-private-docs').trim().toLowerCase();
   const region = (env.MINIO_REGION ?? 'us-east-1').trim() || 'us-east-1';
   const timeoutMs = parsearEnteroPositivo(env.MINIO_TIMEOUT_MS, TIMEOUT_MS_DEFECTO);
@@ -217,9 +217,30 @@ export class MinioS3Adapter implements AlmacenamientoDocumentoPort {
       await res.body?.cancel().catch(() => undefined);
       throw new ErrorDominio('indisponible');
     }
+    const contentLength = res.headers.get('content-length');
+    if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > TAMANO_MAXIMO_DOCUMENTO) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new ErrorDominio('indisponible');
+    }
+    if (!res.body) return Buffer.alloc(0);
+    const reader = res.body.getReader();
+    const trozos: Buffer[] = [];
+    let total = 0;
     try {
-      return Buffer.from(await res.arrayBuffer());
-    } catch {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > TAMANO_MAXIMO_DOCUMENTO) {
+          await reader.cancel().catch(() => undefined);
+          throw new ErrorDominio('indisponible');
+        }
+        trozos.push(Buffer.from(value));
+      }
+      return Buffer.concat(trozos, total);
+    } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      if (error instanceof ErrorDominio) throw error;
       throw new ErrorDominio('indisponible');
     }
   }
