@@ -660,6 +660,16 @@ void test('OH-43 | validador ZIP bloquea zip bombs reales, cabeceras falsas, tra
   ]) {
     assert.throws(() => validarZipXlsx(zipInvalido), { motivo: 'datos' });
   }
+
+  // Políglota ZIP: altera flags en el Local File Header para que no coincida con el Central Directory Header.
+  const poliglotaFlags = Buffer.from(valido);
+  poliglotaFlags.writeUInt16LE(0x0002, 6);
+  assert.throws(() => validarZipXlsx(poliglotaFlags), { motivo: 'datos' });
+
+  // Políglota ZIP: altera un carácter del nombre en el Local File Header.
+  const poliglotaNombre = Buffer.from(valido);
+  poliglotaNombre[30] = 0x58; // 'X'
+  assert.throws(() => validarZipXlsx(poliglotaNombre), { motivo: 'datos' });
 });
 
 void test('OH-43 | MinioS3Adapter exige credenciales dedicadas y acota tamano al descargar', async () => {

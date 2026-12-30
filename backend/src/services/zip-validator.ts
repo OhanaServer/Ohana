@@ -94,11 +94,18 @@ export function validarZipXlsx(contenido: Buffer): void {
     if (localHeaderOffset + 30 > cdOffset || contenido.readUInt32LE(localHeaderOffset) !== LFH_SIG) {
       throw new ErrorDominio('datos');
     }
+    const localFlags = contenido.readUInt16LE(localHeaderOffset + 6);
+    const localMetodo = contenido.readUInt16LE(localHeaderOffset + 8);
     const localNameLen = contenido.readUInt16LE(localHeaderOffset + 26);
     const localExtraLen = contenido.readUInt16LE(localHeaderOffset + 28);
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > cdOffset) throw new ErrorDominio('datos');
+    // Evita políglotas ZIP (parser differential entre CDH y LFH en lectores en streaming como unzipper).
+    const localNombre = contenido.subarray(localHeaderOffset + 30, localHeaderOffset + 30 + localNameLen).toString('utf8');
+    if (localFlags !== flags || localMetodo !== metodo || localNombre !== nombre) {
+      throw new ErrorDominio('datos');
+    }
 
     const topeEntrada = Math.min(MAX_BYTES_ENTRADA_XLSX, presupuesto);
     let tamanoReal: number;
