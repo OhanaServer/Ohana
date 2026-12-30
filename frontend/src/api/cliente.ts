@@ -40,6 +40,8 @@ export type TipoError =
 export class ErrorApi extends Error {
     readonly tipo: TipoError
     readonly traceId?: string
+    /** Un intento anterior de la misma escritura quedó sin respuesta: el servidor pudo haberla guardado. */
+    intentoPrevioIncierto = false
     constructor(tipo: TipoError, traceId?: string) {
         super(MENSAJES[tipo])
         this.name = 'ErrorApi'
@@ -227,6 +229,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
             const token = obtenerToken()
             if (!token) throw new ErrorApi('sin-sesion')
             for (let n = 1; ; n++) {
+                // Solo se repite tras un fallo de red o 5xx, así que desde el segundo intento el anterior es incierto.
                 if (n > 1 && obtenerToken() !== token) throw new ErrorApi('sin-sesion')
                 try {
                     const r = await pedir<CrisisRegistrada>({
@@ -239,6 +242,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
                     return r
                 } catch (e) {
                     const reintentable = e instanceof ErrorApi && (e.tipo === 'sin-conexion' || e.tipo === 'servidor')
+                    if (e instanceof ErrorApi) e.intentoPrevioIncierto = n > 1
                     if (!reintentable || n >= intentos) throw e
                     await esperarReintento(400 * 2 ** (n - 1), finSesion)
                 }

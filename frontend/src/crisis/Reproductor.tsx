@@ -12,6 +12,7 @@ type Props = { recurso: Recurso; onSalir: () => void }
 export function Reproductor({ recurso, onSalir }: Props) {
   const dialogo = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
+  const salida = useRef<HTMLButtonElement>(null)
   const [pausado, setPausado] = useState(true)
   const [volumen, setVolumen] = useState(0.6)
   const [silencio, setSilencio] = useState(true)
@@ -33,6 +34,11 @@ export function Reproductor({ recurso, onSalir }: Props) {
       previo?.focus()
     }
   }, [])
+
+  // Si el video falla, sus controles desaparecen. Solo si uno de ellos tenía el foco, pasa a Salir.
+  useEffect(() => {
+    if (falla && (document.activeElement === document.body || document.activeElement === dialogo.current)) salida.current?.focus()
+  }, [falla])
 
   function alternar() {
     const v = video.current
@@ -62,8 +68,8 @@ export function Reproductor({ recurso, onSalir }: Props) {
     <dialog ref={dialogo} className="reproductor" aria-label={`Video: ${nombreTecnica(recurso.tecnica)}`}
       onCancel={(e) => { e.preventDefault(); onSalir() }}>
       {falla ? (
-        <p className="reproductor-falla">
-          Este video todavía no está guardado en el dispositivo y no hay conexión. Sigue la guía para el adulto.
+        <p role="alert" className="reproductor-falla">
+          No se pudo abrir este video. Sal y sigue la guía para el adulto.
         </p>
       ) : (
         <video ref={video} src={recurso.video} playsInline loop muted preload="auto"
@@ -81,7 +87,7 @@ export function Reproductor({ recurso, onSalir }: Props) {
             <button type="button" className="boton secundario" onClick={() => cambiarVolumen(0.2)} aria-label="Subir volumen" aria-disabled={volumen >= 1}>Vol +</button>
           </>
         )}
-        <button type="button" className="boton secundario" onClick={onSalir}>Salir del video</button>
+        <button ref={salida} type="button" className="boton secundario" onClick={onSalir}>Salir del video</button>
       </div>
     </dialog>
   )
