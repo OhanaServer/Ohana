@@ -125,6 +125,17 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
+# Crear roles NOLOGIN referenciados por políticas RLS en el contenedor efímero (sin privilegios ni login)
+for r in "${POSTGRES_USER:-ohana_user}" "${OHANA_APP_USER:-ohana_app}" "${OHANA_BACKUP_USER:-ohana_backup}"; do
+  docker exec -i "$RESTORE_CONTAINER" \
+    psql -v ON_ERROR_STOP=1 --username="$RESTORE_USER" --dbname="$RESTORE_DB" \
+      --set=r="$r" >/dev/null <<'SQL'
+SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE', :'r')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'r')
+\gexec
+SQL
+done
+
 docker exec -i "$RESTORE_CONTAINER" \
   pg_restore \
     --username="$RESTORE_USER" \

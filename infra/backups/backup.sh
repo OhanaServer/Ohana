@@ -113,8 +113,14 @@ PG_COUNTS_JSON="$(
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public' AND c.relkind = 'r'
             ORDER BY c.relname
-          ) t;"
+          ) t;" | tr -d '\r' | tail -n 1
 )"
+
+if [[ -z "$PG_COUNTS_JSON" ]] || ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$PG_COUNTS_JSON"; then
+  log_json "error" "failed" "No se pudo obtener JSON válido de conteos de PostgreSQL"
+  exit 1
+fi
+PG_TABLE_COUNT="$(jq -r 'length' <<<"$PG_COUNTS_JSON")"
 
 # 2. Mirror de MinIO dentro de la red interna ohana_private
 MINIO_DIR="${WORKDIR}/minio-data"
@@ -132,8 +138,10 @@ docker run --rm \
   "$MC_IMAGE" \
   mirror --quiet --overwrite ohana /backup
 
-MINIO_OBJECT_COUNT="$(find "$MINIO_DIR" -type f | wc -l | tr -d ' ')"
-MINIO_TOTAL_BYTES="$(find "$MINIO_DIR" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}')"
+MINIO_OBJECT_COUNT="$(find "$MINIO_DIR" -type f | wc -l | tr -dc '0-9')"
+MINIO_OBJECT_COUNT="${MINIO_OBJECT_COUNT:-0}"
+MINIO_TOTAL_BYTES="$(find "$MINIO_DIR" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}' | tr -dc '0-9')"
+MINIO_TOTAL_BYTES="${MINIO_TOTAL_BYTES:-0}"
 
 # 3. Manifiesto de verificación (solo conteos, sin PII ni secretos)
 jq -n \
@@ -154,18 +162,19 @@ tar -czf - -C "$WORKDIR" postgres.dump minio-data manifest.json \
 # 5. Checksum SHA-256 del artefacto cifrado
 (cd "$WORKDIR" && sha256sum "$ARCHIVE_NAME" > "${ARCHIVE_NAME}.sha256")
 SHA256_VALUE="$(awk '{print $1}' "$SHA_PATH")"
-ARCHIVE_BYTES="$(stat -c '%s' "$ARCHIVE_PATH")"
+ARCHIVE_BYTES="$(stat -c '%s' "$ARCHIVE_PATH" | tr -dc '0-9')"
+ARCHIVE_BYTES="${ARCHIVE_BYTES:-0}"
 
 # 6. Subida a S3 privado (doble cifrado: cliente + SSE-S3 AES256)
 if [[ "$BACKUP_DRY_RUN" == "true" ]]; then
-  log_json "info" "ok" "Respaldo cifrado generado en modo dry-run (sin subir a S3)" \
-    "$(jq -cn \
-      --arg sha "$SHA256_VALUE" \
-      --argjson bytes "$ARCHIVE_BYTES" \
-      --argjson pg_tables "$PG_COUNTS_JSON" \
-      --argjson minio_objects "$MINIO_OBJECT_COUNT" \
-      --argjson minio_bytes "$MINIO_TOTAL_BYTES" \
-      '{dry_run:true, sha256:$sha, size_bytes:$bytes, postgres_tables:($pg_tables|length), minio_objects:$minio_objects, minio_bytes:$minio_bytes}')"
+  EXTRA_JSON="$(jq -cn \
+    --arg sha "$SHA256_VALUE" \
+    --argjson bytes "$ARCHIVE_BYTES" \
+    --argjson pg_tables "$PG_TABLE_COUNT" \
+    --argjson minio_objects "$MINIO_OBJECT_COUNT" \
+    --argjson minio_bytes "$MINIO_TOTAL_BYTES" \
+    '{dry_run:true, sha256:$sha, size_bytes:$bytes, postgres_tables:$pg_tables, minio_objects:$minio_objects, minio_bytes:$minio_bytes}')"
+  log_json "info" "ok" "Respaldo cifrado generado en modo dry-run (sin subir a S3)" "$EXTRA_JSON"
   exit 0
 fi
 
@@ -179,12 +188,12 @@ aws s3 cp "$SHA_PATH" "${S3_PREFIX}/${ARCHIVE_NAME}.sha256" \
   --sse AES256 \
   --only-show-errors
 
-log_json "info" "ok" "Respaldo cifrado completado y subido a S3" \
-  "$(jq -cn \
-    --arg s3 "$S3_PREFIX" \
-    --arg sha "$SHA256_VALUE" \
-    --argjson bytes "$ARCHIVE_BYTES" \
-    --argjson pg_tables "$PG_COUNTS_JSON" \
-    --argjson minio_objects "$MINIO_OBJECT_COUNT" \
-    --argjson minio_bytes "$MINIO_TOTAL_BYTES" \
-    '{s3_prefix:$s3, sha256:$sha, size_bytes:$bytes, postgres_tables:($pg_tables|length), minio_objects:$minio_objects, minio_bytes:$minio_bytes}')"
+EXTRA_JSON="$(jq -cn \
+  --arg s3 "$S3_PREFIX" \
+  --arg sha "$SHA256_VALUE" \
+  --argjson bytes "$ARCHIVE_BYTES" \
+  --argjson pg_tables "$PG_TABLE_COUNT" \
+  --argjson minio_objects "$MINIO_OBJECT_COUNT" \
+  --argjson minio_bytes "$MINIO_TOTAL_BYTES" \
+  '{s3_prefix:$s3, sha256:$sha, size_bytes:$bytes, postgres_tables:$pg_tables, minio_objects:$minio_objects, minio_bytes:$minio_bytes}')"
+log_json "info" "ok" "Respaldo cifrado completado y subido a S3" "$EXTRA_JSON"
