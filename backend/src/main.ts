@@ -12,7 +12,8 @@ export async function iniciar(port: number) {
     next();
   });
   app.enableShutdownHooks();
-  await app.listen(port, '127.0.0.1');
+  const host = process.env.HOST ?? '127.0.0.1';
+  await app.listen(port, host);
   return app;
 }
 

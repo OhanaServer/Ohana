@@ -2,3 +2,14 @@
 .github
 .idea
 docker-compose.yml
+.env
+.env.*
+infra
+backups
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.pem
+*.key
+*.enc
+*.sha256
