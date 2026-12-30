@@ -16,7 +16,12 @@ import { MotorPedagogicoLocal } from '../src/repositories/motor-pedagogico.local
 import { randomBytes, randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { configurarJwt, JwtStrategy } from '../src/auth/jwt.strategy';
+import ExcelJS from 'exceljs';
 import { ErrorDominio } from '../src/entities/errores';
+import { firmarSolicitudS3, validarClaveOpaca } from '../src/repositories/minio-s3.adapter';
+import { decodificarBase64Estricto, validarContenidoDocumento } from '../src/services/documentos.service';
+import { leerFilasImportacion, type MapeadorColumnas } from '../src/services/importacion-parser';
+import { evaluarImportacion } from '../src/services/importaciones.service';
 
 const base: Recurso[] = ['A', 'B'].map(tecnica => ({ tecnica, guia: '', video: '' }));
 const perfil = { id: randomUUID(), familiaId: randomUUID(), alias: 'Sol', edad: 5 };
@@ -424,4 +429,131 @@ void test('OH-12 G3 | la última decisión prevalece y una versión anterior no 
   for (const decision of ['RETIRAR', 'RECHAZAR'] as const) {
     assert.ok(!permite(psicologo, perfil, 'HISTORIAL', [{ ...historial, decision }, historial, anterior]));
   }
+});
+
+void test('OH-43 | perfiles importados con familiaId null fallan cerrado en consentimientos', () => {
+  const sinTitular = { ...perfil, familiaId: null };
+  const dece: Adulto = { id: randomUUID(), rol: 'DECE_INCLUSION' };
+  const familia: Adulto = { id: randomUUID(), rol: 'FAMILIA' };
+  assert.ok(!permite(dece, sinTitular, 'HISTORIAL', [registro]));
+  assert.ok(!permite(psicologo, sinTitular, 'HISTORIAL', [historial, registro]));
+  assert.ok(!permite(familia, sinTitular, 'INTERVENCION', []));
+  assert.ok(!permiteAnalisis(psicologo, sinTitular, [historial, registro], 'ANALISIS_LOCAL'));
+});
+
+void test('OH-43 | validacion de documentos permite PDF/CSV/XLSX y bloquea audio, video y exceso de tamano', async () => {
+  const pdf = Buffer.from('%PDF-1.4\n%ohana\n', 'ascii');
+  const csv = Buffer.from('claveExterna,alias,edad,cursoNombre\nEST-1,Sol,5,Inicial 2\n', 'utf8');
+  const wb = new ExcelJS.Workbook();
+  const hoja = wb.addWorksheet('Estudiantes');
+  hoja.addRow(['claveExterna', 'alias', 'edad', 'cursoNombre']);
+  hoja.addRow(['EST-1', 'Sol', 5, 'Inicial 2']);
+  const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
+
+  assert.doesNotThrow(() => validarContenidoDocumento(pdf, 'application/pdf'));
+  assert.doesNotThrow(() => validarContenidoDocumento(csv, 'text/csv'));
+  assert.doesNotThrow(() => validarContenidoDocumento(xlsx,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+
+  const firmasProhibidas = [
+    Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00', 'binary'),
+    Buffer.from([0xff, 0xfb, 0x90, 0x00]),
+    Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'ascii'),
+    Buffer.from('fLaC\x00\x00\x00\x22', 'ascii'),
+    Buffer.from('OggS\x00\x02\x00\x00', 'ascii'),
+    Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x00]),
+    Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]),
+  ];
+  for (const audio of firmasProhibidas) {
+    assert.throws(() => validarContenidoDocumento(audio, 'application/pdf'), { motivo: 'datos' });
+    assert.throws(() => validarContenidoDocumento(audio, 'text/csv'), { motivo: 'datos' });
+    assert.throws(() => validarContenidoDocumento(audio,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), { motivo: 'datos' });
+  }
+  assert.throws(() => validarContenidoDocumento(pdf, 'text/csv'), { motivo: 'datos' });
+  assert.throws(() => validarContenidoDocumento(Buffer.from('PK\x03\x04not-xlsx', 'ascii'),
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), { motivo: 'datos' });
+  assert.throws(() => decodificarBase64Estricto('no-es-base64!'), { motivo: 'datos' });
+  assert.throws(() => decodificarBase64Estricto(Buffer.alloc(5 * 1024 * 1024 + 1, 0x41).toString('base64')),
+    { status: 413 });
+});
+
+void test('OH-43 | firma AWS SigV4 y validacion de claves opacas de MinIO', () => {
+  const inst = randomUUID().toLowerCase();
+  const doc = randomUUID().toLowerCase();
+  const clave = `inst/${inst}/${doc}`;
+  assert.doesNotThrow(() => validarClaveOpaca(clave));
+  for (const invalida of [
+    `inst/${inst}/../otro`,
+    `inst/${inst}/informe-juan.pdf`,
+    `${inst}/${doc}`,
+    'public/archivo.pdf',
+  ]) {
+    assert.throws(() => validarClaveOpaca(invalida), { motivo: 'datos' });
+  }
+  const headers = firmarSolicitudS3({
+    method: 'PUT',
+    url: new URL(`http://127.0.0.1:9000/ohana-private-docs/${clave}`),
+    region: 'us-east-1',
+    accessKey: 'ohana_test_key',
+    secretKey: 'ohana_test_secret',
+    body: Buffer.from('%PDF-1.4\n', 'ascii'),
+    extraHeaders: { 'Content-Type': 'application/pdf' },
+    ahora: new Date('2026-12-30T08:00:00.000Z'),
+  });
+  assert.equal(headers['x-amz-date'], '20261230T080000Z');
+  assert.match(headers['x-amz-content-sha256'] ?? '', /^[0-9a-f]{64}$/);
+  assert.match(headers.Authorization ?? '',
+    /^AWS4-HMAC-SHA256 Credential=ohana_test_key\/20261230\/us-east-1\/s3\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/);
+});
+
+void test('OH-43 | parser CSV/XLSX, mapeador desacoplado y evaluacion sin escritura', async () => {
+  const csv = Buffer.from(
+    '\uFEFFclaveExterna;alias;edad;cursoNombre\n'
+    + 'EST-001;Sol;6;Inicial 2\n'
+    + 'EST-001;Luna;7;Inicial 2\n'
+    + 'EST-002;Rio;20;Grado Inventado\n'
+    + 'EST-003;Mar;8;Inicial 2\n',
+    'utf8',
+  );
+  const filasCsv = await leerFilasImportacion(csv, 'CSV');
+  assert.equal(filasCsv.length, 4);
+
+  const evaluacion = await evaluarImportacion(filasCsv, {
+    cursosPorNombre: () => Promise.resolve(new Map([['inicial 2', randomUUID()]])),
+    clavesExistentes: () => Promise.resolve(new Set(['EST-003'])),
+    familiasExistentes: () => Promise.resolve(new Set()),
+  });
+  assert.equal(evaluacion.vistaPrevia.totalFilas, 4);
+  assert.equal(evaluacion.vistaPrevia.validas, 1);
+  assert.equal(evaluacion.vistaPrevia.invalidas, 3);
+  assert.equal(evaluacion.vistaPrevia.duplicadasEnArchivo, 1);
+  assert.equal(evaluacion.vistaPrevia.yaRegistradas, 1);
+  assert.deepEqual(
+    evaluacion.vistaPrevia.errores.map(e => `${e.fila}:${e.codigo}`).sort(),
+    ['3:DUPLICADA_EN_ARCHIVO', '4:CURSO_INVALIDO', '4:EDAD_INVALIDA', '5:YA_REGISTRADA'],
+  );
+
+  // Mapeador alternativo demostrando que cambiar el formato del Excel real no toca el motor.
+  const mapeadorEscuela: MapeadorColumnas = {
+    columnasRequeridas: ['codigo', 'nombrecorto', 'anos', 'paralelo'],
+    columnasOpcionales: [],
+    mapear: (fila, cruda) => ({
+      fila,
+      claveExterna: cruda.codigo ?? '',
+      alias: cruda.nombrecorto ?? '',
+      edadTexto: cruda.anos ?? '',
+      cursoNombre: cruda.paralelo ?? '',
+      familiaIdTexto: '',
+    }),
+  };
+  const wb = new ExcelJS.Workbook();
+  const hoja = wb.addWorksheet('Nomina');
+  hoja.addRow(['Código', 'Nombre Corto', 'Años', 'Paralelo']);
+  hoja.addRow(['ESC-9', 'Cielo', 9, '3ro EGB']);
+  const xlsxBuf = Buffer.from(await wb.xlsx.writeBuffer());
+  const filasXlsx = await leerFilasImportacion(xlsxBuf, 'XLSX', mapeadorEscuela);
+  assert.deepEqual(filasXlsx, [{
+    fila: 2, claveExterna: 'ESC-9', alias: 'Cielo', edadTexto: '9', cursoNombre: '3ro EGB', familiaIdTexto: '',
+  }]);
 });

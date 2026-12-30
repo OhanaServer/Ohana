@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { createServer, type IncomingMessage } from 'node:http';
 import { Pool } from 'pg';
 import { JwtService } from '@nestjs/jwt';
+import ExcelJS from 'exceljs';
 import { z } from 'zod';
 import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
@@ -18,9 +19,19 @@ import { claveDePrueba } from './entorno';
 
 claveDePrueba();
 
-const entorno = { DATABASE_URL: process.env.DATABASE_URL, OHANA_INSTITUTION_ID: process.env.OHANA_INSTITUTION_ID };
+const entorno = {
+  DATABASE_URL: process.env.DATABASE_URL,
+  OHANA_INSTITUTION_ID: process.env.OHANA_INSTITUTION_ID,
+  MINIO_ENDPOINT: process.env.MINIO_ENDPOINT,
+  MINIO_PORT: process.env.MINIO_PORT,
+  MINIO_USE_SSL: process.env.MINIO_USE_SSL,
+  MINIO_ACCESS_KEY: process.env.MINIO_ACCESS_KEY,
+  MINIO_SECRET_KEY: process.env.MINIO_SECRET_KEY,
+  MINIO_BUCKET: process.env.MINIO_BUCKET,
+};
 let db: Awaited<ReturnType<typeof postgres>>;
 let app: Awaited<ReturnType<typeof iniciar>>;
+let minioMock: ReturnType<typeof createServer>;
 let api: ClienteContrato;
 let familia: Cuenta;
 let otra: Cuenta;
@@ -29,6 +40,9 @@ let docente: Cuenta;
 let dece: Cuenta;
 let admin: Pool;
 let perfilId: string;
+const objetosMinio = new Map<string, { body: Buffer; contentType: string }>();
+const bucketsMinio = new Set<string>();
+const firmasMinio: string[] = [];
 const cuenta = z.object({ id: z.uuidv4(), token: z.string() });
 type Cuenta = z.infer<typeof cuenta>;
 const historial = '/ninos/{id}/historial';
@@ -107,11 +121,78 @@ async function contextoAutorizado() {
 }
 
 before(async () => {
+  minioMock = createServer((req, res) => {
+    const auth = req.headers.authorization ?? '';
+    if (auth) firmasMinio.push(auth);
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const partes = url.pathname.split('/').filter(Boolean);
+    const bucket = partes[0] ?? '';
+    const key = partes.slice(1).join('/');
+    if (!auth.startsWith('AWS4-HMAC-SHA256 ')) {
+      res.statusCode = 403;
+      return res.end();
+    }
+    if (!key) {
+      if (req.method === 'HEAD') {
+        res.statusCode = bucketsMinio.has(bucket) ? 200 : 404;
+        return res.end();
+      }
+      if (req.method === 'PUT') {
+        bucketsMinio.add(bucket);
+        res.statusCode = 200;
+        return res.end();
+      }
+      res.statusCode = 405;
+      return res.end();
+    }
+    const rutaObj = `${bucket}/${key}`;
+    if (req.method === 'PUT') {
+      const trozos: Buffer[] = [];
+      req.on('data', (c: Buffer) => trozos.push(c));
+      req.on('end', () => {
+        objetosMinio.set(rutaObj, {
+          body: Buffer.concat(trozos),
+          contentType: req.headers['content-type'] ?? 'application/octet-stream',
+        });
+        res.statusCode = 200;
+        res.end();
+      });
+      return;
+    }
+    if (req.method === 'GET') {
+      const obj = objetosMinio.get(rutaObj);
+      if (!obj) {
+        res.statusCode = 404;
+        return res.end();
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', obj.contentType);
+      return res.end(obj.body);
+    }
+    if (req.method === 'DELETE') {
+      objetosMinio.delete(rutaObj);
+      res.statusCode = 204;
+      return res.end();
+    }
+    res.statusCode = 405;
+    res.end();
+  });
+  minioMock.listen(0, '127.0.0.1');
+  await once(minioMock, 'listening');
+  const addr = minioMock.address();
+  if (!addr || typeof addr === 'string') throw new Error('Mock MinIO sin puerto');
+
   db = await postgres();
   await migrar(db.url, db.rol);
   admin = new Pool({ connectionString: db.url });
   process.env.DATABASE_URL = db.appUrl;
   process.env.OHANA_INSTITUTION_ID = '00000000-0000-4000-8000-000000000001';
+  process.env.MINIO_ENDPOINT = '127.0.0.1';
+  process.env.MINIO_PORT = String(addr.port);
+  process.env.MINIO_USE_SSL = 'false';
+  process.env.MINIO_ACCESS_KEY = 'ohana_ci_minio';
+  process.env.MINIO_SECRET_KEY = 'ohana_ci_minio_secret';
+  process.env.MINIO_BUCKET = 'ohana-private-docs';
   app = await iniciar(0);
   api = new ClienteContrato(await app.getUrl(), await comprobarDocumento(app));
   familia = await registrar();
@@ -129,6 +210,10 @@ before(async () => {
 after(async () => {
   try { await app?.close(); }
   finally {
+    if (minioMock?.listening) {
+      minioMock.close();
+      await once(minioMock, 'close');
+    }
     for (const [clave, valor] of Object.entries(entorno)) {
       if (valor === undefined) delete process.env[clave];
       else process.env[clave] = valor;
@@ -183,6 +268,26 @@ void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas 
   await api.enviar('GET', permisoExterno, 200, { path: { id: autorizado }, token: representante.token });
   await analizar(autorizado);
   await api.enviar('GET', reporte, 200, { path: { id: autorizado }, token: dece.token });
+  const pdfEjemplo = Buffer.from('%PDF-1.4\n%contrato\n', 'ascii');
+  const subidaDoc = await api.enviar('POST', '/documentos', 201, {
+    token: dece.token,
+    body: { studentId: autorizado, contentType: 'application/pdf', contenidoBase64: pdfEjemplo.toString('base64') },
+  });
+  const docId = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(subidaDoc).documento.id;
+  await api.enviar('GET', '/documentos', 200, { token: dece.token, query: { studentId: autorizado } });
+  const descargado = await api.enviar('GET', '/documentos/{id}/contenido', 200,
+    { token: dece.token, path: { id: docId } });
+  assert.ok(Buffer.isBuffer(descargado) && descargado.equals(pdfEjemplo));
+  const csvContrato = Buffer.from('claveExterna,alias,edad,cursoNombre\nG1-EST-1,Brisa,5,Ingreso v1\n', 'utf8');
+  await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+    token: dece.token,
+    body: { formato: 'CSV', contenidoBase64: csvContrato.toString('base64') },
+  });
+  await api.enviar('POST', '/importaciones/estudiantes/confirmar', 201, {
+    token: dece.token,
+    headers: { 'Idempotency-Key': randomUUID() },
+    body: { formato: 'CSV', contenidoBase64: csvContrato.toString('base64') },
+  });
   api.verificarCobertura();
 });
 
@@ -851,4 +956,187 @@ void test('OH-76 | directorio escolar con dos instituciones en la misma base', a
     assert.equal(inexistente.status, 404);
     assert.equal(error.parse(await inexistente.json()).message, 'Recurso no disponible.');
   });
+});
+
+void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resguardo privado en MinIO', async t => {
+  const instA = '00000000-0000-4000-8000-000000000001';
+  const instB = randomUUID();
+  const cursoB = randomUUID();
+  await admin.query("INSERT INTO institutions (id,name) VALUES ($1,'Colegio B')", [instB]);
+  await admin.query(`INSERT INTO courses (institution_id,id,name,age_segment,intake)
+    VALUES ($1,$2,'Inicial 1','INFANTIL',true)`, [instB, cursoB]);
+
+  const previaInst = process.env.OHANA_INSTITUTION_ID;
+  process.env.OHANA_INSTITUTION_ID = instB;
+  const appB = await iniciar(0);
+  if (previaInst === undefined) delete process.env.OHANA_INSTITUTION_ID;
+  else process.env.OHANA_INSTITUTION_ID = previaInst;
+  const apiB = new ClienteContrato(await appB.getUrl(), api.spec);
+
+  try {
+    const deceB = await aprovisionar('DECE_INCLUSION', apiB);
+    const psicologoACorreo = randomUUID() + '@example.test';
+    const psicologoAClave = randomUUID();
+    const altaPsiA = await api.enviar('POST', '/auth/registro', 201,
+      { body: { correo: psicologoACorreo, clave: psicologoAClave, rol: 'FAMILIA' } });
+    const psiAId = z.object({ id: z.uuid() }).parse(altaPsiA).id;
+    await admin.query("UPDATE users SET role='PSICOLOGO' WHERE id=$1", [psiAId]);
+    const psiA = cuenta.parse(await api.enviar('POST', '/auth/login', 200,
+      { body: { correo: psicologoACorreo, clave: psicologoAClave } }));
+
+    await t.test('C1 | vista previa CSV/XLSX informa duplicados y grados invalidos sin escribir datos', async () => {
+      const antes = await admin.query<{ total: string }>('SELECT count(*) AS total FROM students WHERE institution_id=$1', [instA]);
+      const wb = new ExcelJS.Workbook();
+      const hoja = wb.addWorksheet('Estudiantes');
+      hoja.addRow(['claveExterna', 'alias', 'edad', 'cursoNombre']);
+      hoja.addRow(['OH43-DUP-1', 'Nube', 5, 'Ingreso v1']);
+      hoja.addRow(['OH43-DUP-1', 'Tierra', 6, 'Ingreso v1']);
+      hoja.addRow(['OH43-BAD-1', 'Aire', 7, 'Grado Inexistente']);
+      const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
+
+      const vista = z.object({
+        totalFilas: z.int(),
+        validas: z.int(),
+        invalidas: z.int(),
+        duplicadasEnArchivo: z.int(),
+        errores: z.array(z.object({ fila: z.int(), codigo: z.string() })),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+        token: dece.token,
+        body: { formato: 'XLSX', contenidoBase64: xlsx.toString('base64') },
+      }));
+      assert.equal(vista.totalFilas, 3);
+      assert.equal(vista.validas, 1);
+      assert.equal(vista.invalidas, 2);
+      assert.equal(vista.duplicadasEnArchivo, 1);
+      assert.deepEqual(vista.errores.map(e => `${e.fila}:${e.codigo}`).sort(),
+        ['3:DUPLICADA_EN_ARCHIVO', '4:CURSO_INVALIDO']);
+
+      const despues = await admin.query<{ total: string }>('SELECT count(*) AS total FROM students WHERE institution_id=$1', [instA]);
+      assert.equal(despues.rows[0]?.total, antes.rows[0]?.total);
+      await api.enviar('POST', '/importaciones/estudiantes/confirmar', 422, {
+        token: dece.token,
+        headers: { 'Idempotency-Key': randomUUID() },
+        body: { formato: 'XLSX', contenidoBase64: xlsx.toString('base64') },
+      });
+      await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 403, {
+        token: docente.token,
+        body: { formato: 'XLSX', contenidoBase64: xlsx.toString('base64') },
+      });
+    });
+
+    await t.test('C2 | confirmacion y reintento de lote valido aislan la institucion y no duplican', async () => {
+      const claveLote = randomUUID();
+      const wb = new ExcelJS.Workbook();
+      const hoja = wb.addWorksheet('Estudiantes');
+      hoja.addRow(['claveExterna', 'alias', 'edad', 'cursoNombre']);
+      hoja.addRow(['OH43-OK-1', 'Rio Azul', 5, 'Ingreso v1']);
+      hoja.addRow(['OH43-OK-2', 'Mar Claro', 10, 'Ingreso v1']);
+      const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
+      const body = { formato: 'XLSX', contenidoBase64: xlsx.toString('base64') };
+
+      const primero = z.object({
+        importId: z.uuidv4(), reintento: z.boolean(), aceptados: z.int(), yaRegistrados: z.int(),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/confirmar', 201, {
+        token: dece.token, headers: { 'Idempotency-Key': claveLote }, body,
+      }));
+      assert.equal(primero.reintento, false);
+      assert.equal(primero.aceptados, 2);
+
+      const reintento = z.object({
+        importId: z.uuidv4(), reintento: z.boolean(), aceptados: z.int(), yaRegistrados: z.int(),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/confirmar', 201, {
+        token: dece.token, headers: { 'Idempotency-Key': claveLote }, body,
+      }));
+      assert.equal(reintento.importId, primero.importId);
+      assert.equal(reintento.reintento, true);
+      assert.equal(reintento.aceptados, 0);
+      assert.equal(reintento.yaRegistrados, 2);
+
+      await api.enviar('POST', '/importaciones/estudiantes/confirmar', 409, {
+        token: dece.token,
+        headers: { 'Idempotency-Key': claveLote },
+        body: { formato: 'CSV', contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre\nX,Otro,5,Ingreso v1\n').toString('base64') },
+      });
+      await api.enviar('POST', '/importaciones/estudiantes/confirmar', 409, {
+        token: dece.token,
+        headers: { 'Idempotency-Key': randomUUID() },
+        body,
+      });
+
+      const conteoA = await admin.query<{ total: string }>(
+        "SELECT count(*) AS total FROM imported_students_map WHERE institution_id=$1 AND external_key IN ('OH43-OK-1','OH43-OK-2')",
+        [instA],
+      );
+      const conteoB = await admin.query<{ total: string }>(
+        "SELECT count(*) AS total FROM imported_students_map WHERE institution_id=$1",
+        [instB],
+      );
+      assert.equal(conteoA.rows[0]?.total, '2');
+      assert.equal(conteoB.rows[0]?.total, '0');
+    });
+
+    await t.test('C3 | documento privado se descarga via proxy en A, bloquea audio y niega acceso desde B', async () => {
+      // PDF > 150 KiB confirma que el limite ampliado solo aplica a rutas de archivos.
+      const pdfGrande = Buffer.concat([Buffer.from('%PDF-1.4\n', 'ascii'), Buffer.alloc(160 * 1024, 0x20)]);
+      const subida = z.object({
+        documento: z.strictObject({
+          id: z.uuidv4(),
+          studentId: z.uuidv4().nullable(),
+          contentType: z.literal('application/pdf'),
+          sizeBytes: z.int(),
+          sha256: z.string(),
+          createdAt: z.string(),
+        }),
+      }).parse(await api.enviar('POST', '/documentos', 201, {
+        token: dece.token,
+        body: { contentType: 'application/pdf', contenidoBase64: pdfGrande.toString('base64') },
+      }));
+      assert.ok(firmasMinio.length > 0 && firmasMinio.every(f => f.startsWith('AWS4-HMAC-SHA256 ')));
+      assert.equal(subida.documento.sizeBytes, pdfGrande.length);
+      assert.equal('objectKey' in subida.documento, false);
+      assert.equal('url' in subida.documento, false);
+
+      // Psicologo de la misma institucion lista y descarga exactamente los mismos bytes.
+      const listadoA = z.object({ documentos: z.array(z.object({ id: z.uuidv4() })) }).parse(
+        await api.enviar('GET', '/documentos', 200, { token: psiA.token }),
+      );
+      assert.ok(listadoA.documentos.some(d => d.id === subida.documento.id));
+
+      const resDescargaA = await fetch(await app.getUrl() + `/api/v1/documentos/${subida.documento.id}/contenido`, {
+        headers: { Authorization: 'Bearer ' + psiA.token },
+      });
+      assert.equal(resDescargaA.status, 200);
+      assert.equal(resDescargaA.headers.get('cache-control'), 'no-store');
+      assert.equal(resDescargaA.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(resDescargaA.headers.get('content-disposition') ?? '', /^attachment; filename="/);
+      assert.ok(Buffer.from(await resDescargaA.arrayBuffer()).equals(pdfGrande));
+
+      // DOCENTE y FAMILIA no pueden listar ni descargar documentos privados.
+      await api.enviar('GET', '/documentos', 403, { token: docente.token });
+      await api.enviar('GET', '/documentos/{id}/contenido', 403,
+        { token: familia.token, path: { id: subida.documento.id } });
+
+      // Otra institucion no ve la referencia ni puede descargar el archivo ni obtiene URL publica.
+      const listadoB = z.object({ documentos: z.array(z.unknown()) }).parse(
+        await apiB.enviar('GET', '/documentos', 200, { token: deceB.token }),
+      );
+      assert.equal(listadoB.documentos.length, 0);
+      const denegadoB = await apiB.enviar('GET', '/documentos/{id}/contenido', 404,
+        { token: deceB.token, path: { id: subida.documento.id } });
+      assert.equal(error.parse(denegadoB).message, 'Recurso no disponible.');
+
+      // Audio de crisis y audio disfrazado de PDF se rechazan.
+      const mp3 = Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00audio-sintetico', 'binary');
+      await api.enviar('POST', '/documentos', 400, {
+        token: dece.token,
+        body: { contentType: 'audio/mpeg', contenidoBase64: mp3.toString('base64') },
+      });
+      await api.enviar('POST', '/documentos', 400, {
+        token: dece.token,
+        body: { contentType: 'application/pdf', contenidoBase64: mp3.toString('base64') },
+      });
+    });
+  } finally {
+    await appB.close();
+  }
 });
