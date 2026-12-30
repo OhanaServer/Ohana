@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { DatabaseError } from 'pg';
 import { z } from 'zod';
 import type {
   Adulto,
@@ -240,15 +241,24 @@ export class ImportacionesService {
         };
       }
 
-      for (const fila of evaluacion.validas) {
-        await importaciones.insertarEstudianteImportado({
-          importId: lote.id,
-          claveExterna: fila.claveExterna,
-          alias: fila.alias,
-          edad: fila.edad,
-          courseId: fila.courseId,
-          familiaId: fila.familiaId,
-        });
+      try {
+        for (const fila of evaluacion.validas) {
+          await importaciones.insertarEstudianteImportado({
+            importId: lote.id,
+            claveExterna: fila.claveExterna,
+            alias: fila.alias,
+            edad: fila.edad,
+            courseId: fila.courseId,
+            familiaId: fila.familiaId,
+          });
+        }
+      } catch (error) {
+        // Dos confirmaciones concurrentes con distinta Idempotency-Key y la misma claveExterna
+        // colisionan en UNIQUE (institution_id, external_key); devolvemos 409 en vez de 500.
+        if (error instanceof DatabaseError && error.code === '23505') {
+          throw new ErrorDominio('conflicto');
+        }
+        throw error;
       }
 
       return {

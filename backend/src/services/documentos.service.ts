@@ -1,5 +1,6 @@
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
+import { DatabaseError } from 'pg';
 import {
   TAMANO_MAXIMO_DOCUMENTO,
   tiposDocumentoPermitidos,
@@ -15,6 +16,7 @@ import {
   type Transacciones,
 } from '../ports/output';
 import { Database } from '../repositories/database';
+import { validarZipXlsx } from './zip-validator';
 
 const tiposPermitidos = new Set<string>(tiposDocumentoPermitidos);
 // Patrón plano sin grupos anidados para evitar desbordamiento de pila en V8 con archivos grandes.
@@ -74,12 +76,8 @@ export function validarContenidoDocumento(contenido: Buffer, contentType: TipoDo
     return;
   }
   if (contentType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
-    // Exige contenedor ZIP y entradas mínimas OOXML para rechazar ZIP genéricos disfrazados de XLSX.
-    const esZip = contenido.length >= 4
-      && contenido[0] === 0x50 && contenido[1] === 0x4b && contenido[2] === 0x03 && contenido[3] === 0x04;
-    if (!esZip || !contenido.includes('[Content_Types].xml') || !contenido.includes('xl/')) {
-      throw new ErrorDominio('datos');
-    }
+    // Valida directorio central, límites de descompresión real (anti zip-bomb), macros y multimedia embebida.
+    validarZipXlsx(contenido);
     return;
   }
   // text/csv: UTF-8 válido, sin bytes NUL ni cabeceras binarias de PDF/ZIP.
@@ -123,6 +121,9 @@ export class DocumentosService {
     validarContenidoDocumento(contenido, input.contentType);
     const studentId = input.studentId ?? null;
 
+    // Coherente con RLS (008): PSICOLOGO solo puede subir documentos asociados a un estudiante con consentimiento.
+    if (adulto.rol === 'PSICOLOGO' && !studentId) throw new ErrorDominio('permiso');
+
     // Verifica visibilidad bajo RLS antes de escribir en MinIO para no dejar objetos huérfanos ante 403.
     if (studentId) {
       const visible = await this.db.ejecutar(({ documentos }) => documentos.estudianteVisible(studentId));
@@ -146,7 +147,15 @@ export class DocumentosService {
       }));
     } catch (error) {
       // Compensación: si falla el registro en PostgreSQL, intenta borrar el objeto recién subido en MinIO.
-      await this.storage.eliminar(objectKey).catch(() => undefined);
+      try {
+        await this.storage.eliminar(objectKey);
+      } catch {
+        // Registra solo la clave opaca (sin PII ni errores crudos) para limpieza operativa posterior.
+        console.error({ evento: 'MINIO_OBJETO_HUERFANO', objectKey, resultado: 'LIMPIEZA_FALLIDA' });
+      }
+      if (error instanceof DatabaseError && error.code === '23505') {
+        throw new ErrorDominio('conflicto');
+      }
       throw error;
     }
   }
