@@ -109,7 +109,7 @@ void test('OH-10 G1 | migraciones repetibles, siete tablas, claves compuestas y 
     ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql',
       '006_analisis_local.sql','007_analisis_externo.sql','008_documentos_privados.sql',
       '009_importaciones_escolares.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 2, 2]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -372,7 +372,7 @@ void test('OH-10 G4 | cierre ABC, consentimiento y valoración persisten sin col
   const rutinas = await admin.query(`SELECT proname FROM pg_proc
     WHERE pronamespace=current_schema()::regnamespace AND (provolatile <> 's' OR prokind <> 'f'
       OR prolang <> (SELECT oid FROM pg_language WHERE lanname='sql')
-      OR (prosecdef AND proname <> 'app_psychologist_consent'))`);
+      OR (prosecdef AND proname NOT IN ('app_psychologist_consent', 'app_valid_family_ids')))`);
   assert.deepEqual(rutinas.rows, []);
   const triggers = await admin.query(`SELECT tgname FROM pg_trigger t JOIN pg_class c ON t.tgrelid=c.oid
     WHERE c.relnamespace=current_schema()::regnamespace AND NOT t.tgisinternal`);
@@ -538,15 +538,23 @@ void test('API v1 | dos instituciones en la misma base aíslan cuentas, sesiones
   }
 });
 
-void test('OH-43 RLS | private_documents aísla instituciones, permite DECE/PSICOLOGO y bloquea DOCENTE/FAMILIA', async () => {
+void test('OH-43 RLS | private_documents aísla instituciones, exige consentimiento a PSICOLOGO y bloquea DOCENTE/FAMILIA', async () => {
   const hash = 'b'.repeat(64);
-  const claveA = `inst/${a.id}/${randomUUID().toLowerCase()}`;
+  const claveInstA = `inst/${a.id}/${randomUUID().toLowerCase()}`;
+  const claveEstA = `inst/${a.id}/${randomUUID().toLowerCase()}`;
   const claveB = `inst/${b.id}/${randomUUID().toLowerCase()}`;
-  await sesion(a, a.dece, sql => sql.query(
-    `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
-     VALUES ($1, $2, 'application/pdf', 120, $3, $4)`,
-    [a.estudiante, claveA, hash, a.dece.id],
-  ));
+  await sesion(a, a.dece, async sql => {
+    await sql.query(
+      `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
+       VALUES (NULL, $1, 'application/pdf', 120, $2, $3)`,
+      [claveInstA, hash, a.dece.id],
+    );
+    await sql.query(
+      `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
+       VALUES ($1, $2, 'application/pdf', 120, $3, $4)`,
+      [a.estudiante, claveEstA, hash, a.dece.id],
+    );
+  });
   await sesion(b, b.dece, sql => sql.query(
     `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
      VALUES ($1, $2, 'application/pdf', 120, $3, $4)`,
@@ -565,24 +573,57 @@ void test('OH-43 RLS | private_documents aísla instituciones, permite DECE/PSIC
     [`inst/${a.id}/${randomUUID().toLowerCase()}`, hash, a.dece.id],
   )), { code: '23514' });
 
-  for (const [local, otra, claveLocal] of [[a, b, claveA], [b, a, claveB]] as const) {
-    for (const autorizado of [local.dece, local.externo]) {
-      await sesion(local, autorizado, async sql => {
-        const { rows } = await sql.query<{ object_key: string }>('SELECT object_key FROM private_documents');
-        assert.deepEqual(rows, [{ object_key: claveLocal }]);
-      });
-    }
-    for (const denegado of [local.docente, local.familia, otra.dece, otra.externo]) {
-      await sesion(local, denegado, async sql => {
-        assert.equal((await sql.query('SELECT id FROM private_documents')).rowCount, 0);
-      });
-    }
-    await assert.rejects(sesion(local, local.docente, sql => sql.query(
-      `INSERT INTO private_documents (object_key, content_type, size_bytes, sha256, uploaded_by)
-       VALUES ($1, 'application/pdf', 100, $2, $3)`,
-      [`inst/${local.id}/${randomUUID().toLowerCase()}`, hash, local.docente.id],
-    )), { code: '42501' });
+  // DECE de A ve sus 2 documentos; DECE de B solo el suyo.
+  await sesion(a, a.dece, async sql => {
+    const { rows } = await sql.query<{ object_key: string }>('SELECT object_key FROM private_documents ORDER BY object_key');
+    assert.deepEqual(rows.map(r => r.object_key), [claveEstA, claveInstA].sort());
+  });
+  await sesion(b, b.dece, async sql => {
+    const { rows } = await sql.query<{ object_key: string }>('SELECT object_key FROM private_documents');
+    assert.deepEqual(rows, [{ object_key: claveB }]);
+  });
+
+  // Sin consentimiento, PSICOLOGO no ve ningún documento (ni con student_id NULL ni vinculado) y no puede insertar.
+  for (const denegado of [a.externo, a.docente, a.familia, b.dece, b.externo]) {
+    await sesion(a, denegado, async sql => {
+      assert.equal((await sql.query('SELECT id FROM private_documents')).rowCount, 0);
+    });
   }
+  await assert.rejects(sesion(a, a.externo, sql => sql.query(
+    `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
+     VALUES (NULL, $1, 'application/pdf', 100, $2, $3)`,
+    [`inst/${a.id}/${randomUUID().toLowerCase()}`, hash, a.externo.id],
+  )), { code: '42501' });
+  await assert.rejects(sesion(a, a.externo, sql => sql.query(
+    `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
+     VALUES ($1, $2, 'application/pdf', 100, $3, $4)`,
+    [a.estudiante, `inst/${a.id}/${randomUUID().toLowerCase()}`, hash, a.externo.id],
+  )), { code: '42501' });
+  await assert.rejects(sesion(a, a.docente, sql => sql.query(
+    `INSERT INTO private_documents (object_key, content_type, size_bytes, sha256, uploaded_by)
+     VALUES ($1, 'application/pdf', 100, $2, $3)`,
+    [`inst/${a.id}/${randomUUID().toLowerCase()}`, hash, a.docente.id],
+  )), { code: '42501' });
+
+  // Con consentimiento vigente HISTORIAL v1.1.0, PSICOLOGO ve solo el documento del estudiante autorizado
+  // (no el documento institucional con student_id NULL) y pierde acceso inmediatamente al retirarse.
+  await sesion(a, a.familia, sql => sql.query(
+    `INSERT INTO consentimientos_lopdp (perfil_id, autorizante_id, destinatario_id, finalidad, decision, version)
+     VALUES ($1, $2, $3, 'HISTORIAL', 'ACEPTAR', $4)`,
+    [a.estudiante, a.familia.id, a.externo.id, aviso.version],
+  ));
+  await sesion(a, a.externo, async sql => {
+    const { rows } = await sql.query<{ object_key: string }>('SELECT object_key FROM private_documents');
+    assert.deepEqual(rows, [{ object_key: claveEstA }]);
+  });
+  await sesion(a, a.familia, sql => sql.query(
+    `INSERT INTO consentimientos_lopdp (perfil_id, autorizante_id, destinatario_id, finalidad, decision, version)
+     VALUES ($1, $2, $3, 'HISTORIAL', 'RETIRAR', $4)`,
+    [a.estudiante, a.familia.id, a.externo.id, aviso.version],
+  ));
+  await sesion(a, a.externo, async sql => {
+    assert.equal((await sql.query('SELECT id FROM private_documents')).rowCount, 0);
+  });
   assert.equal((await app.query('SELECT id FROM private_documents')).rowCount, 0);
 });
 
@@ -631,4 +672,17 @@ void test('OH-43 RLS | estudiantes importados con familia_id NULL fallan cerrado
      VALUES ($1, $2, $2, 'REGISTRO_ABC', 'ACEPTAR', $3)`,
     [studentId, a.familia.id, aviso.version],
   )), { code: '42501' });
+
+  // app_valid_family_ids resuelve en una sola consulta solo familias/representantes propios para DECE_INCLUSION.
+  const candidatos = [a.familia.id, a.otraFamilia.id, a.docente.id, b.familia.id, randomUUID()];
+  await sesion(a, a.dece, async sql => {
+    const { rows } = await sql.query<{ id: string }>('SELECT app_valid_family_ids($1::uuid[]) AS id', [candidatos]);
+    assert.deepEqual(rows.map(r => r.id).sort(), [a.familia.id, a.otraFamilia.id].sort());
+  });
+  for (const noDece of [a.docente, a.familia, a.externo, { ...a.docente, rol: 'DECE_INCLUSION' as const }]) {
+    await sesion(a, noDece, async sql => {
+      const { rows } = await sql.query<{ id: string }>('SELECT app_valid_family_ids($1::uuid[]) AS id', [candidatos]);
+      assert.equal(rows.length, 0);
+    });
+  }
 });

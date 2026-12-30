@@ -1073,12 +1073,53 @@ void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resgua
       );
       assert.equal(conteoA.rows[0]?.total, '2');
       assert.equal(conteoB.rows[0]?.total, '0');
+
+      // Dos confirmaciones concurrentes con distinta Idempotency-Key y la misma claveExterna: 201 + 409 (nunca 500).
+      const csvConc = {
+        formato: 'CSV',
+        contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre,familiaId\n'
+          + `OH43-CONC-1,Viento,6,Ingreso v1,${representante.id}\n`, 'utf8').toString('base64'),
+      };
+      const [r1, r2] = await Promise.all([
+        fetch(await app.getUrl() + '/api/v1/importaciones/estudiantes/confirmar', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + dece.token,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': randomUUID(),
+          },
+          body: JSON.stringify(csvConc),
+        }),
+        fetch(await app.getUrl() + '/api/v1/importaciones/estudiantes/confirmar', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + dece.token,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': randomUUID(),
+          },
+          body: JSON.stringify(csvConc),
+        }),
+      ]);
+      assert.deepEqual([r1.status, r2.status].sort((x, y) => x - y), [201, 409]);
+
+      // familiaId ajena (de institucion B) se rechaza en vista previa sin escribir datos.
+      const csvAjena = {
+        formato: 'CSV',
+        contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre,familiaId\n'
+          + `OH43-FAM-B,Eco,6,Ingreso v1,${deceB.id}\n`, 'utf8').toString('base64'),
+      };
+      const vistaAjena = z.object({
+        errores: z.array(z.object({ codigo: z.string() })),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+        token: dece.token, body: csvAjena,
+      }));
+      assert.deepEqual(vistaAjena.errores.map(e => e.codigo), ['FAMILIA_NO_ENCONTRADA']);
     });
 
-    await t.test('C3 | documento privado se descarga via proxy en A, bloquea audio y niega acceso desde B', async () => {
+    await t.test('C3 | documento privado exige consentimiento a PSICOLOGO, bloquea audio y niega acceso desde B', async () => {
       // PDF > 150 KiB confirma que el limite ampliado solo aplica a rutas de archivos.
       const pdfGrande = Buffer.concat([Buffer.from('%PDF-1.4\n', 'ascii'), Buffer.alloc(160 * 1024, 0x20)]);
-      const subida = z.object({
+      const subidaInst = z.object({
         documento: z.strictObject({
           id: z.uuidv4(),
           studentId: z.uuidv4().nullable(),
@@ -1092,17 +1133,50 @@ void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resgua
         body: { contentType: 'application/pdf', contenidoBase64: pdfGrande.toString('base64') },
       }));
       assert.ok(firmasMinio.length > 0 && firmasMinio.every(f => f.startsWith('AWS4-HMAC-SHA256 ')));
-      assert.equal(subida.documento.sizeBytes, pdfGrande.length);
-      assert.equal('objectKey' in subida.documento, false);
-      assert.equal('url' in subida.documento, false);
+      assert.equal(subidaInst.documento.sizeBytes, pdfGrande.length);
+      assert.equal('objectKey' in subidaInst.documento, false);
+      assert.equal('url' in subidaInst.documento, false);
 
-      // Psicologo de la misma institucion lista y descarga exactamente los mismos bytes.
-      const listadoA = z.object({ documentos: z.array(z.object({ id: z.uuidv4() })) }).parse(
+      // Perfil vinculado a representante para validar consentimiento de PSICOLOGO.
+      const estConTitular = await crearPerfil();
+      const subidaEst = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
+        await api.enviar('POST', '/documentos', 201, {
+          token: dece.token,
+          body: { studentId: estConTitular, contentType: 'application/pdf', contenidoBase64: pdfGrande.toString('base64') },
+        }),
+      );
+
+      // Sin consentimiento, PSICOLOGO no ve ni descarga ninguno, y no puede subir sin studentId o sin permiso.
+      const listadoSinPermiso = z.object({ documentos: z.array(z.unknown()) }).parse(
         await api.enviar('GET', '/documentos', 200, { token: psiA.token }),
       );
-      assert.ok(listadoA.documentos.some(d => d.id === subida.documento.id));
+      assert.equal(listadoSinPermiso.documentos.length, 0);
+      await api.enviar('GET', '/documentos/{id}/contenido', 404,
+        { token: psiA.token, path: { id: subidaInst.documento.id } });
+      await api.enviar('GET', '/documentos/{id}/contenido', 404,
+        { token: psiA.token, path: { id: subidaEst.documento.id } });
+      await api.enviar('POST', '/documentos', 403, {
+        token: psiA.token,
+        body: { contentType: 'application/pdf', contenidoBase64: Buffer.from('%PDF-1.4\n', 'ascii').toString('base64') },
+      });
+      await api.enviar('POST', '/documentos', 403, {
+        token: psiA.token,
+        body: {
+          studentId: estConTitular,
+          contentType: 'application/pdf',
+          contenidoBase64: Buffer.from('%PDF-1.4\n', 'ascii').toString('base64'),
+        },
+      });
 
-      const resDescargaA = await fetch(await app.getUrl() + `/api/v1/documentos/${subida.documento.id}/contenido`, {
+      // Con consentimiento vigente HISTORIAL, PSICOLOGO ve y descarga solo el documento de ese estudiante
+      // (no el documento institucional con studentId: null).
+      await decidir(estConTitular, psiA, 'HISTORIAL', 'ACEPTAR');
+      const listadoConPermiso = z.object({ documentos: z.array(z.object({ id: z.uuidv4() })) }).parse(
+        await api.enviar('GET', '/documentos', 200, { token: psiA.token }),
+      );
+      assert.deepEqual(listadoConPermiso.documentos.map(d => d.id), [subidaEst.documento.id]);
+
+      const resDescargaA = await fetch(await app.getUrl() + `/api/v1/documentos/${subidaEst.documento.id}/contenido`, {
         headers: { Authorization: 'Bearer ' + psiA.token },
       });
       assert.equal(resDescargaA.status, 200);
@@ -1111,10 +1185,15 @@ void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resgua
       assert.match(resDescargaA.headers.get('content-disposition') ?? '', /^attachment; filename="/);
       assert.ok(Buffer.from(await resDescargaA.arrayBuffer()).equals(pdfGrande));
 
+      // Al retirar consentimiento, PSICOLOGO pierde acceso inmediatamente con el mismo JWT.
+      await decidir(estConTitular, psiA, 'HISTORIAL', 'RETIRAR');
+      await api.enviar('GET', '/documentos/{id}/contenido', 404,
+        { token: psiA.token, path: { id: subidaEst.documento.id } });
+
       // DOCENTE y FAMILIA no pueden listar ni descargar documentos privados.
       await api.enviar('GET', '/documentos', 403, { token: docente.token });
       await api.enviar('GET', '/documentos/{id}/contenido', 403,
-        { token: familia.token, path: { id: subida.documento.id } });
+        { token: familia.token, path: { id: subidaInst.documento.id } });
 
       // Otra institucion no ve la referencia ni puede descargar el archivo ni obtiene URL publica.
       const listadoB = z.object({ documentos: z.array(z.unknown()) }).parse(
@@ -1122,7 +1201,7 @@ void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resgua
       );
       assert.equal(listadoB.documentos.length, 0);
       const denegadoB = await apiB.enviar('GET', '/documentos/{id}/contenido', 404,
-        { token: deceB.token, path: { id: subida.documento.id } });
+        { token: deceB.token, path: { id: subidaEst.documento.id } });
       assert.equal(error.parse(denegadoB).message, 'Recurso no disponible.');
 
       // Audio de crisis y audio disfrazado de PDF se rechazan.

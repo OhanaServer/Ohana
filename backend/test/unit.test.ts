@@ -16,12 +16,14 @@ import { MotorPedagogicoLocal } from '../src/repositories/motor-pedagogico.local
 import { randomBytes, randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { configurarJwt, JwtStrategy } from '../src/auth/jwt.strategy';
+import { deflateRawSync } from 'node:zlib';
 import ExcelJS from 'exceljs';
 import { ErrorDominio } from '../src/entities/errores';
-import { firmarSolicitudS3, validarClaveOpaca } from '../src/repositories/minio-s3.adapter';
+import { configurarMinio, firmarSolicitudS3, MinioS3Adapter, validarClaveOpaca } from '../src/repositories/minio-s3.adapter';
 import { decodificarBase64Estricto, validarContenidoDocumento } from '../src/services/documentos.service';
 import { leerFilasImportacion, type MapeadorColumnas } from '../src/services/importacion-parser';
 import { evaluarImportacion } from '../src/services/importaciones.service';
+import { validarZipXlsx } from '../src/services/zip-validator';
 
 const base: Recurso[] = ['A', 'B'].map(tecnica => ({ tecnica, guia: '', video: '' }));
 const perfil = { id: randomUUID(), familiaId: randomUUID(), alias: 'Sol', edad: 5 };
@@ -556,4 +558,148 @@ void test('OH-43 | parser CSV/XLSX, mapeador desacoplado y evaluacion sin escrit
   assert.deepEqual(filasXlsx, [{
     fila: 2, claveExterna: 'ESC-9', alias: 'Cielo', edadTexto: '9', cursoNombre: '3ro EGB', familiaIdTexto: '',
   }]);
+});
+
+function construirZipPrueba(
+  entradas: Array<{ nombre: string; datos: Buffer; metodo?: 0 | 8; tamanoFalso?: number }>,
+): Buffer {
+  const locales: Buffer[] = [];
+  const centrales: Buffer[] = [];
+  let offset = 0;
+
+  for (const entrada of entradas) {
+    const nombreBuf = Buffer.from(entrada.nombre, 'utf8');
+    const metodo = entrada.metodo ?? 8;
+    const cuerpo = metodo === 8 ? deflateRawSync(entrada.datos) : entrada.datos;
+    const tamanoDeclarado = entrada.tamanoFalso ?? entrada.datos.length;
+
+    const lfh = Buffer.alloc(30 + nombreBuf.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0, 6);
+    lfh.writeUInt16LE(metodo, 8);
+    lfh.writeUInt32LE(cuerpo.length, 18);
+    lfh.writeUInt32LE(tamanoDeclarado, 22);
+    lfh.writeUInt16LE(nombreBuf.length, 26);
+    nombreBuf.copy(lfh, 30);
+
+    const cdh = Buffer.alloc(46 + nombreBuf.length);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(0, 8);
+    cdh.writeUInt16LE(metodo, 10);
+    cdh.writeUInt32LE(cuerpo.length, 20);
+    cdh.writeUInt32LE(tamanoDeclarado, 24);
+    cdh.writeUInt16LE(nombreBuf.length, 28);
+    cdh.writeUInt32LE(offset, 42);
+    nombreBuf.copy(cdh, 46);
+
+    locales.push(lfh, cuerpo);
+    centrales.push(cdh);
+    offset += lfh.length + cuerpo.length;
+  }
+
+  const cdBuf = Buffer.concat(centrales);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entradas.length, 8);
+  eocd.writeUInt16LE(entradas.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locales, cdBuf, eocd]);
+}
+
+void test('OH-43 | validador ZIP bloquea zip bombs reales, cabeceras falsas, traversal, macros y audio embebido', () => {
+  const xmlMin = Buffer.from('<ok/>', 'utf8');
+  const valido = construirZipPrueba([
+    { nombre: '[Content_Types].xml', datos: xmlMin },
+    { nombre: 'xl/workbook.xml', datos: xmlMin },
+  ]);
+  assert.doesNotThrow(() => validarZipXlsx(valido));
+
+  // Zip bomb: 16 MiB de ceros comprimidos en pocos KiB (excede el tope por entrada de 15 MiB).
+  const bomba = construirZipPrueba([
+    { nombre: '[Content_Types].xml', datos: xmlMin },
+    { nombre: 'xl/workbook.xml', datos: Buffer.alloc(16 * 1024 * 1024, 0) },
+  ]);
+  assert.throws(() => validarZipXlsx(bomba), { motivo: 'datos' });
+
+  // Cabecera falsificada: declara 5 bytes pero infla 200 KiB.
+  const falsa = construirZipPrueba([
+    { nombre: '[Content_Types].xml', datos: xmlMin },
+    { nombre: 'xl/workbook.xml', datos: Buffer.alloc(200 * 1024, 0x41), tamanoFalso: 5 },
+  ]);
+  assert.throws(() => validarZipXlsx(falsa), { motivo: 'datos' });
+
+  // Razón de compresión anómala (>100:1) con entrada >100 KiB.
+  const ratioAlto = construirZipPrueba([
+    { nombre: '[Content_Types].xml', datos: xmlMin },
+    { nombre: 'xl/workbook.xml', datos: Buffer.alloc(512 * 1024, 0) },
+  ]);
+  assert.throws(() => validarZipXlsx(ratioAlto), { motivo: 'datos' });
+
+  // Falta xl/workbook.xml, contiene traversal, macro o audio embebido.
+  for (const zipInvalido of [
+    construirZipPrueba([{ nombre: '[Content_Types].xml', datos: xmlMin }, { nombre: 'otro.xml', datos: xmlMin }]),
+    construirZipPrueba([
+      { nombre: '[Content_Types].xml', datos: xmlMin },
+      { nombre: 'xl/workbook.xml', datos: xmlMin },
+      { nombre: '../escape.xml', datos: xmlMin },
+    ]),
+    construirZipPrueba([
+      { nombre: '[Content_Types].xml', datos: xmlMin },
+      { nombre: 'xl/workbook.xml', datos: xmlMin },
+      { nombre: 'xl/vbaProject.bin', datos: xmlMin },
+    ]),
+    construirZipPrueba([
+      { nombre: '[Content_Types].xml', datos: xmlMin },
+      { nombre: 'xl/workbook.xml', datos: xmlMin },
+      { nombre: 'xl/media/grabacion.mp3', datos: xmlMin },
+    ]),
+  ]) {
+    assert.throws(() => validarZipXlsx(zipInvalido), { motivo: 'datos' });
+  }
+});
+
+void test('OH-43 | MinioS3Adapter exige credenciales dedicadas y acota tamano al descargar', async () => {
+  const sinDedicadas = configurarMinio({
+    MINIO_ROOT_USER: 'admin',
+    MINIO_ROOT_PASSWORD: 'admin-password',
+  });
+  assert.equal(sinDedicadas.accessKey, '');
+  assert.equal(sinDedicadas.secretKey, '');
+
+  const exceso = Buffer.alloc(5 * 1024 * 1024 + 10, 0x20);
+  let modo: 'content-length' | 'chunked' = 'content-length';
+  const srv = createServer((_req, res) => {
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/pdf');
+    if (modo === 'content-length') {
+      res.setHeader('Content-Length', String(exceso.length));
+      res.end(exceso);
+    } else {
+      res.write(exceso.subarray(0, 3 * 1024 * 1024));
+      res.end(exceso.subarray(3 * 1024 * 1024));
+    }
+  });
+  srv.listen(0, '127.0.0.1');
+  await once(srv, 'listening');
+  try {
+    const addr = srv.address();
+    assert.ok(addr && typeof addr !== 'string');
+    const adapter = new MinioS3Adapter({
+      endpoint: '127.0.0.1', port: addr.port, useSsl: false,
+      accessKey: 'app-key', secretKey: 'app-secret',
+      bucket: 'ohana-private-docs', region: 'us-east-1', timeoutMs: 5000, sseS3: false,
+    });
+    const clave = `inst/${randomUUID().toLowerCase()}/${randomUUID().toLowerCase()}`;
+    modo = 'content-length';
+    await assert.rejects(adapter.leer(clave), { motivo: 'indisponible' });
+    modo = 'chunked';
+    await assert.rejects(adapter.leer(clave), { motivo: 'indisponible' });
+  } finally {
+    srv.close();
+    await once(srv, 'close');
+  }
 });
