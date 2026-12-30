@@ -27,12 +27,40 @@ export async function consultarMotor(motor: MotorAnalisisIAPort, categoria: Cate
   }
 }
 
-// Clasificación local de vocabulario de aula. No se envían preguntas ni pautas al proveedor.
-export function temaDeAula(texto: string): Categoria | undefined {
-  const limpio = texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  if (/\b(ruidos?|sonidos?|ambiente|espacio|oidos|volumen)\b/.test(limpio)) return 'AMBIENTE';
-  if (/\b(cambios?|cambiar|transicion(es)?|rutina|anticipar)\b/.test(limpio)) return 'TRANSICIONES';
-  if (/\b(espera[rs]?|tiempos?|turnos?|pausa)\b/.test(limpio)) return 'TIEMPOS';
+// Las intenciones del chat no amplían las categorías permitidas para análisis externo.
+type TemaAula = Categoria | 'MALESTAR' | 'PAUSA';
+
+function normalizar(texto: string) {
+  return texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
+}
+
+export function temaDeAula(texto: string): TemaAula | undefined {
+  const limpio = normalizar(texto);
+  if (/\b(llor(?:a|ar|ando|an|e|o)|llanto|frustr(?:a|acion|ado|ada|arse|an)|bloque(?:o|a|arse|ado|ada|an))\b/.test(limpio)) {
+    return 'MALESTAR';
+  }
+  if (/\b(ruidos?|ruidos[oa]s?|sonidos?|ambiente|oidos|volumen|sobrecarga auditiva|sensibilidad auditiva|bullicio)\b/.test(limpio)) {
+    return 'AMBIENTE';
+  }
+  if (/\b(cambi(?:os?|ar|amos|an|a|ando)|transicion(?:es)?|rutinas?|anticipar)\b/.test(limpio)
+    || /\b(pasar|pasamos|pasa|ir) (de .+ )?a (otra|la siguiente) (tarea|actividad|clase)\b/.test(limpio)) {
+    return 'TRANSICIONES';
+  }
+  if (/\b(pausas?|espacio|descans(?:os?|ar)|respiro|tomarse un momento)\b/.test(limpio)) return 'PAUSA';
+  if (/\b(espera(?:r|s|ndo|mos|n)?|tiempos?|turnos?|fila|cola)\b/.test(limpio)) return 'TIEMPOS';
+}
+
+async function responderAula(tema: TemaAula | undefined, local: MotorPedagogicoLocal) {
+  switch (tema) {
+    case 'MALESTAR':
+      return 'Ante el llanto, la frustración o el bloqueo, haz una pausa. Ofrece ayuda con pocas palabras y deja tiempo para responder.';
+    case 'PAUSA':
+      return 'Ofrece una pausa o un espacio tranquilo. Deja que el estudiante elija y acuerden una señal para retomar la actividad.';
+    case undefined:
+      return '¿Puedes precisar qué sucede en el aula y qué apoyo necesita el estudiante en ese momento?';
+    default:
+      return sugerencia(await consultarMotor(local, tema));
+  }
 }
 
 @Injectable()
@@ -52,11 +80,16 @@ export class AnalisisService {
   }
 
   async chat(adulto: Adulto, id: string, consulta: string) {
-    // Contexto reconstruido por petición. INTERVENCION no permite analizar el historial del niño.
-    const pautas = await this.perfiles.pautas(adulto, id);
-    const tema = temaDeAula(consulta) ?? pautas.map(p => temaDeAula(p.pauta)).find(t => t !== undefined);
-    const respuesta = tema ? sugerencia(await consultarMotor(this.local, tema))
-      : '¿Quieres consultar sobre ruido, cambios de actividad o tiempos de espera?';
+    const tema = await this.perfiles.conDocente(adulto, id, async repo => {
+      const directo = temaDeAula(consulta);
+      // Solo una petición explícita de pauta permite consultar las pautas autorizadas de este perfil.
+      const pidePauta = /^(?:que|cual) (?:es la )?pauta(?: de aula)?(?: puedo (?:usar|probar|aplicar))?$/.test(normalizar(consulta));
+      if (directo || !pidePauta) return directo;
+      const pautas = await repo.pautas(id);
+      const temas = new Set(pautas.map(p => temaDeAula(p.pauta)).filter(t => t !== undefined));
+      return temas.size === 1 ? [...temas][0] : undefined;
+    });
+    const respuesta = await responderAula(tema, this.local);
     return this.perfiles.conDocente(adulto, id, () => Promise.resolve({
       student_id: id, respuesta, requiereValidacionHumana: true,
     }));

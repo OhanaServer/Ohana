@@ -11,7 +11,7 @@ const despues = new Map<string, ABC['consecuencia']>([
   ['pausa', 'PAUSA'], ['menos ruido', 'MENOS_RUIDO'], ['acompañamiento', 'ACOMPANAMIENTO'], ['otra', 'OTRA'],
 ]);
 
-// El proceso solo puede devolver una selección ABC completa o null. No sale texto reconocido.
+// El modo de crisis solo devuelve una selección ABC completa o null.
 const comandos = new Map<string, ABC>();
 for (const [a, antecedente] of antes) {
   for (const [b, conducta] of durante) {
@@ -21,14 +21,16 @@ for (const [a, antecedente] of antes) {
   }
 }
 
-function reconocer(audio: Buffer) {
+function reconocer(audio: Buffer, libre: boolean) {
   const lib = load(process.env.VOSK_LIBRARY!);
   lib.func('void vosk_set_log_level(int)')(-1);
   const modelo: unknown = lib.func('void *vosk_model_new(const char *)')(process.env.VOSK_MODEL);
   if (!modelo) throw new Error();
   try {
-    const crear = lib.func('void *vosk_recognizer_new_grm(void *, float, const char *)');
-    const motor: unknown = crear(modelo, vozPcm.hz, JSON.stringify([...comandos.keys(), '[unk]']));
+    const motor: unknown = libre
+      ? lib.func('void *vosk_recognizer_new(void *, float)')(modelo, vozPcm.hz)
+      : lib.func('void *vosk_recognizer_new_grm(void *, float, const char *)')(
+        modelo, vozPcm.hz, JSON.stringify([...comandos.keys(), '[unk]']));
     if (!motor) throw new Error();
     try {
       const aceptar = lib.func('int vosk_recognizer_accept_waveform(void *, const void *, int)');
@@ -37,7 +39,7 @@ function reconocer(audio: Buffer) {
       if (typeof json !== 'string') throw new Error();
       const datos: unknown = JSON.parse(json);
       if (datos && typeof datos === 'object' && 'text' in datos && typeof datos.text === 'string') {
-        return comandos.get(datos.text) ?? null;
+        return libre ? { texto: datos.text } : comandos.get(datos.text) ?? null;
       }
       return null;
     } finally {
@@ -66,7 +68,7 @@ function ejecutar() {
   });
   process.stdin.once('end', () => {
     try {
-      process.stdout.write(JSON.stringify(reconocer(pcm.subarray(0, longitud))));
+      process.stdout.write(JSON.stringify(reconocer(pcm.subarray(0, longitud), process.argv[2] === 'libre')));
     } catch {
       process.exitCode = 1;
     } finally {

@@ -69,10 +69,11 @@ export class ErroresHttp implements ExceptionFilter {
     const traceId = randomUUID();
     if (status === 500) console.error({ code, traceId, exceptionName: tipoInterno(error) });
     if (esPostVoz(req)) {
-      // Detener la lectura ahora y dejar salir el error HTTP antes de cerrar el socket.
+      // Connection: close hace que Node finalice el socket al enviar la respuesta.
+      // Destruirlo en res.finish puede truncar el JSON con ECONNRESET en Windows.
       req.pause();
       if (!res.headersSent) res.setHeader('Connection', 'close');
-      res.once('finish', () => req.destroy());
+      req.socket.once('finish', () => req.destroy());
     }
     if (res.headersSent) return res.end();
     res.statusCode = status;

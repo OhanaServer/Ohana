@@ -1,16 +1,21 @@
 import { createRequire } from 'node:module';
 
+let configurado = false;
+
 // Solo para comprobar el adaptador real con el modelo local. Nunca se usa el micrófono.
-export function vozSintetica() {
+export function vozSintetica(texto = 'ruido llanto pausa') {
   const cargar = createRequire(__filename);
   const sintetizador = cargar('mespeak') as {
     loadConfig(config: unknown): void;
     loadVoice(voz: unknown): void;
     speak(texto: string, opciones: { rawdata: 'buffer'; speed: number }): ArrayBuffer;
   };
-  sintetizador.loadConfig(cargar('mespeak/src/mespeak_config.json'));
-  sintetizador.loadVoice(cargar('mespeak/voices/es.json'));
-  const wav = Buffer.from(sintetizador.speak('ruido llanto pausa', { rawdata: 'buffer', speed: 135 }));
+  if (!configurado) {
+    sintetizador.loadConfig(cargar('mespeak/src/mespeak_config.json'));
+    sintetizador.loadVoice(cargar('mespeak/voices/es.json'));
+    configurado = true;
+  }
+  const wav = Buffer.from(sintetizador.speak(texto, { rawdata: 'buffer', speed: 135 }));
   try {
     const hz = wav.readUInt32LE(24);
     const pcm = Buffer.alloc(2 * Math.floor((wav.length - 44) / 2 * 16000 / hz));

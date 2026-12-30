@@ -5,7 +5,9 @@ import { PassThrough, Readable } from 'node:stream';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
-import { analisis, chat, cierre, diac, nuevoPerfil, seleccion, tresToques, valoracion } from '../src/dtos/requests';
+import {
+  analisis, chat, cierre, consultaVoz, diac, nuevoPerfil, observacion, seleccion, tresToques, validacionDiac, valoracion,
+} from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
 import { aviso, avisoAnalisis, avisoAnalisisExterno, permite, permiteAnalisis } from '../src/services/perfiles.service';
@@ -485,6 +487,68 @@ void test('OH-40 G1 | exceder el límite de PCM pausa la lectura, borra los troz
   assert.ok(limite.every(b => b === 0) && exceso.every(b => b === 0));
   for (const evento of ['data', 'end', 'error']) assert.equal(flujo.listenerCount(evento), 0);
   flujo.destroy();
+});
+
+void test('OH-41 y OH-42 | el modo libre solo acepta texto revisable y limpia el audio incluso ante salida inválida', async t => {
+  assert.deepEqual(consultaVoz.parse({}), {});
+  assert.deepEqual(consultaVoz.parse({ modo: 'libre' }), { modo: 'libre' });
+  assert.ok(!consultaVoz.safeParse({ modo: 'libre', guardar: true }).success);
+  const salidas = [
+    t.mock.method(fs, 'writeFile'), t.mock.method(fs, 'writeFileSync'), t.mock.method(fs, 'createWriteStream'),
+    t.mock.method(fsp, 'writeFile'), t.mock.method(globalThis, 'fetch'), t.mock.method(console, 'log'),
+  ];
+  const dictar = async (resultado: unknown, valido = false) => {
+    const fuente = new PassThrough();
+    const parte = Buffer.alloc(1600, 42);
+    const capturas: Buffer[] = [];
+    const reconocer = (pcm: Buffer, _cancelacion: AbortSignal, modo?: 'libre') => {
+      assert.equal(modo, 'libre');
+      capturas.push(pcm);
+      return Promise.resolve(resultado);
+    };
+    const lectura = procesarVoz(fuente, { reconocer }, new AbortController().signal, 1000, 'libre');
+    fuente.end(parte);
+    if (valido) assert.deepEqual(await lectura, { texto: 'Levantó la mano.' });
+    else await assert.rejects(lectura, { motivo: 'riesgo' });
+    assert.equal(capturas.length, 1);
+    for (const bloque of [parte, ...capturas]) assert.ok(bloque.every(b => b === 0));
+    for (const evento of ['data', 'end', 'error']) assert.equal(fuente.listenerCount(evento), 0);
+  };
+  await dictar({ texto: ' Levantó la mano. ' }, true);
+  for (const invalido of [abcVoz, null, { texto: '  ' }, { texto: 'x'.repeat(2001) }, { texto: 'a\0b' },
+    { texto: 'Reservado', audio: 'PCM' }]) await dictar(invalido);
+  for (const salida of salidas) assert.equal(salida.mock.callCount(), 0);
+});
+
+void test('OH-42 | intenciones de aula y consultas que requieren aclaración', () => {
+  for (const [tema, ejemplos] of Object.entries({
+    MALESTAR: ['¿Qué hago si llora?', 'se frustra', 'llora en clase', 'bloqueo', 'frustración'],
+    TRANSICIONES: ['cuando cambiamos de actividad', 'cambio de clase', 'pasar a otra tarea'],
+    AMBIENTE: ['sobrecarga auditiva', 'mucho ruido', 'se cubre los oídos'],
+    TIEMPOS: ['esperar en fila', 'turnos'],
+    PAUSA: ['necesita una pausa', 'pide espacio', 'descansar'],
+  })) {
+    for (const pregunta of ejemplos) assert.equal(temaDeAula(pregunta), tema, pregunta);
+  }
+  assert.equal(temaDeAula('¿Cómo le enseño a sumar?'), undefined);
+});
+
+void test('OH-19 y OH-42 | la observación y la aprobación exigen texto acotado y rechazan metadatos de servidor', () => {
+  const campos = { objetivo: 'Participar', estrategia: 'Mostrar', evaluacion: 'Observar', apoyo: 'Pausa' };
+  const ficha = { expedienteId: randomUUID(), grado: 1, aprobado: true, campos };
+  assert.deepEqual(validacionDiac.parse(ficha), ficha);
+  assert.deepEqual(observacion.parse({ texto: ' Pidió ayuda. ' }), { texto: 'Pidió ayuda.' });
+  assert.ok(observacion.safeParse({ texto: 'a'.repeat(2000) }).success);
+  for (const texto of [' ', 'a'.repeat(2001), 'a\0b']) {
+    assert.ok(!observacion.safeParse({ texto }).success);
+    assert.ok(!validacionDiac.safeParse({ ...ficha, campos: { ...campos, objetivo: texto } }).success);
+  }
+  for (const extra of [{ autorId: randomUUID() }, { ninoId: perfil.id }, { institution_id: randomUUID() }]) {
+    assert.ok(!observacion.safeParse({ texto: 'Pausa', ...extra }).success);
+  }
+  for (const extra of [{ aprobado: false }, { estado: 'VALIDADO_DECE' }, { version: 1 }, { campos: { ...campos, notas: 'x' } }]) {
+    assert.ok(!validacionDiac.safeParse({ ...ficha, ...extra }).success);
+  }
 });
 
 void test('OH-40 G2 | el chat no admite contexto, identificadores ni historial del cliente', () => {

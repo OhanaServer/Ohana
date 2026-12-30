@@ -60,6 +60,16 @@ export type Decision = Omit<Consentimiento, 'momento' | 'autorizanteId' | 'final
 export type DecisionAnalisis = Pick<Decision, 'destinatarioId' | 'decision' | 'version'>;
 export type Categoria = 'AMBIENTE' | 'TRANSICIONES' | 'TIEMPOS';
 export type Grado = 1 | 2 | 3;
+export interface Observacion { id: string; ninoId: string; autorId: string; texto: string; fecha: Date }
+export interface CamposDiac { objetivo: string; estrategia: string; evaluacion: string; apoyo: string }
+export interface DiacValidado {
+  expedienteId: string;
+  grado: Grado;
+  campos: CamposDiac;
+  estado: 'VALIDADO_DECE';
+  version: number;
+  validadoEn: Date;
+}
 export interface ReporteBasico { total: number; si: number; parcial: number; no: number; sinValoracion: number }
 export type Seleccion = ABC & Pick<Episodio, 'perfilId'>;
 export type Paginacion = { limite: number; desde: number };

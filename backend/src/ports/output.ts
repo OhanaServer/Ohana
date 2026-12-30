@@ -1,6 +1,6 @@
 import type {
   ABC, Adulto, Categoria, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Curso, Docente,
-  Efectividad, Episodio, Estudiante, Pauta, Perfil, Recurso, ReporteBasico, Rol,
+  CamposDiac, DiacValidado, Efectividad, Episodio, Estudiante, Grado, Observacion, Pauta, Perfil, Recurso, ReporteBasico, Rol,
 } from '../entities/domain';
 
 export const IDENTIDAD = Symbol('IdentidadRepository');
@@ -11,7 +11,7 @@ export const MOTOR_ANALISIS = Symbol('MotorAnalisisIAPort');
 export const VOZ_LOCAL = Symbol('VozLocalPort');
 
 export interface VozLocalPort {
-  reconocer(pcm: Buffer, cancelacion: AbortSignal): Promise<unknown>;
+  reconocer(pcm: Buffer, cancelacion: AbortSignal, modo?: 'libre'): Promise<unknown>;
 }
 
 export interface MotorAnalisisIAPort {
@@ -33,6 +33,10 @@ export interface IdentidadRepository {
 }
 
 export interface PerfilesRepository {
+  crearObservacion(id: string, texto: string): Promise<Observacion>;
+  observaciones(id: string, limite: number, desde: number): Promise<Observacion[]>;
+  expedientes(id: string): Promise<{ expedienteId: string }[]>;
+  validarDiac(id: string, expedienteId: string, grado: Grado, campos: CamposDiac): Promise<DiacValidado>;
   tieneExpediente(id: string, expedienteId: string): Promise<boolean>;
   pautas(id: string): Promise<Pauta[]>;
   listar(familia: string): Promise<(Perfil & Pick<Consentimiento, 'version' | 'decision'>)[]>;

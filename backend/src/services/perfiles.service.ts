@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorDominio } from '../entities/errores';
 import type {
-  Adulto, CambioPerfil, Consentimiento, Decision, DecisionAnalisis, Finalidad, FinalidadAnalisis, NuevoPerfil, Perfil,
+  Adulto, CambioPerfil, Consentimiento, Decision, DecisionAnalisis, DiacValidado, Finalidad, FinalidadAnalisis,
+  NuevoPerfil, Paginacion, Perfil,
 } from '../entities/domain';
 import { TRANSACCIONES, type CrisisRepository, type PerfilesRepository, type Transacciones } from '../ports/output';
 
@@ -223,6 +224,44 @@ export class PerfilesService {
     return this.db.ejecutar(async ({ perfiles }) => {
       if (!(await this.permisos(perfiles, adulto, id)).intervencion) throw new ErrorDominio('permiso');
       return fn(perfiles);
+    });
+  }
+
+  private conDece<T>(adulto: Adulto, id: string, fn: (repo: PerfilesRepository) => Promise<T>) {
+    if (adulto.rol !== 'DECE_INCLUSION') throw new ErrorDominio('permiso');
+    return this.db.ejecutar(async ({ perfiles }) => {
+      if (!(await this.permisos(perfiles, adulto, id)).historial) throw new ErrorDominio('permiso');
+      return fn(perfiles);
+    });
+  }
+
+  conAccesoAula<T>(adulto: Adulto, id: string, fn: (repo: PerfilesRepository) => Promise<T>) {
+    return adulto.rol === 'DOCENTE' ? this.conDocente(adulto, id, fn) : this.conDece(adulto, id, fn);
+  }
+
+  crearObservacion(adulto: Adulto, id: string, texto: string) {
+    return this.conAccesoAula(adulto, id, repo => repo.crearObservacion(id, texto));
+  }
+
+  observaciones(adulto: Adulto, id: string, { limite, desde }: Paginacion) {
+    return this.conAccesoAula(adulto, id, repo => repo.observaciones(id, limite, desde));
+  }
+
+  expedientes(adulto: Adulto, id: string) {
+    return this.conDece(adulto, id, repo => repo.expedientes(id));
+  }
+
+  validarDiac(adulto: Adulto, id: string, datos: Pick<DiacValidado, 'expedienteId' | 'grado' | 'campos'>) {
+    if (adulto.rol !== 'DECE_INCLUSION') throw new ErrorDominio('permiso');
+    // Serializar la versión por perfil y revisar los permisos dentro de la misma transacción.
+    return this.db.ejecutar(async ({ perfiles }) => {
+      const perfil = await perfiles.bloquear(id);
+      if (!perfil) throw new ErrorDominio('permiso');
+      const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
+      if (!permiteAnalisis(adulto, perfil, ultimas, 'ANALISIS_LOCAL')
+        && !permiteAnalisis(adulto, perfil, ultimas, 'ANALISIS_EXTERNO_IA')) throw new ErrorDominio('permiso');
+      if (!(await perfiles.tieneExpediente(id, datos.expedienteId))) throw new ErrorDominio('ausente');
+      return perfiles.validarDiac(id, datos.expedienteId, datos.grado, datos.campos);
     });
   }
 

@@ -83,7 +83,9 @@ function ejemplos(op: Operacion) {
   for (const cuerpo of cuerpos) {
     const json = cuerpo?.content?.['application/json'];
     if (!json) continue;
-    assert.equal(json.schema.additionalProperties, false, op.operationId);
+    // Una respuesta con variantes (ABC o dictado) debe cerrar cada objeto por separado.
+    const variantes = json.schema.oneOf === undefined ? [json.schema] : z.array(esquema).min(2).parse(json.schema.oneOf);
+    for (const variante of variantes) assert.equal(variante.additionalProperties, false, op.operationId);
     validar(json.schema, json.example, op.operationId);
   }
 }
@@ -132,6 +134,10 @@ export class ClienteContrato {
     const body = datos.pcm ?? datos.raw ?? JSON.stringify(datos.body);
     if (body !== undefined) headers.set('Content-Type', datos.pcm ? 'audio/pcm' : 'application/json');
     if (estado < 400) {
+      for (const nombre of Object.keys(datos.query ?? {})) {
+        assert.ok(op.parameters.some(p => p.in === 'query' && p.name === nombre),
+          'Parámetro de consulta sin documentar: ' + op.operationId + ' ' + nombre);
+      }
       for (const p of op.parameters) {
         const valor = p.in === 'header' ? headers.get(p.name) : datos[p.in]?.[p.name];
         if (valor != null || p.required) validar(p.schema, valor, p.name);
