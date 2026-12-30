@@ -11,6 +11,8 @@ const migraciones = [
   { archivo: '005_cierre.sql', revision: 1 },
   { archivo: '006_analisis_local.sql', revision: 1 },
   { archivo: '007_analisis_externo.sql', revision: 1 },
+  { archivo: '008_documentos_privados.sql', revision: 1 },
+  { archivo: '009_importaciones_escolares.sql', revision: 1 },
 ];
 
 async function otorgarAcceso(client: PoolClient, rol: string) {
@@ -31,6 +33,7 @@ async function otorgarAcceso(client: PoolClient, rol: string) {
     GRANT SELECT, INSERT, UPDATE (alias, edad) ON students TO ${app.nombre};
     GRANT SELECT, INSERT, UPDATE (efectividad, valorada_en, cerrado_en) ON registros_crisis_abc TO ${app.nombre};
     GRANT SELECT, INSERT, UPDATE, DELETE ON clinical_records, classroom_guidelines TO ${app.nombre};
+    GRANT SELECT, INSERT ON private_documents, student_imports, imported_students_map TO ${app.nombre};
   `);
 }
 
