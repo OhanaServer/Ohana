@@ -48,14 +48,13 @@ log_json() {
   local status="$2"
   local message="$3"
   local extra="${4:-{}}"
-  jq -cn \
+  printf '%s' "$extra" | jq -c \
     --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg level "$level" \
     --arg status "$status" \
     --arg msg "$message" \
     --arg archive "$ARCHIVE_NAME" \
-    --argjson extra "$extra" \
-    '{timestamp:$ts, level:$level, status:$status, message:$msg, archive:$archive} + $extra'
+    '{timestamp:$ts, level:$level, status:$status, message:$msg, archive:$archive} + .'
 }
 
 # Verificar que la clave de cifrado exista fuera del repo y tenga permisos restrictivos

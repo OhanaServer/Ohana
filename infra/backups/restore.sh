@@ -45,13 +45,12 @@ log_json() {
   local status="$2"
   local message="$3"
   local extra="${4:-{}}"
-  jq -cn \
+  printf '%s' "$extra" | jq -c \
     --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg level "$level" \
     --arg status "$status" \
     --arg msg "$message" \
-    --argjson extra "$extra" \
-    '{timestamp:$ts, level:$level, status:$status, message:$msg} + $extra'
+    '{timestamp:$ts, level:$level, status:$status, message:$msg} + .'
 }
 
 if [[ ! -s "$BACKUP_KEY_FILE" ]]; then
