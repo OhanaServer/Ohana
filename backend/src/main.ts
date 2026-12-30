@@ -3,14 +3,81 @@ import { NestFactory } from '@nestjs/core';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AppModule } from './app.module';
 
+// Mantiene 100 KiB en rutas estándar (p. ej. /crisis y /analisis) y amplía solo en rutas de carga
+// de documentos/importaciones para alojar hasta 5 MiB binarios codificados en base64 (~6,67 MiB + JSON).
+const LIMITE_JSON_ESTANDAR = 100 * 1024;
+const LIMITE_JSON_ARCHIVOS = 7 * 1024 * 1024;
+const RUTAS_ARCHIVOS_RE = /^\/api\/v1\/(?:documentos|importaciones\/estudiantes\/(?:vista-previa|confirmar))\/?(?:\?|$)/i;
+
+// Conserva el campo `type` que espera ErroresHttp para responder 413/400 sin exponer detalles internos.
+class ErrorCuerpo extends Error {
+  constructor(readonly type: 'entity.too.large' | 'entity.parse.failed') {
+    super(type);
+  }
+}
+
+type SolicitudJson = IncomingMessage & { body?: unknown };
+
+// Lector JSON propio sin depender de paquetes transitivos (body-parser/express) al usar bodyParser: false.
+function lectorJson(req: SolicitudJson, _res: ServerResponse, next: (err?: unknown) => void) {
+  const metodo = req.method ?? '';
+  if (metodo !== 'POST' && metodo !== 'PUT' && metodo !== 'PATCH') return next();
+  const contentType = req.headers['content-type'] ?? '';
+  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return next();
+
+  const limite = RUTAS_ARCHIVOS_RE.test(req.url ?? '') ? LIMITE_JSON_ARCHIVOS : LIMITE_JSON_ESTANDAR;
+  // Corte temprano por cabecera para evitar reservar memoria ante cuerpos evidentemente excesivos.
+  const contentLength = req.headers['content-length'];
+  if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > limite) {
+    return next(new ErrorCuerpo('entity.too.large'));
+  }
+
+  let total = 0;
+  let finalizado = false;
+  const trozos: Buffer[] = [];
+  // Garantiza que next() se invoque una sola vez aunque lleguen más chunks o un error tardío.
+  const terminar = (err?: unknown) => {
+    if (finalizado) return;
+    finalizado = true;
+    next(err);
+  };
+
+  req.on('data', (chunk: Buffer) => {
+    if (finalizado) return;
+    total += chunk.length;
+    if (total > limite) {
+      terminar(new ErrorCuerpo('entity.too.large'));
+      // Descarta el resto del stream sin acumularlo para que Node cierre la petición limpiamente.
+      req.resume();
+      return;
+    }
+    trozos.push(chunk);
+  });
+  req.on('error', () => terminar(new ErrorCuerpo('entity.parse.failed')));
+  req.on('end', () => {
+    if (finalizado) return;
+    if (total === 0) {
+      req.body = {};
+      return terminar();
+    }
+    try {
+      req.body = JSON.parse(Buffer.concat(trozos, total).toString('utf8')) as unknown;
+      terminar();
+    } catch {
+      terminar(new ErrorCuerpo('entity.parse.failed'));
+    }
+  });
+}
+
 export async function iniciar(port: number) {
-  const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
+  const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false, bodyParser: false });
   app.setGlobalPrefix('api/v1');
   app.use((_req: IncomingMessage, res: ServerResponse, next: () => void) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
   });
+  app.use(lectorJson);
   app.enableShutdownHooks();
   await app.listen(port, '127.0.0.1');
   return app;

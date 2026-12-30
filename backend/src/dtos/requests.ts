@@ -1,5 +1,14 @@
 import { z } from 'zod';
-import { antecedentes, conductas, consecuencias, decisiones, finalidades, valoraciones } from '../entities/domain';
+import {
+  antecedentes,
+  conductas,
+  consecuencias,
+  decisiones,
+  finalidades,
+  tiposDocumentoPermitidos,
+  tiposImportacion,
+  valoraciones,
+} from '../entities/domain';
 
 export const uuid = z.uuidv4().toLowerCase();
 const credenciales = {
@@ -25,6 +34,17 @@ export const permisoAnalisis = consentimiento.pick({ destinatarioId: true, decis
 export const analisis = z.strictObject({ ambito: z.enum(['AULA', 'GENERAL']) });
 export const sinParametros = z.strictObject({});
 export const consultaEstudiantes = z.strictObject({ cursoId: uuid.optional() });
+export const consultaDocumentos = z.strictObject({ studentId: uuid.optional() });
+export const subirDocumento = z.strictObject({
+  studentId: uuid.optional(),
+  contentType: z.enum(tiposDocumentoPermitidos),
+  contenidoBase64: z.string().min(1).max(7_000_000),
+});
+export const importacionEstudiantes = z.strictObject({
+  formato: z.enum(tiposImportacion),
+  contenidoBase64: z.string().min(1).max(7_000_000),
+});
+export const claveImportacion = z.string().trim().min(8).max(128).regex(/^[\w.:-]+$/);
 export const seleccion = z.strictObject({
   perfilId: uuid,
   antecedente: z.enum(antecedentes),

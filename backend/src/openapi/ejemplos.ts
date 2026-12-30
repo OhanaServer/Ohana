@@ -49,3 +49,40 @@ export const episodio = {
 export const sinValoracion = {
   ...episodio, efectividad: null, valoradaEn: null, cerradoEn: '2026-01-10T10:08:00.000Z',
 };
+export const documentoId = '00000000-0000-4000-8000-000000000009';
+export const documentoPrivado = {
+  id: documentoId,
+  studentId: perfilId,
+  contentType: 'application/pdf',
+  sizeBytes: 12,
+  sha256: 'a'.repeat(64),
+  createdAt: '2026-01-10T11:00:00.000Z',
+};
+export const subirDocumento = {
+  studentId: perfilId,
+  contentType: 'application/pdf',
+  contenidoBase64: 'JVBERi0xLjQK',
+};
+export const importacionCsv = {
+  formato: 'CSV',
+  contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre\nEST-001,Sol,5,Inicial 2\n', 'utf8').toString('base64'),
+};
+export const vistaPreviaImportacion = {
+  totalFilas: 2,
+  validas: 1,
+  invalidas: 1,
+  duplicadasEnArchivo: 0,
+  yaRegistradas: 0,
+  errores: [{
+    fila: 3,
+    campo: 'cursoNombre',
+    codigo: 'CURSO_INVALIDO',
+    mensaje: 'El curso o grado no existe en la institución.',
+  }],
+};
+export const resultadoImportacion = {
+  importId: '00000000-0000-4000-8000-000000000010',
+  reintento: false,
+  aceptados: 1,
+  yaRegistrados: 0,
+};
