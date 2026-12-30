@@ -11,7 +11,7 @@ const migraciones = [
   { archivo: '005_cierre.sql', revision: 1 },
   { archivo: '006_analisis_local.sql', revision: 1 },
   { archivo: '007_analisis_externo.sql', revision: 1 },
-  { archivo: '008_documentos_privados.sql', revision: 2 },
+  { archivo: '008_documentos_privados.sql', revision: 3 },
   { archivo: '009_importaciones_escolares.sql', revision: 2 },
 ];
 

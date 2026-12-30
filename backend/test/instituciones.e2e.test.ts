@@ -109,7 +109,7 @@ void test('OH-10 G1 | migraciones repetibles, siete tablas, claves compuestas y 
     ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql',
       '006_analisis_local.sql','007_analisis_externo.sql','008_documentos_privados.sql',
       '009_importaciones_escolares.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 2, 2]);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 3, 2]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -604,6 +604,16 @@ void test('OH-43 RLS | private_documents aísla instituciones, exige consentimie
      VALUES ($1, 'application/pdf', 100, $2, $3)`,
     [`inst/${a.id}/${randomUUID().toLowerCase()}`, hash, a.docente.id],
   )), { code: '42501' });
+
+  // Solo INTERVENCION no habilita acceso a documentos privados (se exige HISTORIAL).
+  await sesion(a, a.familia, sql => sql.query(
+    `INSERT INTO consentimientos_lopdp (perfil_id, autorizante_id, destinatario_id, finalidad, decision, version)
+     VALUES ($1, $2, $3, 'INTERVENCION', 'ACEPTAR', $4)`,
+    [a.estudiante, a.familia.id, a.externo.id, aviso.version],
+  ));
+  await sesion(a, a.externo, async sql => {
+    assert.equal((await sql.query('SELECT id FROM private_documents')).rowCount, 0);
+  });
 
   // Con consentimiento vigente HISTORIAL v1.1.0, PSICOLOGO ve solo el documento del estudiante autorizado
   // (no el documento institucional con student_id NULL) y pierde acceso inmediatamente al retirarse.

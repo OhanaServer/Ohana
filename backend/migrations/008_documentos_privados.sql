@@ -32,7 +32,7 @@ DROP POLICY IF EXISTS private_documents_read ON private_documents;
 DROP POLICY IF EXISTS private_documents_insert ON private_documents;
 
 -- DECE_INCLUSION accede a documentos de su institución. PSICOLOGO solo accede a documentos vinculados
--- a un estudiante visible vía RLS en `students` (lo cual exige consentimiento vigente en app_psychologist_consent).
+-- a un estudiante con consentimiento vigente específico de HISTORIAL (no basta solo INTERVENCION).
 -- Ninguna otra institución, docente ni familia puede leer ni registrar documentos privados.
 CREATE POLICY private_documents_read ON private_documents FOR SELECT
   USING (institution_id = app_institution_id() AND app_is_member() AND (
@@ -41,6 +41,7 @@ CREATE POLICY private_documents_read ON private_documents FOR SELECT
       SELECT 1 FROM students s
       WHERE s.institution_id = private_documents.institution_id
         AND s.id = private_documents.student_id
+        AND app_psychologist_consent(s.id, s.familia_id, 'HISTORIAL')
     ))
   ));
 
@@ -51,5 +52,6 @@ CREATE POLICY private_documents_insert ON private_documents FOR INSERT
       SELECT 1 FROM students s
       WHERE s.institution_id = private_documents.institution_id
         AND s.id = private_documents.student_id
+        AND app_psychologist_consent(s.id, s.familia_id, 'HISTORIAL')
     ))
   ));
