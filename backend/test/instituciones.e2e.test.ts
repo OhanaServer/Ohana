@@ -19,7 +19,8 @@ claveDePrueba();
 
 const tablas = ['institutions', 'courses', 'students', 'users', 'teacher_assignments',
   'clinical_records', 'classroom_guidelines'];
-const protegidas = [...tablas, 'registros_crisis_abc', 'sesiones', 'consentimientos_lopdp'];
+const protegidas = [...tablas, 'registros_crisis_abc', 'sesiones', 'consentimientos_lopdp',
+  'observaciones_aula', 'diac_validaciones'];
 
 function institucion() {
   return {
@@ -101,13 +102,13 @@ after(async () => {
   await db?.stop();
 });
 
-void test('OH-10 G1 | migraciones repetibles, siete tablas, claves compuestas y asignaciones N:M únicas', async () => {
+void test('OH-10 G1 | migraciones repetibles, RLS, claves compuestas y asignaciones N:M únicas', async () => {
   const registro = await admin.query<{ archivo: string; revision: number }>(
     'SELECT archivo,revision FROM migraciones ORDER BY archivo');
   assert.deepEqual(registro.rows.map(r => r.archivo),
     ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql',
-      '006_analisis_local.sql','007_analisis_externo.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1]);
+      '006_analisis_local.sql','007_analisis_externo.sql','008_aula_diac.sql']);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 1]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -432,6 +433,94 @@ void test('OH-13 RLS | solo el autor con permiso vigente puede cerrar y el retir
   await decidir(familia, 'ACEPTAR');
   assert.deepEqual(await conteos(docente), []);
   assert.deepEqual(await conteos(familia), [{ tecnica: 'CIRCULO', efectividad: 'SI', cantidad: 2 }]);
+});
+
+void test('OH-42 RLS | observaciones solo con asignación, institución y permisos vigentes', async () => {
+  const i = institucion();
+  await sembrar(i);
+  const crear = (actor: ActorInstitucional, id = i.estudiante) =>
+    sesion(i, actor, sql => new PgPerfiles(sql).crearObservacion(id, 'Apoyo visual de prueba'));
+  const listar = (actor: ActorInstitucional) =>
+    sesion(i, actor, sql => new PgPerfiles(sql).observaciones(i.estudiante, 10, 0));
+  const docente = await crear(i.docente);
+  assert.equal(docente.autorId, i.docente.id);
+  assert.equal(docente.ninoId, i.estudiante);
+  assert.deepEqual(await listar(i.dece), [docente]);
+  const inclusion = await crear(i.dece);
+  assert.equal(inclusion.autorId, i.dece.id);
+  assert.equal((await listar(i.docente)).length, 2);
+  assert.deepEqual(await sesion(i, i.docente, sql => new PgPerfiles(sql).expedientes(i.estudiante)), []);
+  for (const actor of [i.sinCurso, i.familia, i.externo, a.dece, { ...i.docente, rol: 'DECE_INCLUSION' as const }]) {
+    assert.deepEqual(await listar(actor), []);
+    await assert.rejects(crear(actor), { code: '42501' });
+  }
+  await assert.rejects(crear(i.docente, i.otroEstudiante), { code: '42501' });
+  await assert.rejects(crear(i.dece, a.estudiante), { code: '42501' });
+  await assert.rejects(sesion(i, i.docente, sql => sql.query(
+    "INSERT INTO observaciones_aula (nino_id,autor_id,texto) VALUES ($1,$2,'Prueba')",
+    [i.estudiante, i.dece.id])), { code: '42501' });
+  await assert.rejects(admin.query(
+    "INSERT INTO observaciones_aula (institution_id,nino_id,autor_id,texto) VALUES ($1,$2,$3,'Prueba')",
+    [i.id, a.estudiante, i.dece.id]), { code: '23503' });
+  for (const actor of [i.docente, i.dece]) {
+    await sesion(i, i.familia, sql => new PgPerfiles(sql).guardarConsentimiento({
+      perfilId: i.estudiante, autorizanteId: i.familia.id, destinatarioId: actor.id,
+      finalidad: actor.rol === 'DOCENTE' ? 'INTERVENCION' : 'HISTORIAL', decision: 'RETIRAR', version: aviso.version,
+    }));
+    assert.deepEqual(await listar(actor), []);
+    await assert.rejects(crear(actor), { code: '42501' });
+  }
+});
+
+void test('OH-19 RLS | DIAC vinculado al expediente, versiones concurrentes y retiro del permiso', async () => {
+  const i = institucion();
+  await sembrar(i);
+  const [expediente] = await sesion(i, i.dece, sql => new PgPerfiles(sql).expedientes(i.estudiante));
+  assert.ok(expediente);
+  assert.deepEqual(Object.keys(expediente), ['expedienteId']);
+  const { expedienteId } = expediente;
+  const campos = { objetivo: 'Participar', estrategia: 'Modelar', evaluacion: 'Observar', apoyo: 'Pictograma' };
+  const validar = (actor: ActorInstitucional, ficha = expedienteId, pool = app) =>
+    conContexto(pool, { institucion: i.id, actor }, async sql => {
+      const repo = new PgPerfiles(sql);
+      await repo.bloquear(i.estudiante);
+      return repo.validarDiac(i.estudiante, ficha, 2, campos);
+    });
+  const permitir = (decision: 'ACEPTAR' | 'RETIRAR') => sesion(i, i.familia, sql =>
+    new PgPerfiles(sql).guardarConsentimiento({
+      perfilId: i.estudiante, autorizanteId: i.familia.id, destinatarioId: i.dece.id,
+      finalidad: 'ANALISIS_LOCAL', decision, version: '1.0.0',
+    }));
+  await assert.rejects(validar(i.dece), { code: '42501' });
+  await permitir('ACEPTAR');
+  const pool = new Pool({ connectionString: db.appUrl, max: 2 });
+  try {
+    const resultados = await Promise.all([validar(i.dece, expedienteId, pool), validar(i.dece, expedienteId, pool)]);
+    assert.deepEqual(resultados.map(r => r.version).sort(), [1, 2]);
+    for (const r of resultados) {
+      assert.equal(r.estado, 'VALIDADO_DECE');
+      assert.equal(r.expedienteId, expedienteId);
+      assert.ok(r.validadoEn instanceof Date);
+      assert.deepEqual(r.campos, campos);
+    }
+  } finally {
+    await pool.end();
+  }
+  const crearFicha = async (id: string) => (await admin.query<{ id: string }>(
+    "INSERT INTO clinical_records (institution_id,student_id,notes) VALUES ($1,$2,'Reservado') RETURNING id",
+    [i.id, id])).rows[0]!.id;
+  assert.equal((await validar(i.dece, await crearFicha(i.estudiante))).version, 1);
+  await assert.rejects(validar(i.dece, await crearFicha(i.otroEstudiante)), { code: '23503' });
+  const leer = (actor: ActorInstitucional) => sesion(i, actor, sql => sql.query('SELECT 1 FROM diac_validaciones'));
+  for (const actor of [i.docente, i.familia, i.externo, a.dece]) {
+    assert.equal((await leer(actor)).rowCount, 0);
+    await assert.rejects(validar(actor), { code: '42501' });
+  }
+  await assert.rejects(sesion(i, i.dece, sql => sql.query('DELETE FROM diac_validaciones')), { code: '42501' });
+  await permitir('RETIRAR');
+  assert.equal((await leer(i.dece)).rowCount, 0);
+  await assert.rejects(validar(i.dece), { code: '42501' });
+  assert.equal((await admin.query('SELECT 1 FROM diac_validaciones WHERE nino_id=$1', [i.estudiante])).rowCount, 3);
 });
 
 void test('Actualización desde OH-2 | conserva UUID, titular, decisión y episodio previo', async () => {

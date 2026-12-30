@@ -57,6 +57,28 @@ const borrador = z.strictObject({
     tema: z.enum(['LOEI','DIAC','NEE','SALUD_MENTAL']), fuente: z.string(), url: z.url(), revision: z.string(),
   })).length(4),
 });
+const resultadoDiac = borrador.extend({
+  expedienteId: dto.uuid,
+  grado: dto.diac.shape.grado, editable: z.literal(true), aprobado: z.literal(false), respaldoLocal: z.boolean(),
+  campos: dto.validacionDiac.shape.campos,
+});
+const validado = dto.validacionDiac.omit({ aprobado: true }).extend({
+  estado: z.literal('VALIDADO_DECE'), version: z.int().positive(), validadoEn: fecha,
+});
+const observacion = dto.observacion.extend({ id: dto.uuid, ninoId: dto.uuid, autorId: dto.uuid, fecha });
+const resultadoVoz = z.xor([
+  z.strictObject({
+    student_id: dto.uuid, abc: dto.seleccion.omit({ perfilId: true }),
+    requiereValidacionHumana: z.literal(true), registrado: z.literal(false),
+  }).meta({ description: 'Sin parámetro de modo. Selección ABC para revisar.', examples: [ej.voz] }),
+  z.strictObject({
+    student_id: dto.uuid, texto: dto.textoAula, editable: z.literal(true), registrado: z.literal(false),
+  }).meta({ description: 'Solo con modo=libre. Revisar el texto antes de guardarlo.', examples: [ej.vozLibre] }),
+]);
+const cuerpoVoz = {
+  description: 'Dictado del adulto. PCM firmado de 16 bits little-endian, mono, 16000 Hz, de 2 a 256000 bytes pares (8 s), sin contenedor ni base64. Ejemplo ABC «ruido llanto pausa».',
+  content: { 'audio/pcm': { schema: { type: 'string', format: 'binary' } } },
+};
 
 function schema(tipo: z.ZodType) {
   const json = z.toJSONSchema(tipo, { io: 'input' });
@@ -89,7 +111,7 @@ function erroresDe(...estados: EstadoError[]) {
 }
 
 type Opciones = {
-  publico?: boolean; body?: ReturnType<typeof json>; status?: number;
+  publico?: boolean; body?: ReturnType<typeof json> | typeof cuerpoVoz; status?: number;
   parametros?: ReturnType<typeof parametro>[]; errores?: EstadoError[];
 };
 
@@ -127,6 +149,47 @@ export const documento = {
     responses: fallos,
   },
   paths: {
+    '/ninos/{id}/voz': { post: operacion('procesarVozDocente',
+      'ABC por defecto para DOCENTE con INTERVENCION. Con modo=libre admite también DECE_INCLUSION con HISTORIAL. Audio en RAM y texto sin guardar.',
+      json(resultadoVoz, ej.voz), {
+        parametros: [id, parametro('modo', 'query', dto.consultaVoz.shape.modo.unwrap(), 'libre')],
+        body: cuerpoVoz, errores: [422, 503],
+      }) },
+    '/ninos/{id}/observaciones': {
+      post: operacion('registrarObservacionAula',
+        'Guardar texto revisado. DOCENTE asignado con INTERVENCION o DECE_INCLUSION con HISTORIAL. Autor, institución y fecha se determinan en el servidor.',
+        json(observacion, ej.observacion), {
+          parametros: [id], body: json(dto.observacion, { texto: ej.observacion.texto }), status: 201,
+        }),
+      get: operacion('listarObservacionesAula',
+        'DOCENTE asignado con INTERVENCION o DECE_INCLUSION con HISTORIAL. Más recientes primero. Por defecto limite=25 y desde=0.',
+        json(z.strictObject({ observaciones: z.array(observacion) }), { observaciones: [ej.observacion] }),
+        { parametros: [id, parametro('limite', 'query', dto.pagina.shape.limite.unwrap(), '25'),
+          parametro('desde', 'query', dto.pagina.shape.desde.unwrap(), '0')] }),
+    },
+    '/ninos/{id}/expedientes': { get: operacion('listarExpedientes',
+      'DECE_INCLUSION con HISTORIAL. Identificadores para el DIAC del estudiante, sin notas clínicas. Una lista vacía indica que aún no hay expediente.',
+      json(z.strictObject({ expedientes: z.array(z.strictObject({ expedienteId: dto.uuid })) }),
+        { expedientes: [{ expedienteId: ej.expedienteId }] }), { parametros: [id] }) },
+    '/ninos/{id}/chat': { post: operacion('consultarChatPedagogico',
+      'DOCENTE con INTERVENCION. Apoyo local para llanto, frustración, bloqueo, ruido, transiciones, turnos o pausas. Ante una intención desconocida pide aclaración. Sin memoria entre solicitudes.',
+      json(z.strictObject({ student_id: dto.uuid, respuesta: z.string().min(1), requiereValidacionHumana: z.literal(true) }),
+        { student_id: ej.perfilId, respuesta: ej.borrador.sugerencias[0], requiereValidacionHumana: true }),
+      { parametros: [id], body: json(dto.chat, { consulta: '¿Qué puedo probar si hay ruido?' }), errores: [502, 503] }) },
+    '/ninos/{id}/diac': { post: operacion('prepararDiac',
+      'DECE_INCLUSION con HISTORIAL y permiso del motor. Usa expedienteId de GET /ninos/{id}/expedientes y verifica mayoría ABC. Solo ante fallo externo hay respaldo con ANALISIS_LOCAL vigente. Editar antes de validar.',
+      json(resultadoDiac, ej.diac), { parametros: [id], body: json(dto.diac, { expedienteId: ej.expedienteId, grado: 2 }),
+        errores: [404, 422, 502, 503] }) },
+    '/ninos/{id}/diac/validar': { post: operacion('validarDiac',
+      'Solo DECE_INCLUSION con HISTORIAL y permiso de análisis vigente. Confirmación humana explícita. Cada envío crea una versión nueva del expediente y conserva las anteriores.',
+      json(validado, ej.diacValidado),
+      { parametros: [id], body: json(dto.validacionDiac, ej.validacionDiac), status: 201, errores: [404] }) },
+    '/ninos/{id}/crisis/tres-toques': { put: operacion('cerrarTresToques',
+      'Registrar y cerrar una vez con INTERVENCION, sin voz ni IA. Reusar la clave del intento incluso tras POST /crisis. Cambios en ABC o cierre producen 409.',
+      json(z.strictObject({ episodio: episodio.extend({ cerradoEn: fecha }), aviso: avisos }),
+        { episodio: ej.sinValoracion, aviso }),
+      { parametros: [id, parametro('Idempotency-Key', 'header', dto.uuid, ej.claveReenvio, true)],
+        body: json(dto.tresToques, { ...ej.voz.abc, efectividad: null }), errores: [404, 409] }) },
     '/ninos/{id}/consentimiento-analisis': {
       get: operacion('consultarPermisoAnalisis', 'El titular consulta el aviso y las decisiones de análisis local.',
         json(z.strictObject({ aviso: avisoLocal, decisiones: z.array(constanciaLocal) }),

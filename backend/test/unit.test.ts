@@ -1,14 +1,21 @@
 import { test } from 'node:test';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import { PassThrough, Readable } from 'node:stream';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
-import { analisis, cierre, nuevoPerfil, seleccion, valoracion } from '../src/dtos/requests';
+import {
+  analisis, chat, cierre, consultaVoz, diac, nuevoPerfil, observacion, seleccion, tresToques, validacionDiac, valoracion,
+} from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
 import { aviso, avisoAnalisis, avisoAnalisisExterno, permite, permiteAnalisis } from '../src/services/perfiles.service';
 import { anonimizar } from '../src/services/anonimizacion';
-import { prepararBorrador } from '../src/services/borrador';
-import { consultarMotor } from '../src/services/analisis.service';
+import { prepararBorrador, prepararDiac } from '../src/services/borrador';
+import { consultarMotor, temaDeAula } from '../src/services/analisis.service';
+import { procesarVoz } from '../src/services/voz.service';
+import { VozLocal } from '../src/repositories/voz.local';
 import {
   configurarGemini, GeminiApiAdapter, parsearTimeoutGemini, proveedorIA,
 } from '../src/repositories/gemini-api.adapter';
@@ -423,5 +430,156 @@ void test('OH-12 G3 | la última decisión prevalece y una versión anterior no 
   assert.ok(permite(psicologo, perfil, 'HISTORIAL', [historial, anterior]));
   for (const decision of ['RETIRAR', 'RECHAZAR'] as const) {
     assert.ok(!permite(psicologo, perfil, 'HISTORIAL', [{ ...historial, decision }, historial, anterior]));
+  }
+});
+
+const abcVoz = { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
+
+void test('OH-40 G1 | RAM a cero ante éxito, error, cancelación y plazo, sin escrituras ni transporte externo', async t => {
+  const salidas = [
+    t.mock.method(fs, 'writeFile'), t.mock.method(fs, 'writeFileSync'), t.mock.method(fs, 'createWriteStream'),
+    t.mock.method(fs, 'appendFile'), t.mock.method(fs, 'appendFileSync'), t.mock.method(fsp, 'writeFile'),
+    t.mock.method(fsp, 'appendFile'), t.mock.method(globalThis, 'fetch'),
+    t.mock.method(console, 'info'), t.mock.method(console, 'error'), t.mock.method(console, 'log'),
+  ];
+  for (const caso of ['éxito', 'fallo', 'cancelar', 'timeout']) {
+    const control = new AbortController();
+    const partes = [Buffer.alloc(1024, 37), Buffer.alloc(4096, 42)];
+    const vistas: Buffer[] = [];
+    const reconocer = (pcm: Buffer) => {
+      vistas.push(pcm);
+      assert.equal(pcm[0], 37);
+      assert.equal(pcm.at(-1), 42);
+      if (caso === 'éxito') return Promise.resolve(abcVoz);
+      if (caso === 'fallo') throw new Error('No propagar datos');
+      if (caso === 'cancelar') {
+        control.abort();
+        assert.ok(pcm.every(b => b === 0));
+      }
+      return new Promise<never>(() => undefined);
+    };
+    const resultado = procesarVoz(Readable.from(partes), { reconocer }, control.signal, 50);
+    if (caso === 'éxito') assert.deepEqual(await resultado, abcVoz);
+    else await assert.rejects(resultado, { motivo: 'indisponible' });
+    assert.equal(vistas.length, 1);
+    for (const bloque of [...partes, ...vistas]) assert.ok(bloque.every(b => b === 0));
+  }
+  const flujo = new PassThrough();
+  const parte = Buffer.alloc(500, 87);
+  const interrumpido = procesarVoz(flujo, new VozLocal(), new AbortController().signal, 10);
+  flujo.write(parte);
+  await assert.rejects(interrumpido, { motivo: 'indisponible' });
+  for (const evento of ['data', 'end', 'error']) assert.equal(flujo.listenerCount(evento), 0);
+  flujo.end();
+  assert.ok(parte.every(b => b === 0));
+  for (const salida of salidas) assert.equal(salida.mock.callCount(), 0);
+});
+
+void test('OH-40 G1 | exceder el límite de PCM pausa la lectura, borra los trozos y retira listeners', async () => {
+  const flujo = new PassThrough();
+  const limite = Buffer.alloc(256000, 42);
+  const exceso = Buffer.alloc(1, 37);
+  const resultado = procesarVoz(flujo, new VozLocal(), new AbortController().signal);
+  flujo.write(limite);
+  flujo.write(exceso);
+  await assert.rejects(resultado, { motivo: 'exceso' });
+  assert.ok(flujo.isPaused());
+  assert.ok(limite.every(b => b === 0) && exceso.every(b => b === 0));
+  for (const evento of ['data', 'end', 'error']) assert.equal(flujo.listenerCount(evento), 0);
+  flujo.destroy();
+});
+
+void test('OH-41 y OH-42 | el modo libre solo acepta texto revisable y limpia el audio incluso ante salida inválida', async t => {
+  assert.deepEqual(consultaVoz.parse({}), {});
+  assert.deepEqual(consultaVoz.parse({ modo: 'libre' }), { modo: 'libre' });
+  assert.ok(!consultaVoz.safeParse({ modo: 'libre', guardar: true }).success);
+  const salidas = [
+    t.mock.method(fs, 'writeFile'), t.mock.method(fs, 'writeFileSync'), t.mock.method(fs, 'createWriteStream'),
+    t.mock.method(fsp, 'writeFile'), t.mock.method(globalThis, 'fetch'), t.mock.method(console, 'log'),
+  ];
+  const dictar = async (resultado: unknown, valido = false) => {
+    const fuente = new PassThrough();
+    const parte = Buffer.alloc(1600, 42);
+    const capturas: Buffer[] = [];
+    const reconocer = (pcm: Buffer, _cancelacion: AbortSignal, modo?: 'libre') => {
+      assert.equal(modo, 'libre');
+      capturas.push(pcm);
+      return Promise.resolve(resultado);
+    };
+    const lectura = procesarVoz(fuente, { reconocer }, new AbortController().signal, 1000, 'libre');
+    fuente.end(parte);
+    if (valido) assert.deepEqual(await lectura, { texto: 'Levantó la mano.' });
+    else await assert.rejects(lectura, { motivo: 'riesgo' });
+    assert.equal(capturas.length, 1);
+    for (const bloque of [parte, ...capturas]) assert.ok(bloque.every(b => b === 0));
+    for (const evento of ['data', 'end', 'error']) assert.equal(fuente.listenerCount(evento), 0);
+  };
+  await dictar({ texto: ' Levantó la mano. ' }, true);
+  for (const invalido of [abcVoz, null, { texto: '  ' }, { texto: 'x'.repeat(2001) }, { texto: 'a\0b' },
+    { texto: 'Reservado', audio: 'PCM' }]) await dictar(invalido);
+  for (const salida of salidas) assert.equal(salida.mock.callCount(), 0);
+});
+
+void test('OH-42 | intenciones de aula y consultas que requieren aclaración', () => {
+  for (const [tema, ejemplos] of Object.entries({
+    MALESTAR: ['¿Qué hago si llora?', 'se frustra', 'llora en clase', 'bloqueo', 'frustración'],
+    TRANSICIONES: ['cuando cambiamos de actividad', 'cambio de clase', 'pasar a otra tarea'],
+    AMBIENTE: ['sobrecarga auditiva', 'mucho ruido', 'se cubre los oídos'],
+    TIEMPOS: ['esperar en fila', 'turnos'],
+    PAUSA: ['necesita una pausa', 'pide espacio', 'descansar'],
+  })) {
+    for (const pregunta of ejemplos) assert.equal(temaDeAula(pregunta), tema, pregunta);
+  }
+  assert.equal(temaDeAula('¿Cómo le enseño a sumar?'), undefined);
+});
+
+void test('OH-19 y OH-42 | la observación y la aprobación exigen texto acotado y rechazan metadatos de servidor', () => {
+  const campos = { objetivo: 'Participar', estrategia: 'Mostrar', evaluacion: 'Observar', apoyo: 'Pausa' };
+  const ficha = { expedienteId: randomUUID(), grado: 1, aprobado: true, campos };
+  assert.deepEqual(validacionDiac.parse(ficha), ficha);
+  assert.deepEqual(observacion.parse({ texto: ' Pidió ayuda. ' }), { texto: 'Pidió ayuda.' });
+  assert.ok(observacion.safeParse({ texto: 'a'.repeat(2000) }).success);
+  for (const texto of [' ', 'a'.repeat(2001), 'a\0b']) {
+    assert.ok(!observacion.safeParse({ texto }).success);
+    assert.ok(!validacionDiac.safeParse({ ...ficha, campos: { ...campos, objetivo: texto } }).success);
+  }
+  for (const extra of [{ autorId: randomUUID() }, { ninoId: perfil.id }, { institution_id: randomUUID() }]) {
+    assert.ok(!observacion.safeParse({ texto: 'Pausa', ...extra }).success);
+  }
+  for (const extra of [{ aprobado: false }, { estado: 'VALIDADO_DECE' }, { version: 1 }, { campos: { ...campos, notas: 'x' } }]) {
+    assert.ok(!validacionDiac.safeParse({ ...ficha, ...extra }).success);
+  }
+});
+
+void test('OH-40 G2 | el chat no admite contexto, identificadores ni historial del cliente', () => {
+  const consulta = '¿Cómo anticipar una transición?';
+  assert.equal(temaDeAula(consulta), 'TRANSICIONES');
+  assert.equal(temaDeAula('¿Y el turno?'), 'TIEMPOS');
+  assert.equal(temaDeAula('¿Qué hago?'), undefined);
+  for (const extra of [{ student_id: randomUUID() }, { historial: [] }, { contexto: consulta }, { rol: 'DOCENTE' }]) {
+    assert.ok(!chat.safeParse({ consulta, ...extra }).success);
+  }
+  for (const texto of ['   ', 'x'.repeat(501)]) assert.ok(!chat.safeParse({ consulta: texto }).success);
+});
+
+void test('OH-40 G3 | el DTO limita grado y la edición de un DIAC nunca aprueba el siguiente', () => {
+  const expedienteId = randomUUID();
+  const base = prepararBorrador('TIEMPOS', 'AULA', { ajuste: 'TURNO_VISIBLE' });
+  for (const grado of [1, 2, 3] as const) {
+    assert.ok(diac.safeParse({ grado, expedienteId }).success);
+    const actual = prepararDiac(grado, base, false);
+    actual.campos.apoyo = 'Cambio en el cliente';
+    const siguiente = prepararDiac(grado, base, true);
+    assert.notEqual(siguiente.campos.apoyo, actual.campos.apoyo);
+    assert.equal(siguiente.aprobado, false);
+    assert.equal(siguiente.requiereValidacionHumana, true);
+  }
+  for (const grado of [0, 4, 2.5, '1', true]) assert.ok(!diac.safeParse({ expedienteId, grado }).success);
+});
+
+void test('OH-40 G4 | las tres selecciones bastan sin audio, IA o valoración', () => {
+  assert.deepEqual(tresToques.parse(abcVoz), abcVoz);
+  for (const extra of [{ audio: [] }, { aprobado: true }, { perfilId: randomUUID() }, { efectividad: 'OTRA' }]) {
+    assert.ok(!tresToques.safeParse({ ...abcVoz, ...extra }).success);
   }
 });

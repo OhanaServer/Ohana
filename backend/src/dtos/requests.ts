@@ -33,6 +33,16 @@ export const seleccion = z.strictObject({
 });
 export const valoracion = z.strictObject({ efectividad: z.enum(valoraciones) });
 export const cierre = z.strictObject({ efectividad: valoracion.shape.efectividad.nullish() });
+export const tresToques = seleccion.omit({ perfilId: true }).extend(cierre.shape);
+export const chat = z.strictObject({ consulta: z.string().trim().min(1).max(500) });
+export const diac = z.strictObject({ expedienteId: uuid, grado: z.literal([1, 2, 3]) });
+export const consultaVoz = z.strictObject({ modo: z.literal('libre').optional() });
+export const textoAula = z.string().trim().min(1).max(2000).regex(/^(?:[^\p{Cc}]|[\t\n\r])+$/u);
+export const observacion = z.strictObject({ texto: textoAula });
+export const validacionDiac = diac.extend({
+  campos: z.strictObject({ objetivo: textoAula, estrategia: textoAula, evaluacion: textoAula, apoyo: textoAula }),
+  aprobado: z.literal(true),
+});
 export const pagina = z.strictObject({
   limite: z.string().regex(/^([1-9][0-9]?|100)$/).optional(),
   desde: z.string().regex(/^(0|[1-9][0-9]{0,8})$/).optional(),
