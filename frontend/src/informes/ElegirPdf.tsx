@@ -3,30 +3,36 @@ import { Icono } from '../componentes/Icono'
 import { LIMITES, tamano } from './servicio'
 import type { FalloVista, VistaPdf } from './VistaPdf'
 
-type Fallo = 'noEsPdf' | 'vacio' | 'grande' | 'ilegible' | FalloVista
+type Fallo = 'noEsPdf' | 'formato' | 'incompleto' | 'vacio' | 'grande' | 'ilegible' | FalloVista
 type Elegido = { archivo: File; Vista: ComponentType<Parameters<typeof VistaPdf>[0]>; lista: boolean; turno: number }
 type Props = { hayPdf: boolean; onUsar: (pdf: File) => void; onPendiente: (pendiente: boolean) => void }
 
 const FALLOS: Record<Fallo, string> = {
   noEsPdf: 'Este archivo no es un PDF. Elige otro.',
+  formato: 'El servidor no acepta el formato de este PDF. Ábrelo, guárdalo otra vez como PDF y elige esa copia.',
+  incompleto: 'Este PDF está incompleto: le falta el final. Elige otra copia.',
   vacio: 'Este archivo está vacío. Elige otro.',
-  grande: `Este archivo pesa más de ${tamano(LIMITES.pdfBytes)}. Elige uno más liviano.`,
+  grande: `Este archivo pesa más de ${tamano(LIMITES.archivoBytes)}. Elige uno más liviano.`,
   ilegible: 'No pudimos leer este archivo. Elige otro.',
   danado: 'Este PDF está dañado y no se puede abrir. Elige otro.',
   clave: 'Este PDF tiene clave. Elige una copia sin clave.',
   visor: 'No pudimos cargar la vista previa. Revisa tu internet y vuelve a elegir el archivo.',
 }
 
-/** Revisa el contenido, no solo el nombre: un PDF lleva su marca en los primeros 1024 bytes. */
+/** Revisa el contenido, no solo el nombre, con las mismas reglas del servidor: versión 1.x o 2.x al inicio y %%EOF al final. */
 async function revisar(archivo: File): Promise<Fallo | null> {
   if (archivo.size === 0) return 'vacio'
   try {
-    const inicio = new TextDecoder('latin1').decode(await archivo.slice(0, 1024).arrayBuffer())
+    const leer = async (desde: number, hasta?: number) => new TextDecoder('latin1').decode(await archivo.slice(desde, hasta).arrayBuffer())
+    const inicio = await leer(0, 1024)
     if (!inicio.includes('%PDF-')) return 'noEsPdf'
+    if (archivo.size > LIMITES.archivoBytes) return 'grande'
+    if (!/^%PDF-[12]\.\d/.test(inicio)) return 'formato'
+    if (!(await leer(Math.max(0, archivo.size - 1024))).includes('%%EOF')) return 'incompleto'
   } catch {
     return 'ilegible'
   }
-  return archivo.size > LIMITES.pdfBytes ? 'grande' : null
+  return null
 }
 
 /** Elegir un PDF. El archivo vive solo en memoria y no cuenta hasta verlo y pulsar "Usar este PDF". */
@@ -70,7 +76,7 @@ export function ElegirPdf({ hayPdf, onUsar, onPendiente }: Props) {
   return (
     <section className="permiso" aria-labelledby="via-pdf">
       <h2 id="via-pdf">Archivo PDF</h2>
-      <p>Hasta {tamano(LIMITES.pdfBytes)}.</p>
+      <p>Hasta {tamano(LIMITES.archivoBytes)}.</p>
       <input ref={entrada} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => void elegir(e.target.files?.[0])} />
       <button ref={boton} type="button" className="boton secundario" onClick={() => entrada.current?.click()}>{hayPdf || elegido ? 'Elegir otro PDF' : 'Elegir PDF'}</button>
       <div role="alert">{fallo && <p className="login-error"><Icono nombre="alerta" /><span>{FALLOS[fallo]}</span></p>}</div>

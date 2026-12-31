@@ -157,8 +157,11 @@ const revision = () => document.querySelector('.informe-revision')!.textContent!
 for (const [caso, contenido, mensaje] of [
   ['otro archivo con nombre .pdf', ['<html>hola</html>'], 'no es un PDF'],
   ['un archivo vacío', [], 'está vacío'],
-  ['un PDF de más de 10 MB', ['%PDF-1.7\n', new Uint8Array(10 * MB)], 'pesa más de 10 MB'],
-  ['un PDF dañado', ['%PDF-1.7\nbasura'], 'está dañado'],
+  ['un PDF de más de 5 MB', ['%PDF-1.7\n', new Uint8Array(5 * MB), '%%EOF'], 'pesa más de 5 MB'],
+  ['un PDF que no empieza con su cabecera', ['basura\n', crearPdf()], 'no acepta el formato'],
+  ['un PDF de una versión que no existe', [crearPdf().replace('1.7', '3.0')], 'no acepta el formato'],
+  ['un PDF cortado', [crearPdf().replace('%%EOF', '')], 'le falta el final'],
+  ['un PDF dañado', ['%PDF-1.7\nbasura\n%%EOF'], 'está dañado'],
   ['un PDF con clave', [crearPdf({ cola: `/ID[<00><00>]/Encrypt<</Filter/Standard/V 1/R 2/P -4/O<${'41'.repeat(32)}>/U<${'42'.repeat(32)}>>>` })], 'tiene clave'],
 ] as [string, BlobPart[], string][]) {
   test(`${caso} se rechaza con su motivo`, async (t) => {

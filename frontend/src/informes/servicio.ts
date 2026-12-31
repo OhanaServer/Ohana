@@ -1,8 +1,8 @@
 const MB = 1024 * 1024
 
-/** Límites provisionales de un informe. OH-43 (guardado) y OH-40 (transcripción) fijarán los definitivos: cámbialos solo aquí. */
+/** Límites de un informe. El del archivo es el del servidor (OH-43). */
 export const LIMITES = {
-  pdfBytes: 10 * MB,
+  archivoBytes: 5 * MB,
   fotos: 5,
   audioSegundos: 3 * 60,
 }
