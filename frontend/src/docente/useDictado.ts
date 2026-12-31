@@ -3,14 +3,14 @@ import { ErrorApi } from '../api/cliente'
 import { aPcm16, SEGUNDOS_VOZ } from './pcm'
 
 /**
- * Dictado del docente (OH-42).
+ * Dictado del docente (OH-42) y crisis por voz (OH-18).
  *
  * Privacidad: empieza solo cuando el adulto pulsa el botón y dura como máximo 8 segundos.
  * No se usa MediaRecorder ni se guarda audio: las muestras viven en memoria, se envían una vez
- * para obtener el texto y se borran. El texto vuelve editable y no queda registrado.
+ * para obtener el resultado y se borran. El resultado vuelve editable y no queda registrado.
  */
 export type EstadoDictado =
-  | 'apagado' | 'pidiendo' | 'escuchando' | 'procesando' | 'listo'
+  | 'apagado' | 'pidiendo' | 'escuchando' | 'procesando' | 'listo' | 'cancelado'
   | 'denegado' | 'sin-microfono' | 'no-entendido' | 'no-disponible'
 
 type Captura = {
@@ -36,24 +36,24 @@ function borrar(c: Captura) {
   c.trozos.length = 0
 }
 
-type Opciones = {
-  /** Convierte el audio en texto. Recibe una señal que se cancela al salir de la pantalla. */
-  transcribir: (pcm: ArrayBuffer, senal: AbortSignal) => Promise<string>
-  /** Entrega el texto para el mismo campo en el que se empezó a dictar. */
-  alTexto: (texto: string, campo: string) => void
+type Opciones<T> = {
+  /** Convierte el audio en texto o en una selección. Recibe una señal que se cancela al salir de la pantalla. */
+  transcribir: (pcm: ArrayBuffer, senal: AbortSignal) => Promise<T>
+  /** Entrega el resultado para el mismo campo en el que se empezó a dictar. */
+  alResultado: (resultado: T, campo: string) => void
   /** Devuelve true si la vista ya atendió el error (por ejemplo, acceso denegado). */
   alError: (e: unknown) => boolean
 }
 
-export function useDictado(opciones: Opciones) {
+export function useDictado<T>(opciones: Opciones<T>) {
   const [estado, setEstado] = useState<EstadoDictado>('apagado')
   const [campo, setCampo] = useState('')
   const captura = useRef<Captura | null>(null)
   const ultimas = useRef(opciones)
   useEffect(() => { ultimas.current = opciones })
 
-  /** Detiene todo sin enviar nada. */
-  const cancelar = useCallback(() => {
+  /** Suelta el micrófono y descarta lo pendiente. */
+  const descartar = useCallback(() => {
     const c = captura.current
     captura.current = null
     if (!c) return
@@ -71,7 +71,7 @@ export function useDictado(opciones: Opciones) {
     const vigente = () => captura.current === c
     const fallar = (motivo: EstadoDictado) => {
       if (!vigente()) return
-      cancelar()
+      descartar()
       setEstado(motivo)
     }
 
@@ -85,13 +85,14 @@ export function useDictado(opciones: Opciones) {
       if (pcm.byteLength === 0) return fallar('no-entendido')
       setEstado('procesando')
       try {
-        const texto = await ultimas.current.transcribir(pcm, c.control.signal)
+        const resultado = await ultimas.current.transcribir(pcm, c.control.signal)
         if (!vigente()) return
         captura.current = null
-        ultimas.current.alTexto(texto, destino)
+        ultimas.current.alResultado(resultado, destino)
         setEstado('listo')
       } catch (e) {
-        if (!vigente() || ultimas.current.alError(e)) return
+        if (!vigente()) return
+        if (ultimas.current.alError(e)) return fallar('apagado')
         fallar(e instanceof ErrorApi && e.tipo === 'datos-invalidos' ? 'no-entendido' : 'no-disponible')
       } finally {
         new Uint8Array(pcm).fill(0)
@@ -124,13 +125,19 @@ export function useDictado(opciones: Opciones) {
       if (vigente()) fallar('no-disponible')
       else soltar(c)
     }
-  }, [cancelar])
+  }, [descartar])
 
   const terminarActual = useRef<() => void>(() => {})
   const terminar = useCallback(() => terminarActual.current(), [])
 
   // Al salir o cambiar de estudiante se suelta el micrófono y se descarta lo pendiente.
-  useEffect(() => cancelar, [cancelar])
+  useEffect(() => descartar, [descartar])
 
-  return { estado, campo, iniciar, terminar }
+  /** El adulto cancela: se suelta el micrófono y se ignora cualquier respuesta. Con `apagado` no se anuncia, porque se sigue por otro camino. */
+  const cancelar = useCallback((queda: 'cancelado' | 'apagado' = 'cancelado') => {
+    descartar()
+    setEstado(queda)
+  }, [descartar])
+
+  return { estado, campo, iniciar, terminar, cancelar }
 }

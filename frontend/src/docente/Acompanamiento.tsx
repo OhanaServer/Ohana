@@ -33,10 +33,10 @@ export function Acompanamiento({ cliente, estudiante, docenteId, onSinPermiso }:
     return e.tipo === 'sin-permiso' || e.tipo === 'sin-sesion'
   }
 
-  const dictado = useDictado({
+  const dictado = useDictado<string>({
     transcribir: (pcm, senal) => cliente.dictar(estudiante.id, pcm, senal),
     // Se agrega a lo que ya estaba escrito: así se dictan textos largos por partes.
-    alTexto: (texto, campo) => (campo === 'consulta' ? setConsulta : setObservacion)((t) => (t.trim() ? `${t.trimEnd()} ${texto}` : texto)),
+    alResultado: (texto, campo) => (campo === 'consulta' ? setConsulta : setObservacion)((t) => (t.trim() ? `${t.trimEnd()} ${texto}` : texto)),
     alError: atender,
   })
   const comun = { cliente, estudiante, atender, dictado }
@@ -50,7 +50,7 @@ export function Acompanamiento({ cliente, estudiante, docenteId, onSinPermiso }:
   )
 }
 
-type Dictado = ReturnType<typeof useDictado>
+type Dictado = ReturnType<typeof useDictado<string>>
 type Comun = Pick<Props, 'cliente' | 'estudiante'> & {
   atender: (e: unknown) => boolean
   dictado: Dictado

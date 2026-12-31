@@ -18,16 +18,17 @@ export type Perfil = Json<'consultarPerfil', 200>
 export type Historial = Json<'historial', 200>
 export type NuevaCrisis = Cuerpo<'registrarCrisis'>
 export type CrisisRegistrada = Json<'registrarCrisis', 201>
-export type Efectividad = Cuerpo<'valorar'>['efectividad']
+export type Efectividad = NonNullable<Cuerpo<'cerrarCrisis'>['efectividad']>
 export type Catalogo = Json<'catalogo', 200>
 export type Recurso = Catalogo['recursos'][number]
 export type EstudiantesAsignados = Json<'listarEstudiantesAsignados', 200>
-export type Valoracion = Json<'valorar', 200>
+export type Cierre = Json<'cerrarCrisis', 200>
 /** Paginación del historial: el contrato acepta limite (1–100) y desde (posición inicial). */
 export type PaginaHistorial = { limite?: number; desde?: number }
 export type PautasDeAula = Json<'pautasDeAula', 200>
 export type RespuestaChat = Json<'consultarChatPedagogico', 200>
 export type Dictado = Json<'procesarVozDocente', 200>
+export type SeleccionAbc = Extract<Dictado, { abc: unknown }>['abc']
 export type Observaciones = Json<'listarObservacionesAula', 200>
 export type Observacion = Json<'registrarObservacionAula', 201>
 
@@ -228,6 +229,13 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
       return r.texto
     },
 
+    /** Convierte una frase como «ruido llanto pausa» en las tres respuestas. No registra nada. */
+    dictarAbc: async (perfilId: string, audio: ArrayBuffer, senal?: AbortSignal) => {
+      const r = soloDe(perfilId, await pedir<Dictado>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/voz`, audio, senal }))
+      if (!('abc' in r)) throw new ErrorApi('servidor')
+      return r.abc
+    },
+
     /** Las 25 más recientes primero. */
     observaciones: async (perfilId: string, senal?: AbortSignal) =>
       (await pedir<Observaciones>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/observaciones`, senal })).observaciones,
@@ -281,10 +289,14 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
             }
         },
 
-        valorar: (perfilId: string, episodioId: string, efectividad: Efectividad) =>
-            pedir<Valoracion>({
+        /**
+         * Cierra el episodio una sola vez, con valoración o sin ella (null).
+         * Repetir el mismo cierre no lo duplica; cambiarlo devuelve un conflicto.
+         */
+        cerrar: (perfilId: string, episodioId: string, efectividad: Efectividad | null) =>
+            pedir<Cierre>({
                 metodo: 'PUT',
-                ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/valoracion`,
+                ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/cierre`,
                 cuerpo: { efectividad },
             }),
     }

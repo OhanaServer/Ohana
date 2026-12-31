@@ -25,7 +25,7 @@ const registro = { episodioId: 'e1', tecnica: 'CIRCULO', video: '/api/v1/videos/
 const catalogo = '/api/v1/catalogo'
 const lista = '/api/v1/docentes/me/estudiantes'
 const crisis = '/api/v1/crisis'
-const valoracion = '/api/v1/ninos/p5/crisis/e1/valoracion'
+const cierre = '/api/v1/ninos/p5/crisis/e1/cierre'
 
 async function pulsar(texto: string) {
   const boton = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.startsWith(texto))
@@ -53,7 +53,7 @@ async function abrir(t: TestContext, falla?: string, aMedida: AMedida = {}) {
       case crisis:
         senalRegistro = init.signal ?? null
         return falla === 'red' ? perdida.promise : Response.json(registro, { status: 201 })
-      case valoracion: return Response.json({ episodio: { efectividad: 'SI' } })
+      case cierre: return Response.json({ episodio: { efectividad: 'SI' } })
       default: throw new Error('Petición inesperada ' + url)
     }
   })
@@ -94,11 +94,11 @@ test('tras salir de Crisis y cerrar sesión con 204, una respuesta perdida no ge
   assert.equal(llamadas.filter(l => l === 'POST ' + crisis).length, 1)
 })
 
-for (const ruta of [catalogo, lista, crisis, valoracion]) {
+for (const ruta of [catalogo, lista, crisis, cierre]) {
   test('401 en ' + ruta + ' retira los datos docentes y conserva la ayuda pública', async t => {
     const { llamadas, ir, router } = await abrir(t, ruta)
-    if (ruta === crisis || ruta === valoracion) await registrar()
-    if (ruta === valoracion) await pulsar('Sí')
+    if (ruta === crisis || ruta === cierre) await registrar()
+    if (ruta === cierre) await pulsar('Sí')
     assert.ok(llamadas.some(l => l.endsWith(' ' + ruta)))
     assert.equal(router.state.location.pathname, '/crisis')
     assert.doesNotMatch(document.body.textContent!, /Nico|Inicial 2|Volver a mi espacio|Registrar en tres toques|¿Ayudó\?/)
@@ -119,14 +119,14 @@ test('una valoración confirmada bloquea las tres opciones y permite otro episod
   assert.equal(opciones.length, 3)
   assert.ok(Array.from(opciones).every(b => b.getAttribute('aria-disabled') === 'true'))
   await pulsar('No')
-  assert.equal(llamadas.filter(l => l === 'PUT ' + valoracion).length, 1)
-  await pulsar('Terminar y registrar otro episodio')
+  assert.equal(llamadas.filter(l => l === 'PUT ' + cierre).length, 1)
+  await pulsar('Registrar otro episodio')
   assert.match(document.body.textContent!, /Registrar en tres toques/)
 })
 
 // OH-26: estados accesibles
 const buscar = (texto: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.startsWith(texto))
-const estado = () => document.querySelector('.toques [role=status]')
+const estado = () => document.querySelector('.toques > [role=status]')
 const alerta = () => document.querySelector('.toques [role=alert]')
 const denegado = () => Response.json({ code: 'ACCESO_DENEGADO' }, { status: 403 })
 const caido = () => Response.json({ code: 'ERROR_INTERNO' }, { status: 500 })
@@ -253,7 +253,7 @@ test('OH-26: si el 403 llega al reintentar a mano, el guardado sigue incierto; o
 
 test('OH-26: si la sesión vence con el video abierto, al salir el foco pasa al aviso', async t => {
   const pendiente = Promise.withResolvers<Response>()
-  await abrir(t, undefined, { [valoracion]: () => pendiente.promise })
+  await abrir(t, undefined, { [cierre]: () => pendiente.promise })
   await registrar()
   await pulsar('Sí')
   const abrirVideo = buscar('Mostrar este video')!

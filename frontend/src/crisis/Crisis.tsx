@@ -12,6 +12,7 @@ import { useFocoSeguro } from './useFocoSeguro'
  * Modo silencioso de crisis (OH-20).
  * 1. La guía es local y no requiere sesión. Sin red, los MP4 dependen de su preparación en el dispositivo.
  * 2. Registro en tres toques: opcional, solo con sesión de docente.
+ *    Se puede dictar en vez de tocar (OH-18); si la voz falla, siguen los tres toques.
  * 3. Si falla la red o termina la sesión, se avisa con texto y la ayuda sigue a la vista (OH-26).
  */
 type Props = { cliente: ClienteOhana; docente: boolean; vencida: boolean }
@@ -73,7 +74,7 @@ export function Crisis({ cliente, docente, vencida }: Props) {
           )}
         </div>
         {docente
-          ? <TresToques cliente={cliente} onVerRecurso={(r) => setViendo({ tecnica: r.tecnica, video: r.video, guia: r.guia })} />
+          ? <TresToques cliente={cliente} viendoVideo={viendo !== null} onVerRecurso={(r) => setViendo({ tecnica: r.tecnica, video: r.video, guia: r.guia })} />
           : <p className="entrada-texto">Para guardar un registro, <Link to="/login">inicia sesión como docente</Link>. La ayuda funciona igual sin registrar.</p>}
       </div>
 
