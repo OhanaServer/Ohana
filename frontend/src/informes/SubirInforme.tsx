@@ -129,13 +129,13 @@ function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id
       )}
       <p role="status">{!estudiante && !fallo && !cierre ? 'Buscando al estudiante…' : ''}</p>
       {fallo && (
-        <div role="alert" className="login-error">
+        <div role="alert" className="login-error informe-error">
           <Icono nombre="alerta" /><span>{FALLOS[fallo]}</span>
           {(fallo === 'conexion' || fallo === 'servidor') && <button className="boton secundario" onClick={reintentar}>Reintentar</button>}
         </div>
       )}
       {cierre && (
-        <div role="alert" className="login-error">
+        <div role="alert" className="login-error informe-error">
           <Icono nombre="alerta" />
           <span>
             Tu cuenta ya no tiene permiso para el historial de este estudiante. La familia puede haberlo retirado. Cerramos el informe y borramos de esta página lo que quedaba.
