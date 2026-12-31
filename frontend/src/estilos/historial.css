@@ -14,3 +14,34 @@
 .episodio dt { color: var(--texto-suave); font-size: 1rem; }
 .episodio dd { margin: 0; font-weight: 700; }
 .episodio .sin-valoracion { justify-self: start; width: fit-content; padding-inline: var(--e2); border: 2px dashed var(--borde-control); border-radius: var(--radio); }
+
+/* Reporte */
+.historial-acciones { display: flex; flex-wrap: wrap; gap: var(--e3); }
+.seccion-reporte > [role='status']:empty { display: none; }
+.reporte { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); width: 100%; padding: min(var(--e5), 4vw); border: 2px solid var(--borde-control); border-radius: var(--radio); }
+.reporte p { color: var(--texto); }
+.reporte-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); gap: var(--e3) var(--e4); margin: 0; }
+.reporte-datos dt { color: var(--texto-suave); font-size: 1rem; }
+.reporte-datos dd { margin: 0; font-weight: 700; }
+@media screen { .solo-impresion { display: none; } }
+
+/* El PDF se ve igual con Modo Calma, A+ o una pantalla de celular: colores, tamaños y columnas propios. Solo sale el reporte. */
+@page reporte { size: A4; margin: 15mm; }
+@media print {
+  :root:root:has(.seccion-reporte) {
+    --escala: 1 !important; /* A+ lo fija en el elemento */
+    --fondo: #FFFFFF; --superficie: #FFFFFF; --texto: #000000; --texto-suave: #333333; --marca: #000000; --borde-control: #666666;
+    font-size: 11pt;
+  }
+  :root:has(.seccion-reporte) :is(.saltar, .ajustes, .circulos, .entrada-cabecera, footer, .entrada-contenido > :not(.historial-abc), .historial-abc > :not(.seccion-reporte), .seccion-reporte > :not(.reporte, .solo-impresion)) { display: none; }
+  :root:has(.seccion-reporte) :is(.entrada, .entrada-contenido, .historial-abc, .seccion-reporte) { display: block; width: auto; min-height: 0; margin: 0; padding: 0; border: 0; }
+  .seccion-reporte { page: reporte; }
+  .seccion-reporte .reporte { display: block; padding: 0; border: 0; font-size: 11pt; line-height: 1.4; }
+  .reporte > * { margin-bottom: 4mm; }
+  .reporte h3 { font-size: 18pt; }
+  .reporte :is(dt, dd, p) { font-size: 11pt; }
+  .reporte-datos { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3mm; }
+  .reporte .episodios { display: block; }
+  .reporte .episodio { margin-bottom: 4mm; padding-top: 2mm; break-inside: avoid; }
+  .reporte .episodio dl { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5mm 4mm; }
+}

@@ -46,6 +46,10 @@ const pagina = (lista: Episodio[], url: string) => {
   assert.ok(limite >= 1 && limite <= 100)
   return Response.json({ episodios: lista.slice(desde, desde + limite), limite, desde, aviso: {} })
 }
+const conteos = (lista: Episodio[], extra = 0) => {
+  const de = (e: string | null) => lista.filter((x) => x.efectividad === e).length
+  return Response.json({ total: lista.length + extra, si: de('SI'), parcial: de('PARCIAL'), no: de('NO'), sinValoracion: de(null) })
+}
 
 type Llamada = { que: string; url: string; init: RequestInit }
 type AMedida = Record<string, (n: number, url: string, init: RequestInit) => Response | Promise<Response>>
@@ -66,6 +70,8 @@ async function abrir(t: TestContext, episodios: Episodio[] = [], aMedida: AMedid
     if (que.endsWith('/estudiantes')) return Response.json({ estudiantes: [SOL, MAR, ADOLESCENTE] })
     if (que === `GET ${API}historial`) return pagina(episodios, url)
     if (que.endsWith('/historial')) return pagina([], url)
+    if (que === `GET ${API}reporte-basico`) return conteos(episodios)
+    if (que.endsWith('/reporte-basico')) return conteos([])
     throw new Error('Petición inesperada ' + que)
   })
   const router = createMemoryRouter([{ path: '*', Component: App }], { initialEntries: ['/login'] })
@@ -130,6 +136,8 @@ test('historial: un episodio nuevo durante la lectura no repite ninguno', async 
   await abrir(t, [], {
     // Entre la primera y la segunda página llega un episodio, y todo se corre un lugar.
     [`GET ${API}historial`]: (n, url) => pagina(n === 1 ? lista : [episodio(-1), ...lista], url),
+    // Sin contar el repetido, los 150 ya coinciden y no hace falta leer otra vez.
+    [`GET ${API}reporte-basico`]: () => conteos(lista),
   })
   const vistas = fechas(LISTA)
   assert.equal(vistas.length, 150)
@@ -221,4 +229,80 @@ test('nada del estudiante llega a la consola, al almacenamiento ni al título de
   assert.deepEqual(Object.keys(localStorage), ['ohana-ajustes-visuales'])
   assert.equal(sessionStorage.length, 0)
   assert.doesNotMatch(JSON.stringify(history.state ?? {}), /Sol/)
+})
+
+const reporte = () => document.querySelector('#reporte')
+
+test('reporte: se previsualiza y se exporta con el período, los conteos y todos los episodios', async t => {
+  const imprimir = t.mock.fn()
+  window.print = imprimir
+  await abrir(t, [episodio(0), episodio(1, { efectividad: 'PARCIAL' }), episodio(2, { efectividad: 'NO' }), episodio(3, { efectividad: null })])
+  assert.ok(reporte()!.classList.contains('solo-impresion'))
+  await pulsar('Ver vista previa')
+  assert.equal(reporte()!.classList.contains('solo-impresion'), false)
+  const contenido = reporte()!.textContent!
+  assert.match(contenido, /EstudianteSolGradoInicial 2PeríodoDel 15 de diciembre de 2026 al 18 de diciembre de 2026Episodios4Sí ayudó1Ayudó en parte1No ayudó1Sin valoración1/)
+  assert.match(contenido, /Del más reciente al más antiguo/)
+  assert.deepEqual(fechas('#reporte'), fechas(LISTA))
+  assert.equal(imprimir.mock.callCount(), 0)
+  await pulsar('Exportar PDF')
+  assert.equal(imprimir.mock.callCount(), 1)
+})
+
+test('reporte: con más de 100 episodios salen todos', async t => {
+  await abrir(t, varios(250))
+  assert.equal(reporte()!.querySelectorAll('.episodio').length, 250)
+})
+
+test('reporte: si los conteos no coinciden se lee otra vez, y si siguen sin coincidir no se exporta', async t => {
+  await t.test('llegó un episodio entre las dos lecturas', async t => {
+    const nueva = [episodio(-1), episodio(0)]
+    await abrir(t, [], {
+      [`GET ${API}historial`]: (n, url) => pagina(n === 1 ? [episodio(0)] : nueva, url),
+      [`GET ${API}reporte-basico`]: () => conteos(nueva),
+    })
+    assert.equal(reporte()!.querySelectorAll('.episodio').length, 2)
+    assert.equal(document.querySelectorAll(`${LISTA} .episodio`).length, 2)
+  })
+  await t.test('un episodio repetido entre páginas no altera la comparación', async t => {
+    const nueva = [episodio(-1), ...varios(150)]
+    await abrir(t, [], {
+      [`GET ${API}historial`]: (n, url) => pagina(n === 1 ? varios(150) : nueva, url),
+      [`GET ${API}reporte-basico`]: () => conteos(nueva),
+    })
+    assert.equal(reporte()!.querySelectorAll('.episodio').length, 151)
+  })
+  await t.test('falta un episodio', async t => {
+    const { cuantas } = await abrir(t, varios(3), { [`GET ${API}reporte-basico`]: () => conteos(varios(3), 1) })
+    assert.equal(cuantas(`GET ${API}historial`), 2)
+    assert.equal(reporte(), null)
+    assert.equal(boton('Ver vista previa'), undefined)
+    assert.match(texto(), /no coincide con los conteos del servidor/)
+    // Con Ctrl+P sale este aviso y no una lista incompleta.
+    assert.match(document.querySelector('.solo-impresion')!.textContent!, /no está listo/)
+  })
+})
+
+for (const [nombre, respuesta, aviso] of [['500', fallo(500), /No se pudo comprobar/], ['sin conexión', sinRed, /No hay conexión para comprobar/]] as const) {
+  test(`reporte: si reporte-basico falla (${nombre}), el historial sigue y solo se bloquea el PDF`, async t => {
+    await abrir(t, varios(2), { [`GET ${API}reporte-basico`]: (n) => n === 1 ? respuesta() : conteos(varios(2)) })
+    assert.match(texto(), aviso)
+    assert.equal(document.querySelectorAll(`${LISTA} .episodio`).length, 2)
+    assert.equal(reporte(), null)
+    await pulsar('Reintentar')
+    assert.ok(reporte())
+  })
+}
+
+test('reporte: vacío no se exporta, y un 403 retira todos los datos', async t => {
+  await t.test('vacío', async t => {
+    await abrir(t)
+    assert.match(texto(), /No hay registros para exportar/)
+    assert.equal(reporte(), null)
+  })
+  await t.test('403', async t => {
+    await abrir(t, varios(2), { [`GET ${API}reporte-basico`]: fallo(403) })
+    assert.match(texto(), /No tienes acceso a este historial/)
+    assert.doesNotMatch(texto(), /Sol|Lloró/)
+  })
 })

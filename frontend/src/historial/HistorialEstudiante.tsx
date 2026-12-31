@@ -9,6 +9,7 @@ import { useFocoSeguro } from '../crisis/useFocoSeguro'
 import '../estilos/historial.css'
 import { leerHistorial } from './leerHistorial'
 import { ListaEpisodios } from './ListaEpisodios'
+import { Reporte } from './Reporte'
 import { ORDEN, type Episodio } from './textos'
 
 type Props = { sesion: Sesion; cliente: ClienteOhana; salir: ReactNode; onSesionTerminada: () => void }
@@ -85,12 +86,16 @@ function Ficha({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id: 
           </div>
         )}
         {ficha && (
-          <section className="historial-seccion" aria-labelledby="episodios-titulo">
-            <h2 id="episodios-titulo">Episodios registrados</h2>
-            {ficha.episodios.length === 0
-              ? <p>No hay registros de {ficha.estudiante.alias}.</p>
-              : <><p>{ficha.episodios.length === 1 ? '1 episodio' : `${ficha.episodios.length} episodios`}. {ORDEN}</p><ListaEpisodios episodios={ficha.episodios} /></>}
-          </section>
+          <>
+            <section className="historial-seccion" aria-labelledby="episodios-titulo">
+              <h2 id="episodios-titulo">Episodios registrados</h2>
+              {ficha.episodios.length === 0
+                ? <p>No hay registros de {ficha.estudiante.alias}.</p>
+                : <><p>{ficha.episodios.length === 1 ? '1 episodio' : `${ficha.episodios.length} episodios`}. {ORDEN}</p><ListaEpisodios episodios={ficha.episodios} /></>}
+            </section>
+            <Reporte cliente={cliente} estudiante={ficha.estudiante} episodios={ficha.episodios}
+              onEpisodios={(episodios) => setEstado({ ...ficha, episodios })} onSinPermiso={() => setEstado(NEGADO)} />
+          </>
         )}
       </div>
     </MarcoEntrada>

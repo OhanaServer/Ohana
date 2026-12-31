@@ -21,7 +21,7 @@ const SESIONES = new Map<string, string>()
 const CURSOS = [
   ['Ingreso v1', 'INFANTIL', 'Nube'],
   ['Inicial 2', 'INFANTIL', 'Sol', 'Mar', 'Luna'],
-  ['Primero EGB', 'INFANTIL', 'Río', 'Estrella'],
+  ['Primero EGB', 'INFANTIL', 'Río', 'Estrella', 'Lluvia', 'Arena'],
   ['Tercero EGB', 'INFANTIL'],
   ['Cuarto EGB', 'INFANTIL', 'Colibrí'],
   ['Séptimo EGB', 'INFANTIL', 'Bosque', 'Cometa'],
@@ -120,7 +120,7 @@ export async function responderPrueba(ruta: string, opciones: RequestInit): Prom
   if (ruta === 'auth/logout') return new Response(null, { status: 204 })
   if (ruta === 'avisos') return Response.json(AVISO)
   if (ruta === 'catalogo') return error(500) // la ayuda en crisis usa su copia local
-  const ficha = /^ninos\/([^/?]+)\/(historial)(?:\?|$)/.exec(ruta)
+  const ficha = /^ninos\/([^/?]+)\/(historial|reporte-basico)(?:\?|$)/.exec(ruta)
   if (ficha) return responderFicha(ficha[1], ficha[2], ruta, opciones)
   if (/^(ninos|consentimientos)\b/.test(ruta)) return responderPermisos(ruta, opciones)
   if (/^(cursos|estudiantes)\b/.test(ruta)) return responderDirectorio(ruta, opciones)

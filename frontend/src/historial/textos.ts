@@ -5,8 +5,10 @@ export type Episodio = Historial['episodios'][number]
 
 /** Siempre en hora de Ecuador, aunque el equipo tenga otra zona horaria. */
 const zona = { timeZone: 'America/Guayaquil' } as const
+const DIA = new Intl.DateTimeFormat('es-EC', { ...zona, dateStyle: 'long' })
 const DIA_Y_HORA = new Intl.DateTimeFormat('es-EC', { ...zona, dateStyle: 'long', timeStyle: 'short' })
 
+export const dia = (fecha: string) => DIA.format(new Date(fecha))
 export const diaYHora = (fecha: string) => DIA_Y_HORA.format(new Date(fecha))
 
 export const ORDEN = 'Del más reciente al más antiguo. Fechas y horas de Ecuador.'
