@@ -4,6 +4,196 @@
  */
 
 export interface paths {
+    "/ninos/{id}/voz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** ABC por defecto para DOCENTE con INTERVENCION. Con modo=libre admite también DECE_INCLUSION con HISTORIAL. Audio en RAM y texto sin guardar. */
+        post: operations["procesarVozDocente"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/observaciones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DOCENTE asignado con INTERVENCION o DECE_INCLUSION con HISTORIAL. Más recientes primero. Por defecto limite=25 y desde=0. */
+        get: operations["listarObservacionesAula"];
+        put?: never;
+        /** Guardar texto revisado. DOCENTE asignado con INTERVENCION o DECE_INCLUSION con HISTORIAL. Autor, institución y fecha se determinan en el servidor. */
+        post: operations["registrarObservacionAula"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/expedientes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DECE_INCLUSION con HISTORIAL. Identificadores para el DIAC del estudiante, sin notas clínicas. Una lista vacía indica que aún no hay expediente. */
+        get: operations["listarExpedientes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** DOCENTE con INTERVENCION. Apoyo local para llanto, frustración, bloqueo, ruido, transiciones, turnos o pausas. Ante una intención desconocida pide aclaración. Sin memoria entre solicitudes. */
+        post: operations["consultarChatPedagogico"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/diac": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** DECE_INCLUSION con HISTORIAL y permiso del motor. Usa expedienteId de GET /ninos/{id}/expedientes y verifica mayoría ABC. Solo ante fallo externo hay respaldo con ANALISIS_LOCAL vigente. Editar antes de validar. */
+        post: operations["prepararDiac"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/diac/validar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Solo DECE_INCLUSION con HISTORIAL y permiso de análisis vigente. Confirmación humana explícita. Cada envío crea una versión nueva del expediente y conserva las anteriores. */
+        post: operations["validarDiac"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/crisis/tres-toques": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Registrar y cerrar una vez con INTERVENCION, sin voz ni IA. Reusar la clave del intento incluso tras POST /crisis. Cambios en ABC o cierre producen 409. */
+        put: operations["cerrarTresToques"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/consentimiento-analisis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** El titular consulta el aviso y las decisiones de análisis local. */
+        get: operations["consultarPermisoAnalisis"];
+        put?: never;
+        /** El titular autoriza, rechaza o retira el análisis local. Aceptar requiere HISTORIAL vigente. */
+        post: operations["decidirPermisoAnalisis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/consentimiento-analisis-externo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** El titular consulta el aviso y las decisiones opcionales de envío externo anonimizado. */
+        get: operations["consultarPermisoAnalisisExterno"];
+        put?: never;
+        /** El titular autoriza, rechaza o retira el envío externo anonimizado (ANALISIS_EXTERNO_IA). Aceptar requiere HISTORIAL vigente y es independiente de ANALISIS_LOCAL. */
+        post: operations["decidirPermisoAnalisisExterno"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/analisis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Psicología o DECE con HISTORIAL y ANALISIS_LOCAL (motor local) o ANALISIS_EXTERNO_IA (IA_PROVIDER=gemini). Solo admite el ámbito del borrador. Sin texto libre ni adjuntos. */
+        post: operations["prepararBorrador"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/reporte-basico": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Conteos de episodios y valoraciones con permiso HISTORIAL, independientes del análisis. */
+        get: operations["reporteBasico"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/registro": {
         parameters: {
             query?: never;
@@ -270,8 +460,25 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Valorar el episodio propio. Un episodio ausente o de otro autor en un perfil permitido devuelve 404. */
+        /** Cerrar el episodio propio con SI, PARCIAL o NO. Repetir la respuesta es idempotente. Cambiarla devuelve 409. */
         put: operations["valorar"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ninos/{id}/crisis/{episodioId}/cierre": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** El autor con INTERVENCION cierra una vez. Omitir efectividad o enviar null no suma ni resta. Cambiar el cierre devuelve 409. */
+        put: operations["cerrarCrisis"];
         post?: never;
         delete?: never;
         options?: never;
@@ -303,7 +510,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Consultar el orden de técnicas con permiso INTERVENCION */
+        /** Técnicas con INTERVENCION por media del perfil (SI +2, PARCIAL +1, NO −1). Sin respuestas, prioridad 0. En empate rige el orden base. */
         get: operations["catalogoPerfil"];
         put?: never;
         post?: never;
@@ -320,10 +527,79 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ayuda local sin registro */
+        /** Técnicas de calma en orden base, sin registro */
         get: operations["catalogo"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DECE_INCLUSION · Lista referencias mínimas de documentos privados de la institución sin exponer objectKey ni URL pública. */
+        get: operations["listarDocumentos"];
+        put?: never;
+        /** DECE_INCLUSION · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible. */
+        post: operations["subirDocumento"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentos/{id}/contenido": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DECE_INCLUSION · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404. */
+        get: operations["descargarDocumento"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/importaciones/estudiantes/vista-previa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** DECE_INCLUSION · Valida un lote CSV o XLSX usando mapeador desacoplado e informa errores por fila sin escribir datos. */
+        post: operations["previsualizarImportacion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/importaciones/estudiantes/confirmar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** DECE_INCLUSION · Confirma de forma atómica e idempotente un lote CSV o XLSX válido en la institución. Reintentar con la misma Idempotency-Key y archivo no duplica registros. */
+        post: operations["confirmarImportacion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -513,6 +789,29 @@ export interface components {
                 };
             };
         };
+        /** @description El contexto no permite preparar un borrador. */
+        Error422: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "code": "CONTEXTO_NO_APTO",
+                 *       "message": "El contexto no permite preparar un borrador.",
+                 *       "traceId": "00000000-0000-4000-8000-000000000005"
+                 *     }
+                 */
+                "application/json": {
+                    /** @constant */
+                    code: "CONTEXTO_NO_APTO";
+                    /** @constant */
+                    message: "El contexto no permite preparar un borrador.";
+                    /** Format: uuid */
+                    traceId: string;
+                };
+            };
+        };
         /** @description No se pudo completar la solicitud. */
         Error500: {
             headers: {
@@ -536,6 +835,52 @@ export interface components {
                 };
             };
         };
+        /** @description El borrador no superó la revisión automática. */
+        Error502: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "code": "BORRADOR_RECHAZADO",
+                 *       "message": "El borrador no superó la revisión automática.",
+                 *       "traceId": "00000000-0000-4000-8000-000000000005"
+                 *     }
+                 */
+                "application/json": {
+                    /** @constant */
+                    code: "BORRADOR_RECHAZADO";
+                    /** @constant */
+                    message: "El borrador no superó la revisión automática.";
+                    /** Format: uuid */
+                    traceId: string;
+                };
+            };
+        };
+        /** @description El análisis no está disponible. Puedes consultar el reporte básico. */
+        Error503: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "code": "ANALISIS_NO_DISPONIBLE",
+                 *       "message": "El análisis no está disponible. Puedes consultar el reporte básico.",
+                 *       "traceId": "00000000-0000-4000-8000-000000000005"
+                 *     }
+                 */
+                "application/json": {
+                    /** @constant */
+                    code: "ANALISIS_NO_DISPONIBLE";
+                    /** @constant */
+                    message: "El análisis no está disponible. Puedes consultar el reporte básico.";
+                    /** Format: uuid */
+                    traceId: string;
+                };
+            };
+        };
     };
     parameters: never;
     requestBodies: never;
@@ -544,6 +889,1100 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    procesarVozDocente: {
+        parameters: {
+            query?: {
+                /** @example libre */
+                modo?: "libre";
+            };
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Dictado del adulto. PCM firmado de 16 bits little-endian, mono, 16000 Hz, de 2 a 256000 bytes pares (8 s), sin contenedor ni base64. Ejemplo ABC «ruido llanto pausa». */
+        requestBody: {
+            content: {
+                "audio/pcm": string;
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "student_id": "00000000-0000-4000-8000-000000000001",
+                     *       "abc": {
+                     *         "antecedente": "RUIDO",
+                     *         "conducta": "LLANTO",
+                     *         "consecuencia": "PAUSA"
+                     *       },
+                     *       "requiereValidacionHumana": true,
+                     *       "registrado": false
+                     *     }
+                     */
+                    "application/json": {
+                        /** Format: uuid */
+                        student_id: string;
+                        abc: {
+                            /** @enum {string} */
+                            antecedente: "RUIDO" | "CAMBIO" | "ESPERA" | "OTRO";
+                            /** @enum {string} */
+                            conducta: "LLANTO" | "SE_CUBRE_LOS_OIDOS" | "SE_ALEJA" | "OTRA";
+                            /** @enum {string} */
+                            consecuencia: "PAUSA" | "MENOS_RUIDO" | "ACOMPANAMIENTO" | "OTRA";
+                        };
+                        /** @constant */
+                        requiereValidacionHumana: true;
+                        /** @constant */
+                        registrado: false;
+                    } | {
+                        /** Format: uuid */
+                        student_id: string;
+                        texto: string;
+                        /** @constant */
+                        editable: true;
+                        /** @constant */
+                        registrado: false;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            413: components["responses"]["Error413"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    listarObservacionesAula: {
+        parameters: {
+            query?: {
+                /** @example 25 */
+                limite?: string;
+                /** @example 0 */
+                desde?: string;
+            };
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "observaciones": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8000-000000000010",
+                     *           "ninoId": "00000000-0000-4000-8000-000000000001",
+                     *           "autorId": "00000000-0000-4000-8000-000000000008",
+                     *           "texto": "Pidió una pausa y luego retomó la actividad.",
+                     *           "fecha": "2026-01-10T10:20:00.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        observaciones: {
+                            texto: string;
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            ninoId: string;
+                            /** Format: uuid */
+                            autorId: string;
+                            /** Format: date-time */
+                            fecha: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    registrarObservacionAula: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "texto": "Pidió una pausa y luego retomó la actividad."
+                 *     }
+                 */
+                "application/json": {
+                    texto: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "00000000-0000-4000-8000-000000000010",
+                     *       "ninoId": "00000000-0000-4000-8000-000000000001",
+                     *       "autorId": "00000000-0000-4000-8000-000000000008",
+                     *       "texto": "Pidió una pausa y luego retomó la actividad.",
+                     *       "fecha": "2026-01-10T10:20:00.000Z"
+                     *     }
+                     */
+                    "application/json": {
+                        texto: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        ninoId: string;
+                        /** Format: uuid */
+                        autorId: string;
+                        /** Format: date-time */
+                        fecha: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    listarExpedientes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "expedientes": [
+                     *         {
+                     *           "expedienteId": "00000000-0000-4000-8000-000000000009"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        expedientes: {
+                            /** Format: uuid */
+                            expedienteId: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    consultarChatPedagogico: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "consulta": "¿Qué puedo probar si hay ruido?"
+                 *     }
+                 */
+                "application/json": {
+                    consulta: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "student_id": "00000000-0000-4000-8000-000000000001",
+                     *       "respuesta": "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo.",
+                     *       "requiereValidacionHumana": true
+                     *     }
+                     */
+                    "application/json": {
+                        /** Format: uuid */
+                        student_id: string;
+                        respuesta: string;
+                        /** @constant */
+                        requiereValidacionHumana: true;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    prepararDiac: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "expedienteId": "00000000-0000-4000-8000-000000000009",
+                 *       "grado": 2
+                 *     }
+                 */
+                "application/json": {
+                    /** Format: uuid */
+                    expedienteId: string;
+                    /** @enum {number} */
+                    grado: 1 | 2 | 3;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "estado": "PENDIENTE_VALIDACION_HUMANA",
+                     *       "requiereValidacionHumana": true,
+                     *       "exportable": false,
+                     *       "observaciones": [
+                     *         "En la mayoría de los registros recientes se señaló ruido antes del episodio."
+                     *       ],
+                     *       "sugerencias": [
+                     *         "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo."
+                     *       ],
+                     *       "referencias": [
+                     *         {
+                     *           "tema": "LOEI",
+                     *           "fuente": "Ley Orgánica de Educación Intercultural, edición consultada de 2024, art. 47",
+                     *           "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2024/01/Ley-organica-de-educacion-intercultural-LOEI-reformada.pdf#page=49",
+                     *           "revision": "Comprobar si el apoyo facilita la participación y reduce una barrera del entorno."
+                     *         },
+                     *         {
+                     *           "tema": "DIAC",
+                     *           "fuente": "Acuerdo MINEDUC-ME-2016-00122-A codificado, arts. 12 y 13",
+                     *           "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2022/10/Acuerdo-No-MINEDUC-ME-2016-00122-A_Codificado.pdf#page=6",
+                     *           "revision": "Contrastar el ajuste con la planificación individual aplicable y la planificación del aula."
+                     *         },
+                     *         {
+                     *           "tema": "NEE",
+                     *           "fuente": "Acuerdo MINEDUC-MINEDUC-2023-00084-A, arts. 7 a 9",
+                     *           "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2023/11/MINEDUC-MINEDUC-2023-00084-A.pdf#page=6",
+                     *           "revision": "Revisar la accesibilidad del material y del espacio con el equipo educativo."
+                     *         },
+                     *         {
+                     *           "tema": "SALUD_MENTAL",
+                     *           "fuente": "Ley Orgánica de Salud Mental, Registro Oficial 471 de 2024, p. 8",
+                     *           "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2024/07/LEY-ORGANICA-SALUD-MENTAL.pdf#page=8",
+                     *           "revision": "Valorar el bienestar en el entorno educativo y mantener el alcance pedagógico."
+                     *         }
+                     *       ],
+                     *       "limites": [
+                     *         "Requiere validación humana antes de cualquier uso o exportación. Verificar vigencia y pertinencia de las referencias.",
+                     *         "Los registros no establecen causas ni permiten diagnosticar o prescribir tratamientos.",
+                     *         "Revisar la propuesta con el docente. Los registros pueden incluir situaciones fuera del aula."
+                     *       ],
+                     *       "grado": 2,
+                     *       "editable": true,
+                     *       "aprobado": false,
+                     *       "respaldoLocal": false,
+                     *       "campos": {
+                     *         "objetivo": "Mantener el objetivo del grupo y ofrecer distintas formas de participar.",
+                     *         "estrategia": "Presentar la tarea en pasos breves y modelar el primero.",
+                     *         "evaluacion": "Permitir una respuesta oral, visual o práctica con el mismo criterio de logro.",
+                     *         "apoyo": "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo."
+                     *       },
+                     *       "expedienteId": "00000000-0000-4000-8000-000000000009"
+                     *     }
+                     */
+                    "application/json": {
+                        /** @constant */
+                        estado: "PENDIENTE_VALIDACION_HUMANA";
+                        /** @constant */
+                        requiereValidacionHumana: true;
+                        /** @constant */
+                        exportable: false;
+                        observaciones: string[];
+                        sugerencias: string[];
+                        limites: string[];
+                        referencias: {
+                            /** @enum {string} */
+                            tema: "LOEI" | "DIAC" | "NEE" | "SALUD_MENTAL";
+                            fuente: string;
+                            /** Format: uri */
+                            url: string;
+                            revision: string;
+                        }[];
+                        /** Format: uuid */
+                        expedienteId: string;
+                        /** @enum {number} */
+                        grado: 1 | 2 | 3;
+                        /** @constant */
+                        editable: true;
+                        /** @constant */
+                        aprobado: false;
+                        respaldoLocal: boolean;
+                        campos: {
+                            objetivo: string;
+                            estrategia: string;
+                            evaluacion: string;
+                            apoyo: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            413: components["responses"]["Error413"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    validarDiac: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "expedienteId": "00000000-0000-4000-8000-000000000009",
+                 *       "grado": 2,
+                 *       "campos": {
+                 *         "objetivo": "Mantener el objetivo del grupo y ofrecer distintas formas de participar.",
+                 *         "estrategia": "Presentar la tarea en pasos breves y modelar el primero.",
+                 *         "evaluacion": "Permitir una respuesta oral, visual o práctica con el mismo criterio de logro.",
+                 *         "apoyo": "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo."
+                 *       },
+                 *       "aprobado": true
+                 *     }
+                 */
+                "application/json": {
+                    /** Format: uuid */
+                    expedienteId: string;
+                    /** @enum {number} */
+                    grado: 1 | 2 | 3;
+                    campos: {
+                        objetivo: string;
+                        estrategia: string;
+                        evaluacion: string;
+                        apoyo: string;
+                    };
+                    /** @constant */
+                    aprobado: true;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "expedienteId": "00000000-0000-4000-8000-000000000009",
+                     *       "grado": 2,
+                     *       "campos": {
+                     *         "objetivo": "Mantener el objetivo del grupo y ofrecer distintas formas de participar.",
+                     *         "estrategia": "Presentar la tarea en pasos breves y modelar el primero.",
+                     *         "evaluacion": "Permitir una respuesta oral, visual o práctica con el mismo criterio de logro.",
+                     *         "apoyo": "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo."
+                     *       },
+                     *       "estado": "VALIDADO_DECE",
+                     *       "version": 1,
+                     *       "validadoEn": "2026-01-10T10:30:00.000Z"
+                     *     }
+                     */
+                    "application/json": {
+                        /** Format: uuid */
+                        expedienteId: string;
+                        /** @enum {number} */
+                        grado: 1 | 2 | 3;
+                        campos: {
+                            objetivo: string;
+                            estrategia: string;
+                            evaluacion: string;
+                            apoyo: string;
+                        };
+                        /** @constant */
+                        estado: "VALIDADO_DECE";
+                        version: number;
+                        /** Format: date-time */
+                        validadoEn: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    cerrarTresToques: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @example 00000000-0000-4000-8000-000000000004 */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "antecedente": "RUIDO",
+                 *       "conducta": "LLANTO",
+                 *       "consecuencia": "PAUSA",
+                 *       "efectividad": null
+                 *     }
+                 */
+                "application/json": {
+                    /** @enum {string} */
+                    antecedente: "RUIDO" | "CAMBIO" | "ESPERA" | "OTRO";
+                    /** @enum {string} */
+                    conducta: "LLANTO" | "SE_CUBRE_LOS_OIDOS" | "SE_ALEJA" | "OTRA";
+                    /** @enum {string} */
+                    consecuencia: "PAUSA" | "MENOS_RUIDO" | "ACOMPANAMIENTO" | "OTRA";
+                    efectividad?: ("SI" | "PARCIAL" | "NO") | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "episodio": {
+                     *         "perfilId": "00000000-0000-4000-8000-000000000001",
+                     *         "antecedente": "RUIDO",
+                     *         "conducta": "LLANTO",
+                     *         "consecuencia": "PAUSA",
+                     *         "id": "00000000-0000-4000-8000-000000000002",
+                     *         "momento": "2026-01-10T10:05:00.000Z",
+                     *         "tecnica": "CIRCULO",
+                     *         "video": "/api/v1/videos/circulo.mp4",
+                     *         "efectividad": null,
+                     *         "valoradaEn": null,
+                     *         "cerradoEn": "2026-01-10T10:08:00.000Z"
+                     *       },
+                     *       "aviso": {
+                     *         "version": "1.1.0",
+                     *         "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                     *         "finalidades": {
+                     *           "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                     *           "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                     *           "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
+                     *         },
+                     *         "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                     *         "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        episodio: {
+                            /** Format: uuid */
+                            perfilId: string;
+                            /** @enum {string} */
+                            antecedente: "RUIDO" | "CAMBIO" | "ESPERA" | "OTRO";
+                            /** @enum {string} */
+                            conducta: "LLANTO" | "SE_CUBRE_LOS_OIDOS" | "SE_ALEJA" | "OTRA";
+                            /** @enum {string} */
+                            consecuencia: "PAUSA" | "MENOS_RUIDO" | "ACOMPANAMIENTO" | "OTRA";
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: date-time */
+                            momento: string;
+                            tecnica: string;
+                            video: string;
+                            efectividad: ("SI" | "PARCIAL" | "NO") | null;
+                            valoradaEn: string | null;
+                            /** Format: date-time */
+                            cerradoEn: string;
+                        };
+                        aviso: {
+                            version: string;
+                            alcance: string;
+                            acceso: string;
+                            retiro: string;
+                            finalidades: {
+                                REGISTRO_ABC: string;
+                                INTERVENCION: string;
+                                HISTORIAL: string;
+                            };
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    consultarPermisoAnalisis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "aviso": {
+                     *         "version": "1.0.0",
+                     *         "finalidad": "ANALISIS_LOCAL",
+                     *         "alcance": "Preparar un borrador educativo local con una categoría recurrente de los últimos 20 registros ABC. Requiere revisión humana.",
+                     *         "acceso": "Solo psicología o DECE/Inclusión con historial y permiso específico. Sin envío externo ni exportación.",
+                     *         "retiro": "La familia puede rechazar o retirar este permiso. Se conservan las decisiones y la ayuda inmediata sigue disponible."
+                     *       },
+                     *       "decisiones": [
+                     *         {
+                     *           "perfilId": "00000000-0000-4000-8000-000000000001",
+                     *           "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                     *           "finalidad": "ANALISIS_LOCAL",
+                     *           "decision": "ACEPTAR",
+                     *           "version": "1.0.0",
+                     *           "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                     *           "momento": "2026-01-10T10:04:00.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        aviso: {
+                            version: string;
+                            /** @constant */
+                            finalidad: "ANALISIS_LOCAL";
+                            alcance: string;
+                            acceso: string;
+                            retiro: string;
+                        };
+                        decisiones: {
+                            /** Format: uuid */
+                            destinatarioId: string;
+                            /** @enum {string} */
+                            decision: "ACEPTAR" | "RECHAZAR" | "RETIRAR";
+                            version: string;
+                            /** Format: uuid */
+                            perfilId: string;
+                            /** Format: uuid */
+                            autorizanteId: string;
+                            /** @constant */
+                            finalidad: "ANALISIS_LOCAL";
+                            /** Format: date-time */
+                            momento: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    decidirPermisoAnalisis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                 *       "decision": "ACEPTAR",
+                 *       "version": "1.0.0"
+                 *     }
+                 */
+                "application/json": {
+                    /** Format: uuid */
+                    destinatarioId: string;
+                    /** @enum {string} */
+                    decision: "ACEPTAR" | "RECHAZAR" | "RETIRAR";
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "aviso": {
+                     *         "version": "1.0.0",
+                     *         "finalidad": "ANALISIS_LOCAL",
+                     *         "alcance": "Preparar un borrador educativo local con una categoría recurrente de los últimos 20 registros ABC. Requiere revisión humana.",
+                     *         "acceso": "Solo psicología o DECE/Inclusión con historial y permiso específico. Sin envío externo ni exportación.",
+                     *         "retiro": "La familia puede rechazar o retirar este permiso. Se conservan las decisiones y la ayuda inmediata sigue disponible."
+                     *       },
+                     *       "constancia": {
+                     *         "perfilId": "00000000-0000-4000-8000-000000000001",
+                     *         "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                     *         "finalidad": "ANALISIS_LOCAL",
+                     *         "decision": "ACEPTAR",
+                     *         "version": "1.0.0",
+                     *         "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                     *         "momento": "2026-01-10T10:04:00.000Z"
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        aviso: {
+                            version: string;
+                            /** @constant */
+                            finalidad: "ANALISIS_LOCAL";
+                            alcance: string;
+                            acceso: string;
+                            retiro: string;
+                        };
+                        constancia: {
+                            /** Format: uuid */
+                            destinatarioId: string;
+                            /** @enum {string} */
+                            decision: "ACEPTAR" | "RECHAZAR" | "RETIRAR";
+                            version: string;
+                            /** Format: uuid */
+                            perfilId: string;
+                            /** Format: uuid */
+                            autorizanteId: string;
+                            /** @constant */
+                            finalidad: "ANALISIS_LOCAL";
+                            /** Format: date-time */
+                            momento: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    consultarPermisoAnalisisExterno: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "aviso": {
+                     *         "version": "1.0.0",
+                     *         "finalidad": "ANALISIS_EXTERNO_IA",
+                     *         "alcance": "Enviar únicamente una categoría pedagógica general anonimizada (AMBIENTE, TRANSICIONES o TIEMPOS) a un proveedor externo de IA para preparar un borrador educativo. No envía datos personales, audios, imágenes ni documentos. Requiere revisión humana.",
+                     *         "acceso": "Opcional y desactivado por defecto. Solo psicología o DECE/Inclusión con historial vigente y esta autorización explícita adicional, independiente de ANALISIS_LOCAL. Sin exportación.",
+                     *         "retiro": "La familia o representante puede rechazar o retirar este permiso en cualquier momento. El retiro bloquea envíos externos futuros y conserva las decisiones, la ayuda local de crisis y el reporte básico."
+                     *       },
+                     *       "decisiones": [
+                     *         {
+                     *           "perfilId": "00000000-0000-4000-8000-000000000001",
+                     *           "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                     *           "finalidad": "ANALISIS_EXTERNO_IA",
+                     *           "decision": "ACEPTAR",
+                     *           "version": "1.0.0",
+                     *           "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                     *           "momento": "2026-01-10T10:04:30.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        aviso: {
+                            version: string;
+                            /** @constant */
+                            finalidad: "ANALISIS_EXTERNO_IA";
+                            alcance: string;
+                            acceso: string;
+                            retiro: string;
+                        };
+                        decisiones: {
+                            /** Format: uuid */
+                            destinatarioId: string;
+                            /** @enum {string} */
+                            decision: "ACEPTAR" | "RECHAZAR" | "RETIRAR";
+                            version: string;
+                            /** Format: uuid */
+                            perfilId: string;
+                            /** Format: uuid */
+                            autorizanteId: string;
+                            /** @constant */
+                            finalidad: "ANALISIS_EXTERNO_IA";
+                            /** Format: date-time */
+                            momento: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    decidirPermisoAnalisisExterno: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                 *       "decision": "ACEPTAR",
+                 *       "version": "1.0.0"
+                 *     }
+                 */
+                "application/json": {
+                    /** Format: uuid */
+                    destinatarioId: string;
+                    /** @enum {string} */
+                    decision: "ACEPTAR" | "RECHAZAR" | "RETIRAR";
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "aviso": {
+                     *         "version": "1.0.0",
+                     *         "finalidad": "ANALISIS_EXTERNO_IA",
+                     *         "alcance": "Enviar únicamente una categoría pedagógica general anonimizada (AMBIENTE, TRANSICIONES o TIEMPOS) a un proveedor externo de IA para preparar un borrador educativo. No envía datos personales, audios, imágenes ni documentos. Requiere revisión humana.",
+                     *         "acceso": "Opcional y desactivado por defecto. Solo psicología o DECE/Inclusión con historial vigente y esta autorización explícita adicional, independiente de ANALISIS_LOCAL. Sin exportación.",
+                     *         "retiro": "La familia o representante puede rechazar o retirar este permiso en cualquier momento. El retiro bloquea envíos externos futuros y conserva las decisiones, la ayuda local de crisis y el reporte básico."
+                     *       },
+                     *       "constancia": {
+                     *         "perfilId": "00000000-0000-4000-8000-000000000001",
+                     *         "destinatarioId": "00000000-0000-4000-8000-000000000006",
+                     *         "finalidad": "ANALISIS_EXTERNO_IA",
+                     *         "decision": "ACEPTAR",
+                     *         "version": "1.0.0",
+                     *         "autorizanteId": "00000000-0000-4000-8000-000000000003",
+                     *         "momento": "2026-01-10T10:04:30.000Z"
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        aviso: {
+                            version: string;
+                            /** @constant */
+                            finalidad: "ANALISIS_EXTERNO_IA";
+                            alcance: string;
+                            acceso: string;
+                            retiro: string;
+                        };
+                        constancia: {
+                            /** Format: uuid */
+                            destinatarioId: string;
+                            /** @enum {string} */
+                            decision: "ACEPTAR" | "RECHAZAR" | "RETIRAR";
+                            version: string;
+                            /** Format: uuid */
+                            perfilId: string;
+                            /** Format: uuid */
+                            autorizanteId: string;
+                            /** @constant */
+                            finalidad: "ANALISIS_EXTERNO_IA";
+                            /** Format: date-time */
+                            momento: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    prepararBorrador: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "ambito": "AULA"
+                 *     }
+                 */
+                "application/json": {
+                    /** @enum {string} */
+                    ambito: "AULA" | "GENERAL";
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "estado": "PENDIENTE_VALIDACION_HUMANA",
+                     *       "requiereValidacionHumana": true,
+                     *       "exportable": false,
+                     *       "observaciones": [
+                     *         "En la mayoría de los registros recientes se señaló ruido antes del episodio."
+                     *       ],
+                     *       "sugerencias": [
+                     *         "Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo."
+                     *       ],
+                     *       "referencias": [
+                     *         {
+                     *           "tema": "LOEI",
+                     *           "fuente": "Ley Orgánica de Educación Intercultural, edición consultada de 2024, art. 47",
+                     *           "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2024/01/Ley-organica-de-educacion-intercultural-LOEI-reformada.pdf#page=49",
+                     *           "revision": "Comprobar si el apoyo facilita la participación y reduce una barrera del entorno."
+                     *         },
+                     *         {
+                     *           "tema": "DIAC",
+                     *           "fuente": "Acuerdo MINEDUC-ME-2016-00122-A codificado, arts. 12 y 13",
+                     *           "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2022/10/Acuerdo-No-MINEDUC-ME-2016-00122-A_Codificado.pdf#page=6",
+                     *           "revision": "Contrastar el ajuste con la planificación individual aplicable y la planificación del aula."
+                     *         },
+                     *         {
+                     *           "tema": "NEE",
+                     *           "fuente": "Acuerdo MINEDUC-MINEDUC-2023-00084-A, arts. 7 a 9",
+                     *           "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2023/11/MINEDUC-MINEDUC-2023-00084-A.pdf#page=6",
+                     *           "revision": "Revisar la accesibilidad del material y del espacio con el equipo educativo."
+                     *         },
+                     *         {
+                     *           "tema": "SALUD_MENTAL",
+                     *           "fuente": "Ley Orgánica de Salud Mental, Registro Oficial 471 de 2024, p. 8",
+                     *           "url": "https://educacion.gob.ec/wp-content/uploads/downloads/2024/07/LEY-ORGANICA-SALUD-MENTAL.pdf#page=8",
+                     *           "revision": "Valorar el bienestar en el entorno educativo y mantener el alcance pedagógico."
+                     *         }
+                     *       ],
+                     *       "limites": [
+                     *         "Requiere validación humana antes de cualquier uso o exportación. Verificar vigencia y pertinencia de las referencias.",
+                     *         "Los registros no establecen causas ni permiten diagnosticar o prescribir tratamientos.",
+                     *         "Revisar la propuesta con el docente. Los registros pueden incluir situaciones fuera del aula."
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @constant */
+                        estado: "PENDIENTE_VALIDACION_HUMANA";
+                        /** @constant */
+                        requiereValidacionHumana: true;
+                        /** @constant */
+                        exportable: false;
+                        observaciones: string[];
+                        sugerencias: string[];
+                        limites: string[];
+                        referencias: {
+                            /** @enum {string} */
+                            tema: "LOEI" | "DIAC" | "NEE" | "SALUD_MENTAL";
+                            fuente: string;
+                            /** Format: uri */
+                            url: string;
+                            revision: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            413: components["responses"]["Error413"];
+            422: components["responses"]["Error422"];
+            500: components["responses"]["Error500"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    reporteBasico: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "total": 5,
+                     *       "si": 2,
+                     *       "parcial": 1,
+                     *       "no": 1,
+                     *       "sinValoracion": 1
+                     *     }
+                     */
+                    "application/json": {
+                        total: number;
+                        si: number;
+                        parcial: number;
+                        no: number;
+                        sinValoracion: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
     registrar: {
         parameters: {
             query?: never;
@@ -1696,6 +3135,108 @@ export interface operations {
             500: components["responses"]["Error500"];
         };
     };
+    cerrarCrisis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+                /** @example 00000000-0000-4000-8000-000000000002 */
+                episodioId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "efectividad": null
+                 *     }
+                 */
+                "application/json": {
+                    efectividad?: ("SI" | "PARCIAL" | "NO") | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "episodio": {
+                     *         "perfilId": "00000000-0000-4000-8000-000000000001",
+                     *         "antecedente": "RUIDO",
+                     *         "conducta": "LLANTO",
+                     *         "consecuencia": "PAUSA",
+                     *         "id": "00000000-0000-4000-8000-000000000002",
+                     *         "momento": "2026-01-10T10:05:00.000Z",
+                     *         "tecnica": "CIRCULO",
+                     *         "video": "/api/v1/videos/circulo.mp4",
+                     *         "efectividad": null,
+                     *         "valoradaEn": null,
+                     *         "cerradoEn": "2026-01-10T10:08:00.000Z"
+                     *       },
+                     *       "aviso": {
+                     *         "version": "1.1.0",
+                     *         "alcance": "Orientación educativa. No ofrece diagnóstico ni sustituye la atención profesional.",
+                     *         "finalidades": {
+                     *           "REGISTRO_ABC": "Guardar alias, edad, observaciones y valoraciones para priorizar apoyos de este perfil.",
+                     *           "INTERVENCION": "Permitir al docente o psicólogo elegido registrar episodios y valorar los propios. El docente asignado también podrá leer las pautas de aula autorizadas para su materia.",
+                     *           "HISTORIAL": "Permitir a la persona elegida de psicología o DECE/Inclusión consultar el historial ABC y las valoraciones."
+                     *         },
+                     *         "acceso": "La familia o representante titular gestiona el perfil. Cada permiso adicional empieza desactivado.",
+                     *         "retiro": "Puedes retirar permisos en consentimientos. El retiro bloquea usos futuros y conserva la constancia y los registros previos. La ayuda local sigue disponible."
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        episodio: {
+                            /** Format: uuid */
+                            perfilId: string;
+                            /** @enum {string} */
+                            antecedente: "RUIDO" | "CAMBIO" | "ESPERA" | "OTRO";
+                            /** @enum {string} */
+                            conducta: "LLANTO" | "SE_CUBRE_LOS_OIDOS" | "SE_ALEJA" | "OTRA";
+                            /** @enum {string} */
+                            consecuencia: "PAUSA" | "MENOS_RUIDO" | "ACOMPANAMIENTO" | "OTRA";
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: date-time */
+                            momento: string;
+                            tecnica: string;
+                            video: string;
+                            efectividad: ("SI" | "PARCIAL" | "NO") | null;
+                            valoradaEn: string | null;
+                            cerradoEn: string | null;
+                        };
+                        aviso: {
+                            version: string;
+                            alcance: string;
+                            acceso: string;
+                            retiro: string;
+                            finalidades: {
+                                REGISTRO_ABC: string;
+                                INTERVENCION: string;
+                                HISTORIAL: string;
+                            };
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+        };
+    };
     historial: {
         parameters: {
             query?: {
@@ -1813,6 +3354,11 @@ export interface operations {
                      * @example {
                      *       "recursos": [
                      *         {
+                     *           "tecnica": "HORIZONTE",
+                     *           "video": "/api/v1/videos/horizonte.mp4",
+                     *           "guia": "Invita a observar el horizonte. Deja que elija si quiere continuar."
+                     *         },
+                     *         {
                      *           "tecnica": "CIRCULO",
                      *           "video": "/api/v1/videos/circulo.mp4",
                      *           "guia": "Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere."
@@ -1879,6 +3425,11 @@ export interface operations {
                      *           "tecnica": "CIRCULO",
                      *           "video": "/api/v1/videos/circulo.mp4",
                      *           "guia": "Ofrece mirar el círculo en silencio. Haz una pausa si lo prefiere."
+                     *         },
+                     *         {
+                     *           "tecnica": "HORIZONTE",
+                     *           "video": "/api/v1/videos/horizonte.mp4",
+                     *           "guia": "Invita a observar el horizonte. Deja que elija si quiere continuar."
                      *         }
                      *       ],
                      *       "aviso": {
@@ -1914,6 +3465,283 @@ export interface operations {
                     };
                 };
             };
+            500: components["responses"]["Error500"];
+        };
+    };
+    listarDocumentos: {
+        parameters: {
+            query?: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                studentId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "documentos": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8000-000000000009",
+                     *           "studentId": "00000000-0000-4000-8000-000000000001",
+                     *           "contentType": "application/pdf",
+                     *           "sizeBytes": 12,
+                     *           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                     *           "createdAt": "2026-01-10T11:00:00.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        documentos: {
+                            /** Format: uuid */
+                            id: string;
+                            studentId: string | null;
+                            /** @enum {string} */
+                            contentType: "application/pdf" | "text/csv" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                            sizeBytes: number;
+                            sha256: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    subirDocumento: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "studentId": "00000000-0000-4000-8000-000000000001",
+                 *       "contentType": "application/pdf",
+                 *       "contenidoBase64": "JVBERi0xLjQK"
+                 *     }
+                 */
+                "application/json": {
+                    /** Format: uuid */
+                    studentId?: string;
+                    /** @enum {string} */
+                    contentType: "application/pdf" | "text/csv" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                    contenidoBase64: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "documento": {
+                     *         "id": "00000000-0000-4000-8000-000000000009",
+                     *         "studentId": "00000000-0000-4000-8000-000000000001",
+                     *         "contentType": "application/pdf",
+                     *         "sizeBytes": 12,
+                     *         "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                     *         "createdAt": "2026-01-10T11:00:00.000Z"
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        documento: {
+                            /** Format: uuid */
+                            id: string;
+                            studentId: string | null;
+                            /** @enum {string} */
+                            contentType: "application/pdf" | "text/csv" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                            sizeBytes: number;
+                            sha256: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    descargarDocumento: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contenido binario del documento privado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "text/csv": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    previsualizarImportacion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "formato": "CSV",
+                 *       "contenidoBase64": "Y2xhdmVFeHRlcm5hLGFsaWFzLGVkYWQsY3Vyc29Ob21icmUKRVNULTAwMSxTb2wsNSxJbmljaWFsIDIK"
+                 *     }
+                 */
+                "application/json": {
+                    /** @enum {string} */
+                    formato: "CSV" | "XLSX";
+                    contenidoBase64: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "totalFilas": 2,
+                     *       "validas": 1,
+                     *       "invalidas": 1,
+                     *       "duplicadasEnArchivo": 0,
+                     *       "yaRegistradas": 0,
+                     *       "errores": [
+                     *         {
+                     *           "fila": 3,
+                     *           "campo": "cursoNombre",
+                     *           "codigo": "CURSO_INVALIDO",
+                     *           "mensaje": "El curso o grado no existe en la institución."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        totalFilas: number;
+                        validas: number;
+                        invalidas: number;
+                        duplicadasEnArchivo: number;
+                        yaRegistradas: number;
+                        errores: {
+                            fila: number;
+                            campo: string;
+                            codigo: string;
+                            mensaje: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    confirmarImportacion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @example 00000000-0000-4000-8000-000000000004 */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "formato": "CSV",
+                 *       "contenidoBase64": "Y2xhdmVFeHRlcm5hLGFsaWFzLGVkYWQsY3Vyc29Ob21icmUKRVNULTAwMSxTb2wsNSxJbmljaWFsIDIK"
+                 *     }
+                 */
+                "application/json": {
+                    /** @enum {string} */
+                    formato: "CSV" | "XLSX";
+                    contenidoBase64: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "importId": "00000000-0000-4000-8000-000000000010",
+                     *       "reintento": false,
+                     *       "aceptados": 1,
+                     *       "yaRegistrados": 0
+                     *     }
+                     */
+                    "application/json": {
+                        /** Format: uuid */
+                        importId: string;
+                        reintento: boolean;
+                        aceptados: number;
+                        yaRegistrados: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            422: components["responses"]["Error422"];
             500: components["responses"]["Error500"];
         };
     };
