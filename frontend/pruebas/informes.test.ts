@@ -404,7 +404,7 @@ const VOZ = `POST /api/v1/ninos/${ID_SOL}/voz?modo=libre`
 const dictado = (dicho: string) => Response.json({ student_id: ID_SOL, texto: dicho, editable: true, registrado: false })
 
 /** Abre el informe de Sol en el modo normal. La clave de `aMedida` es el método y la dirección. */
-async function abrirNormal(t: TestContext, aMedida: AMedida = {}) {
+async function abrirNormal(t: TestContext, aMedida: AMedida = {}, alAbrir = /Para qué se usa/) {
   const llamadas: Llamada[] = []
   const consola = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => t.mock.method(console, m, () => {}))
   const real = globalThis.fetch
@@ -417,12 +417,13 @@ async function abrirNormal(t: TestContext, aMedida: AMedida = {}) {
     if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
     if (url.endsWith('/cursos')) return Response.json({ cursos: [{ id: 'c1', nombre: 'Inicial 2', age_segment: 'INFANTIL' }] })
     if (url.endsWith('/estudiantes')) return Response.json({ estudiantes: [{ id: ID_SOL, alias: 'Sol', cursoId: 'c1', cursoNombre: 'Inicial 2' }, { id: ID_MAR, alias: 'Mar', cursoId: 'c1', cursoNombre: 'Inicial 2' }] })
+    if (url.endsWith('/expedientes')) return Response.json({ expedientes: [] }) // vacía con 200: hay permiso
     if (url.includes('/documentos?studentId=')) return Response.json({ documentos: [] })
     throw new Error('Petición inesperada ' + que)
   })
   const sesion = await entrar(t, 'inclusion@example.test', AppNormal)
   await sesion.ir(SOL)
-  await esperar('abrir el informe', () => texto().includes('Para qué se usa'))
+  await esperar('abrir el informe', () => alAbrir.test(texto()))
   return { ...sesion, llamadas, consola, cuantas: (que: string) => llamadas.filter((l) => l.que === que).length }
 }
 
@@ -912,14 +913,14 @@ test('guardar: si la consulta también falla no se puede reenviar', async (t) =>
 })
 
 test('guardar: un rechazo del segundo intento no prueba que el primero no se guardó', async (t) => {
-  await abrirNormal(t, { [SUBIR]: (n) => n === 1 ? sinRed() : fallo(403)(), [LISTAR]: () => Response.json({ documentos: [] }) })
+  await abrirNormal(t, { [SUBIR]: (n) => n === 1 ? sinRed() : fallo(413)(), [LISTAR]: () => Response.json({ documentos: [] }) })
   await escribir('Resumen')
   await adjuntar()
   await cuando(/No sabemos si se guardó/)
   await pulsar('Comprobar')
   await cuando(/podría quedar duplicado/)
   await pulsar('Enviar otra vez')
-  await cuando(/no puede agregar documentos/)
+  await cuando(/pesa demasiado/)
   assert.match(revision(), /Sin confirmar\..*No sabemos si se guardó/)
 })
 
@@ -931,7 +932,7 @@ test('guardar: una respuesta con otra huella no cuenta como confirmación', asyn
   assert.doesNotMatch(texto(), /El servidor confirmó/)
 })
 
-for (const [status, mensaje, envios] of [[400, /no aceptó este archivo/, 2], [413, /pesa demasiado/, 2], [403, /no puede agregar documentos/, 1], [503, /no está disponible ahora/, 1]] as const) {
+for (const [status, mensaje, envios] of [[400, /no aceptó este archivo/, 2], [413, /pesa demasiado/, 2], [503, /no está disponible ahora/, 1]] as const) {
   test(`guardar: ${status} se explica sin reintentar, y el informe sigue ahí`, async (t) => {
     const { cuantas } = await abrirNormal(t, { [SUBIR]: fallo(status) })
     await conPdf()
@@ -996,6 +997,165 @@ test('guardar: con emojis en el resumen se avisa antes y no se quitan solos', as
   assert.equal(cuantas(SUBIR), 0)
 })
 
+// --- Permiso del historial ---
+const EXPEDIENTES = `GET /api/v1/ninos/${ID_SOL}/expedientes`
+const conPermiso = () => Response.json({ expedientes: [] })
+/** Permite las primeras `veces` consultas y después responde 403. */
+const retirarTras = (veces: number) => (n: number) => n <= veces ? conPermiso() : fallo(403)()
+/** El formulario se cerró y no queda nada del borrador. */
+function sinBorrador() {
+  assert.ok(!document.querySelector('.informe'), 'el formulario sigue abierto')
+  assert.doesNotMatch(texto(), /informe\.pdf|Texto privado/)
+  assert.equal(direcciones.size, 0)
+}
+
+test('permiso: sin permiso al abrir no aparece el formulario', async (t) => {
+  const { cuantas } = await abrirNormal(t, { [EXPEDIENTES]: fallo(403) }, /no tiene permiso para el historial|Para qué se usa/)
+  sinBorrador()
+  assert.match(texto(), /no tiene permiso para el historial/)
+  assert.ok(!hayBoton('Reintentar'))
+  assert.doesNotMatch(texto(), /detalle interno/)
+  assert.equal(cuantas(EXPEDIENTES), 1)
+})
+
+test('permiso: si falla la comprobación al abrir se puede reintentar', async (t) => {
+  await abrirNormal(t, { [EXPEDIENTES]: (n) => n === 1 ? sinRed() : n === 2 ? fallo(500)() : conPermiso() }, /No hay conexión|Para qué se usa/)
+  sinBorrador()
+  await pulsar('Reintentar')
+  await cuando(/Ohana no pudo responder/)
+  await pulsar('Reintentar')
+  await cuando(/Para qué se usa/)
+})
+
+test('permiso: retirado antes de enviar, no se envía nada y se borra el borrador', async (t) => {
+  aparatos(t)
+  const { cuantas } = await abrirNormal(t, { [EXPEDIENTES]: retirarTras(1) })
+  await conPdf()
+  await tomarFoto()
+  await pulsar('Usar esta foto')
+  await escribir('Texto privado')
+  await adjuntar()
+  await cuando(/Cerramos el informe/)
+  assert.equal(cuantas(SUBIR), 0)
+  sinBorrador()
+  assert.doesNotMatch(texto(), /se guardó|sin confirmar/)
+})
+
+test('permiso: retirado entre el primer y el segundo archivo, se dice cuál se guardó', async (t) => {
+  const { guardar } = almacen()
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => guardar(init), [EXPEDIENTES]: retirarTras(2) })
+  await conPdf()
+  await escribir('Texto privado')
+  await adjuntar()
+  await cuando(/Cerramos el informe.*Antes de eso se guardó en el servidor: el PDF que elegiste\./)
+  assert.equal(cuantas(SUBIR), 1)
+  sinBorrador()
+})
+
+for (const [caso, permitidas, envios] of [['al comprobar', 2, 1], ['al guardar', 9, 2]]) test(`permiso: retirado ${caso} con un archivo sin confirmar, se dice`, async (t) => {
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (n) => n === 1 ? sinRed() : fallo(403)(), [EXPEDIENTES]: retirarTras(Number(permitidas)) })
+  await escribir('Texto privado')
+  await adjuntar()
+  await cuando(/No sabemos si se guardó/)
+  await pulsar('Comprobar')
+  await cuando(/podría quedar duplicado/)
+  await pulsar('Enviar otra vez')
+  await cuando(/Cerramos el informe.*sin confirmar y podría estar guardado: el PDF con las fotos y el resumen\./)
+  assert.equal(cuantas(SUBIR), envios)
+  sinBorrador()
+})
+
+for (const [caso, ruta] of [['guardar', SUBIR], ['consultar la lista', LISTAR]]) {
+  test(`permiso: con 403 al ${caso} se cierra y se borra todo`, async (t) => {
+    const { cuantas } = await abrirNormal(t, { [ruta]: fallo(403) })
+    await conPdf()
+    await escribir('Texto privado')
+    await adjuntar()
+    await cuando(/Cerramos el informe/)
+    assert.equal(cuantas(SUBIR), ruta === SUBIR ? 1 : 0)
+    sinBorrador()
+    assert.doesNotMatch(texto(), /se guardó|sin confirmar|detalle interno/)
+  })
+}
+
+test('permiso: un 403 solo de la voz bloquea el dictado y se puede seguir', async (t) => {
+  const { hablar } = microfono(t)
+  const respuesta = Promise.withResolvers<Response>()
+  const { cuantas } = await abrirNormal(t, { [VOZ]: fallo(403), [EXPEDIENTES]: (n) => n === 2 ? respuesta.promise : conPermiso(), [SUBIR]: (_n, init) => almacen().guardar(init) })
+  await escribir('Escrito antes.')
+  await dictar()
+  hablar()
+  await pulsar('Terminar dictado')
+  assert.equal(cuantas(EXPEDIENTES), 2)
+  // Mientras se comprueba, no se puede enviar.
+  assert.match(revision(), /Comprobando el permiso/)
+  assert.equal(boton('Adjuntar al perfil de Sol').getAttribute('aria-disabled'), 'true')
+  await pulsar('Adjuntar al perfil de Sol')
+  assert.ok(!hayBoton('Sí, adjuntar'))
+  await act(async () => respuesta.resolve(conPermiso()))
+  assert.match(texto(), /No tienes permiso para dictar/)
+  assert.ok(!hayBoton('Dictar'))
+  assert.equal(resumenEscrito(), 'Escrito antes.')
+  await escribir('Escrito a mano.')
+  await adjuntar()
+  await cuando(/El servidor confirmó/)
+})
+
+test('permiso: un 403 al dictar con el permiso retirado cierra todo y apaga la cámara y el micrófono', async (t) => {
+  const { apagados } = aparatos(t)
+  const camara = navigator.mediaDevices.getUserMedia
+  const { pista, hablar } = microfono(t)
+  const voz = navigator.mediaDevices.getUserMedia
+  Object.assign(navigator.mediaDevices, { getUserMedia: (pide: MediaStreamConstraints) => pide.video ? camara(pide) : voz(pide) })
+  const { guardar } = almacen()
+  await abrirNormal(t, { [VOZ]: fallo(403), [EXPEDIENTES]: retirarTras(3), [SUBIR]: (n, init) => n === 1 ? guardar(init) : fallo(503)() })
+  // Un archivo ya guardado antes de seguir editando también se menciona al final.
+  await conPdf()
+  await escribir('Texto privado')
+  await adjuntar()
+  await cuando(/no está disponible ahora/)
+  await pulsar('Seguir editando')
+  await abrirCamara()
+  await dictar()
+  hablar()
+  await pulsar('Terminar dictado')
+  await cuando(/Cerramos el informe.*se guardó en el servidor: el PDF que elegiste\./)
+  assert.ok(apagados())
+  assert.equal(pista.detenida, true)
+  sinBorrador()
+})
+
+test('permiso: si no se puede comprobar no se envía, se conserva el borrador y se puede reintentar', async (t) => {
+  await t.test('al enviar', async (t) => {
+    const { guardar } = almacen()
+    const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => guardar(init), [EXPEDIENTES]: (n) => n === 2 ? sinRed() : n === 3 ? fallo(500)() : conPermiso() })
+    await escribir('Resumen')
+    await adjuntar()
+    await cuando(/No hay conexión para comprobar el permiso/)
+    await pulsar('Reintentar')
+    await cuando(/No pudimos comprobar el permiso/)
+    assert.equal(cuantas(SUBIR), 0)
+    assert.equal(resumenEscrito(), 'Resumen')
+    await pulsar('Reintentar')
+    await cuando(/El servidor confirmó/)
+    assert.equal(cuantas(SUBIR), 1)
+  })
+  await t.test('al dictar', async (t) => {
+    const { hablar } = microfono(t)
+    await abrirNormal(t, { [VOZ]: fallo(403), [EXPEDIENTES]: (n) => n === 2 ? sinRed() : conPermiso() })
+    await escribir('Resumen')
+    await dictar()
+    hablar()
+    await pulsar('Terminar dictado')
+    await cuando(/No hay conexión para comprobar el permiso/)
+    await pulsar('Adjuntar al perfil de Sol')
+    assert.ok(!hayBoton('Sí, adjuntar'))
+    assert.equal(resumenEscrito(), 'Resumen')
+    await pulsar('Reintentar')
+    await revisar()
+  })
+})
+
 /** Abre un estudiante del modo de prueba, escribe un resumen y lo adjunta. */
 async function simular(t: TestContext, final: string, alias: string) {
   const sesion = await entrar(t, 'inclusion@example.test')
@@ -1029,7 +1189,8 @@ const CASOS: [alias: string, final: string, aviso: RegExp, botones: string[]][] 
   ['Bosque', '0151', /No sabemos si se guardó/, ['Comprobar', 'Enviar otra vez']],
   ['Cometa', '0152', /No sabemos si se guardó/, ['Comprobar', 'Comprobar']],
   ['Nube', '0101', /no está disponible ahora/, ['Enviar lo que falta']],
-  ['Río', '0121', /no puede agregar documentos/, []],
+  ['Río', '0121', /Cerramos el informe.*Modo de prueba: nada se guardó de verdad/, []],
+  ['Faro', '0154', /Cerramos el informe.*se guardó en el servidor: el PDF que elegiste/, []],
   ['Luna', '0113', /no aceptó este archivo/, []],
   ['Mar', '0112', /pesa demasiado/, []],
 ]
@@ -1049,3 +1210,10 @@ for (const [alias, final, aviso, botones] of CASOS) {
     await cuando(/Simulación terminada/)
   })
 }
+
+test('modo de prueba: Duna no tiene permiso y el informe no se abre', async (t) => {
+  const { ir } = await entrar(t, 'inclusion@example.test')
+  await ir(SOL.replace('0111', '0153'))
+  await cuando(/no tiene permiso para el historial/)
+  assert.ok(!document.querySelector('.informe'))
+})

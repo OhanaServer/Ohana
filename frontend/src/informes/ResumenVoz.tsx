@@ -26,19 +26,21 @@ type Props = {
   texto: string
   onTexto: Dispatch<SetStateAction<string>>
   onPendiente: (pendiente: boolean) => void
+  /** El servidor no permite dictar sobre este estudiante. */
+  bloqueada: boolean
+  onSinPermiso: () => void
 }
 
 /** Resumen del adulto, escrito o dictado. Cada dictado agrega texto que se puede corregir. */
-export function ResumenVoz({ cliente, estudianteId, texto, onTexto, onPendiente }: Props) {
+export function ResumenVoz({ cliente, estudianteId, texto, onTexto, onPendiente, bloqueada, onSinPermiso }: Props) {
   const id = useId()
   const [soloMiVoz, setSoloMiVoz] = useState(false)
-  const [sinPermiso, setSinPermiso] = useState(false)
   const { estado, iniciar, terminar, cancelar } = useDictado<string>({
     transcribir: (pcm, senal) => cliente.dictar(estudianteId, pcm, senal),
     alResultado: (nuevo) => onTexto((antes) => (antes.trim() ? `${antes.trimEnd()} ${nuevo}` : nuevo)),
     alError: (e) => {
       // Con 401, el cliente ya cierra la sesión.
-      if (e instanceof ErrorApi && e.tipo === 'sin-permiso') setSinPermiso(true)
+      if (e instanceof ErrorApi && e.tipo === 'sin-permiso') onSinPermiso()
       return e instanceof ErrorApi && (e.tipo === 'sin-permiso' || e.tipo === 'sin-sesion')
     },
   })
@@ -67,13 +69,12 @@ export function ResumenVoz({ cliente, estudianteId, texto, onTexto, onPendiente 
   }, [conMicrofono, cancelar])
 
   function empezar() {
-    if (!soloMiVoz || abierto) return
+    if (!soloMiVoz || abierto || bloqueada) return
     setSoloMiVoz(false) // se confirma antes de cada dictado
-    setSinPermiso(false)
     void iniciar('resumen')
   }
 
-  const fallo = sinPermiso ? `No tienes permiso para dictar sobre este estudiante. ${SEGUIR}` : FALLOS[estado]
+  const fallo = bloqueada ? `No tienes permiso para dictar sobre este estudiante. ${SEGUIR}` : FALLOS[estado]
   return (
     <section className="permiso" aria-labelledby="via-resumen">
       <h2 id="via-resumen">Resumen</h2>
@@ -87,7 +88,7 @@ export function ResumenVoz({ cliente, estudianteId, texto, onTexto, onPendiente 
       <h3>O díctalo</h3>
       <p>Graba solo tu voz, <strong>nunca la de niñas o niños</strong>. Cada dictado dura hasta {SEGUNDOS_VOZ} segundos y se agrega al resumen. El audio se borra al pasarlo a texto.</p>
       {SIMULACION && <p>En el modo de prueba, tu audio no se envía y el texto es un ejemplo.</p>}
-      {!abierto && (
+      {!abierto && !bloqueada && (
         <>
           <label className="informe-casilla">
             <input type="checkbox" checked={soloMiVoz} onChange={(e) => setSoloMiVoz(e.target.checked)} />

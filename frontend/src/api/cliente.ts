@@ -16,6 +16,7 @@ type Cuerpo<O extends keyof operations> =
 export type Perfiles = Json<'listarPerfiles', 200>
 export type Perfil = Json<'consultarPerfil', 200>
 export type Historial = Json<'historial', 200>
+export type Expedientes = Json<'listarExpedientes', 200>
 export type NuevaCrisis = Cuerpo<'registrarCrisis'>
 export type CrisisRegistrada = Json<'registrarCrisis', 201>
 export type Efectividad = NonNullable<Cuerpo<'cerrarCrisis'>['efectividad']>
@@ -269,6 +270,10 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
             const extra = consulta.size > 0 ? `?${consulta}` : ''
             return pedir<Historial>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/historial${extra}`, senal })
         },
+
+        /** DECE_INCLUSION: identificadores de expedientes, sin notas clínicas. */
+        expedientes: (perfilId: string, senal?: AbortSignal) =>
+            pedir<Expedientes>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/expedientes`, senal }),
 
         /**
          * Registra un episodio. Navegar a otra vista no cancela la escritura.

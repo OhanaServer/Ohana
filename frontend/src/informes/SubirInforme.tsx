@@ -8,13 +8,16 @@ import { MarcoEntrada } from '../componentes/MarcoEntrada'
 import { useFocoSeguro } from '../crisis/useFocoSeguro'
 import '../estilos/informes.css'
 import { ElegirPdf } from './ElegirPdf'
+import { comprobarPermiso, FALLOS_PERMISO, type FalloPermiso } from './permiso'
 import { ResumenVoz } from './ResumenVoz'
 import { RevisionEnvio } from './RevisionEnvio'
 import { huella, LIMITES, noAdmitidas, ordenar, SIMULACION, SIN_VER, sumarVista, tamano } from './servicio'
 import { Foto, TomarFoto } from './TomarFoto'
-import { useEnvio, type Archivo } from './useEnvio'
+import { useEnvio, type Archivo, type Via as ViaArchivo } from './useEnvio'
 
-type FalloVisible = Exclude<FalloDirectorio, 'sesion'> | 'ajeno'
+type FalloVisible = Exclude<FalloDirectorio, 'sesion'> | 'ajeno' | 'historial'
+/** Lo que pasó con los archivos hasta que se perdió el permiso. */
+type Cierre = { guardados: ViaArchivo[]; inciertos: ViaArchivo[] }
 type Props = { sesion: Sesion; cliente: ClienteOhana; salir: ReactNode; onSesionTerminada: () => void }
 
 const FALLOS: Record<FalloVisible, string> = {
@@ -22,7 +25,11 @@ const FALLOS: Record<FalloVisible, string> = {
   servidor: 'Ohana no pudo responder. Vuelve a intentarlo en un momento.',
   permiso: 'Tu cuenta no puede ver a este estudiante.',
   ajeno: 'Este estudiante no está en tu directorio. Vuelve y elige otro.',
+  historial: 'Tu cuenta no tiene permiso para el historial de este estudiante, así que no puedes agregar un informe. La familia puede no haberlo dado o haberlo retirado.',
 }
+// Sin el nombre del archivo: puede tener datos del estudiante.
+const ARCHIVOS: Record<ViaArchivo, string> = { pdf: 'el PDF que elegiste', propio: 'el PDF con las fotos y el resumen' }
+const nombrar = (vias: ViaArchivo[]) => (['pdf', 'propio'] as const).filter((v) => vias.includes(v)).map((v) => ARCHIVOS[v]).join(' y ')
 
 /**
  * Informe externo de un estudiante (OH-41), solo para DECE / Inclusión.
@@ -37,6 +44,7 @@ function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id
   const { token } = sesion
   const [estudiante, setEstudiante] = useState<Estudiante | null>(null)
   const [fallo, setFallo] = useState<FalloVisible | null>(null)
+  const [cierre, setCierre] = useState<Cierre | null>(null)
   const [intento, setIntento] = useState(0)
   const titulo = useRef<HTMLHeadingElement>(null)
   const terminar = useRef(onSesionTerminada)
@@ -45,17 +53,21 @@ function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id
   useEffect(() => {
     const control = new AbortController()
     // El id de la dirección no basta: el estudiante debe estar en el directorio de esta cuenta.
-    void Promise.all([leerCursos(token, control.signal), leerEstudiantes(token, '', control.signal)]).then(([cursos, lista]) => {
+    void Promise.all([leerCursos(token, control.signal), leerEstudiantes(token, '', control.signal)]).then(async ([cursos, lista]) => {
       if (control.signal.aborted) return
       if (cursos === 'sesion' || lista === 'sesion') return terminar.current()
       if (typeof cursos === 'string') return setFallo(cursos)
       if (typeof lista === 'string') return setFallo(lista)
       const elegido = lista.find((e) => e.id === id)
       if (!elegido || !cursos.some((c) => c.id === elegido.cursoId && c.age_segment === 'INFANTIL')) return setFallo('ajeno')
+      const permiso = await comprobarPermiso(cliente, id, control.signal)
+      // Con 401, el cliente ya cerró la sesión.
+      if (control.signal.aborted || permiso === 'sesion') return
+      if (permiso !== 'permitido') return setFallo(permiso === 'retirado' ? 'historial' : permiso)
       setEstudiante(elegido)
     })
     return () => control.abort()
-  }, [token, id, intento])
+  }, [token, id, cliente, intento])
 
   function reintentar() {
     titulo.current?.focus()
@@ -63,30 +75,48 @@ function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id
     setIntento(intento + 1)
   }
 
+  /** Se perdió el permiso: al quitar el formulario se borra el borrador y se apagan la cámara y el micrófono. */
+  function cerrar(datos: Cierre) {
+    setCierre(datos)
+    setEstudiante(null)
+    titulo.current?.focus()
+  }
+
   return (
     <MarcoEntrada institucion accion={<><Link className="enlace" to="/inclusion"><Icono nombre="volver" />Volver al directorio</Link>{salir}</>}>
       <h1 ref={titulo} tabIndex={-1}>{estudiante ? `Informe externo de ${estudiante.alias}` : 'Informe externo'}</h1>
       {estudiante && <p className="entrada-texto">{estudiante.cursoNombre}</p>}
-      <p role="status">{!estudiante && !fallo ? 'Buscando al estudiante…' : ''}</p>
+      <p role="status">{!estudiante && !fallo && !cierre ? 'Buscando al estudiante…' : ''}</p>
       {fallo && (
         <div role="alert" className="login-error">
           <Icono nombre="alerta" /><span>{FALLOS[fallo]}</span>
           {(fallo === 'conexion' || fallo === 'servidor') && <button className="boton secundario" onClick={reintentar}>Reintentar</button>}
         </div>
       )}
-      {estudiante && <Formulario estudiante={estudiante} cliente={cliente} />}
+      {cierre && (
+        <div role="alert" className="login-error">
+          <Icono nombre="alerta" />
+          <span>
+            Tu cuenta ya no tiene permiso para el historial de este estudiante. La familia puede haberlo retirado. Cerramos el informe y borramos de esta página lo que quedaba.
+            {cierre.guardados.length > 0 && ` Antes de eso se guardó en el servidor: ${nombrar(cierre.guardados)}.`}
+            {cierre.inciertos.length > 0 && ` Quedó sin confirmar y podría estar guardado: ${nombrar(cierre.inciertos)}.`}
+            {SIMULACION && ' Modo de prueba: nada se guardó de verdad.'}
+          </span>
+        </div>
+      )}
+      {estudiante && <Formulario estudiante={estudiante} cliente={cliente} onSinPermiso={cerrar} />}
     </MarcoEntrada>
   )
 }
 
 type Via = 'pdf' | 'foto' | 'resumen'
 type Paso = 'editar' | 'preparando' | 'revisar'
-type PropsFormulario = { estudiante: Estudiante; cliente: ClienteOhana }
+type PropsFormulario = { estudiante: Estudiante; cliente: ClienteOhana; onSinPermiso: (cierre: Cierre) => void }
 
 const VIAS: Record<Via, string> = { pdf: '"Archivo PDF"', foto: '"Foto del informe"', resumen: '"Resumen" (el dictado)' }
 
 /** El borrador vive solo en este estado: al salir o cerrar sesión desaparece con la pantalla. */
-function Formulario({ estudiante, cliente }: PropsFormulario) {
+function Formulario({ estudiante, cliente, onSinPermiso }: PropsFormulario) {
   const [pdf, setPdf] = useState<File | null>(null)
   const [fotos, setFotos] = useState<{ id: number; imagen: Blob }[]>([])
   const [resumen, setResumen] = useState('')
@@ -98,11 +128,17 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
   // Páginas vistas de cada archivo. Las del PDF elegido cuentan desde que se elige.
   const [vistas, setVistas] = useState({ pdf: SIN_VER, propio: SIN_VER })
   // Lo que el servidor confirma sale del borrador: al seguir editando queda solo lo que falta.
+  const guardados = useRef<ViaArchivo[]>([])
   const envio = useEnvio(cliente, estudiante.id, (via) => {
+    guardados.current.push(via)
     if (via === 'pdf') return setPdf(null)
     setFotos([])
     setResumen('')
-  })
+  }, (inciertos) => onSinPermiso({ guardados: guardados.current, inciertos }))
+  // Tras un 403 al dictar: puede faltar solo el permiso de voz o también el del historial.
+  const [sinVoz, setSinVoz] = useState(false)
+  const [permiso, setPermiso] = useState<'' | 'comprobando' | FalloPermiso>('')
+  const consulta = useRef<AbortController | null>(null)
   const { destino: revision, zona } = useFocoSeguro<HTMLHeadingElement>()
   const siguiente = useRef(1)
   const vigente = useRef(true)
@@ -119,13 +155,28 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
   }, [hayBorrador])
   useEffect(() => {
     vigente.current = true
-    return () => { vigente.current = false }
+    return () => {
+      vigente.current = false
+      consulta.current?.abort()
+    }
   }, [])
   useEffect(() => { if (terminado) revision.current?.focus() }, [terminado, revision])
 
+  /** Mientras no se sepa si sigue el permiso, no se puede enviar. */
+  async function revisarPermiso() {
+    setSinVoz(true)
+    setPermiso('comprobando')
+    const control = new AbortController()
+    consulta.current = control
+    const resultado = await comprobarPermiso(cliente, estudiante.id, control.signal)
+    if (control.signal.aborted || resultado === 'sesion') return
+    if (resultado === 'retirado') return onSinPermiso({ guardados: guardados.current, inciertos: [] })
+    setPermiso(resultado === 'permitido' ? '' : resultado)
+  }
+
   /** Crea los archivos que se van a enviar. Desde aquí sus bytes ya no cambian. */
   async function preparar() {
-    if (paso !== 'editar' || !hayContenido || pendientes.length > 0) return
+    if (paso !== 'editar' || !hayContenido || pendientes.length > 0 || permiso !== '') return
     setAviso('')
     const texto = ordenar(resumen)
     const raras = noAdmitidas(texto)
@@ -165,8 +216,9 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
   }
 
   function editar() {
-    const guardados = terminado ? [] : envio.archivos.filter((a) => a.estado === 'guardado')
-    setAviso(guardados.length > 0 ? `Ya está guardado y no hace falta repetirlo: ${guardados.map((a) => a.nombre).join(', ')}.` : '')
+    const listos = terminado ? [] : envio.archivos.filter((a) => a.estado === 'guardado')
+    if (terminado) guardados.current = []
+    setAviso(listos.length > 0 ? `Ya está guardado y no hace falta repetirlo: ${listos.map((a) => a.nombre).join(', ')}.` : '')
     envio.preparar([])
     setPaso('editar')
     revision.current?.focus()
@@ -219,7 +271,7 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
           setFotos((antes) => [...antes, { id, imagen }])
           setAviso('La foto está en la revisión.')
         }} />
-        <ResumenVoz cliente={cliente} estudianteId={estudiante.id} texto={resumen} onTexto={setResumen} onPendiente={marcar('resumen')} />
+        <ResumenVoz cliente={cliente} estudianteId={estudiante.id} texto={resumen} onTexto={setResumen} onPendiente={marcar('resumen')} bloqueada={sinVoz} onSinPermiso={() => void revisarPermiso()} />
       </div>
       <section className="permiso informe-revision" aria-labelledby="revision" {...zona}>
         <h2 id="revision" ref={revision} tabIndex={-1}>Revisión</h2>
@@ -256,8 +308,17 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
             )}
             {(fotos.length > 0 || resumen.trim()) && <p>Las fotos y el resumen se unen en un PDF. Lo verás antes de adjuntarlo.</p>}
             {pendientes.length > 0 && <p>Antes de adjuntar, usa o descarta lo que dejaste abierto en {pendientes.map((v) => VIAS[v]).join(' y ')}.</p>}
+            <p role="status">{permiso === 'comprobando' ? 'Comprobando el permiso. Espera un momento para adjuntar.' : ''}</p>
+            <div role="alert">
+              {(permiso === 'conexion' || permiso === 'servidor') && (
+                <div className="login-error">
+                  <Icono nombre="alerta" /><span>{FALLOS_PERMISO[permiso]} No se puede adjuntar todavía. Tu informe sigue aquí.</span>
+                  <button type="button" className="boton secundario" onClick={() => void revisarPermiso()}>Reintentar</button>
+                </div>
+              )}
+            </div>
             <div role="alert">{fallo && <p className="login-error"><Icono nombre="alerta" /><span>{fallo}</span></p>}</div>
-            <button type="button" className="boton" aria-disabled={fijo || !hayContenido || pendientes.length > 0} onClick={() => void preparar()}>{fijo ? 'Preparando…' : `Adjuntar al perfil de ${estudiante.alias}`}</button>
+            <button type="button" className="boton" aria-disabled={fijo || !hayContenido || pendientes.length > 0 || permiso !== ''} onClick={() => void preparar()}>{fijo ? 'Preparando…' : `Adjuntar al perfil de ${estudiante.alias}`}</button>
           </>
         )}
       </section>

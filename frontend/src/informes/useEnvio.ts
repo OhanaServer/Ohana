@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ErrorApi, type ClienteOhana } from '../api/cliente'
+import { comprobarPermiso, FALLOS_PERMISO } from './permiso'
 import { aBase64 } from './servicio'
 
 /**
@@ -26,7 +27,6 @@ const SIN_ENVIAR = 'No hay conexión. Todavía no se envió.'
 /** Qué pasó con un archivo que se envió, según la respuesta. Lo que no es un rechazo claro queda incierto. */
 function resultado(e: unknown): Pick<Archivo, 'estado' | 'motivo'> {
   const { tipo, estado } = e instanceof ErrorApi ? e : new ErrorApi('servidor')
-  if (tipo === 'sin-permiso') return { estado: 'rechazado', motivo: 'Tu cuenta no puede agregar documentos a este estudiante.' }
   if (estado === 413) return { estado: 'rechazado', motivo: 'El servidor dice que este archivo pesa demasiado.' }
   if (tipo === 'datos-invalidos') return { estado: 'rechazado', motivo: 'El servidor no aceptó este archivo. Usa otra copia.' }
   if (estado === 503) return { estado: 'pendiente', motivo: 'El servicio de documentos no está disponible ahora. Vuelve a intentarlo en un momento.' }
@@ -36,23 +36,24 @@ function resultado(e: unknown): Pick<Archivo, 'estado' | 'motivo'> {
 function falloLista(e: unknown, enviado: boolean) {
   const tipo = e instanceof ErrorApi ? e.tipo : 'servidor'
   const causa = tipo === 'sin-conexion' ? 'No hay conexión para comprobar la lista del servidor.'
-    : tipo === 'sin-permiso' ? 'Tu cuenta no puede consultar los documentos de este estudiante.' : 'No pudimos comprobar la lista del servidor.'
+ : 'No pudimos comprobar la lista del servidor.'
   return `${causa} Para no duplicarlo, ${enviado ? 'no se envió otra vez' : 'todavía no se envió'}.`
 }
 
 /**
  * Envío de los archivos confirmados (OH-41). La ruta no tiene borrado ni clave contra duplicados: nada se
  * reintenta solo, y antes de cada envío o reintento se busca el sha256 en la lista del servidor.
+ * Antes de cada archivo también se comprueba el permiso. onSinPermiso recibe los que quedaron sin confirmar.
  */
-export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado: (via: Via) => void) {
+export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado: (via: Via) => void, onSinPermiso: (inciertos: Via[]) => void) {
   const [archivos, setArchivos] = useState<Archivo[]>([])
   const [ocupado, setOcupado] = useState<'' | 'enviando' | 'comprobando'>('')
   const [sinComprobar, setSinComprobar] = useState(false)
   const lista = useRef<Archivo[]>([])
   const trabajo = useRef<AbortController | null>(null)
-  const avisar = useRef(onGuardado)
+  const avisar = useRef({ onGuardado, onSinPermiso })
 
-  useEffect(() => { avisar.current = onGuardado })
+  useEffect(() => { avisar.current = { onGuardado, onSinPermiso } })
 
   const poner = useCallback((nuevos: Archivo[]) => {
     lista.current = nuevos
@@ -71,11 +72,27 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
 
   function guardado(via: Via, motivo = '') {
     cambiar(via, { estado: 'guardado', motivo, bytes: null })
-    avisar.current(via)
+    avisar.current.onGuardado(via)
   }
 
   const sinGuardar = () => lista.current.filter((a) => a.estado !== 'guardado' && a.estado !== 'rechazado')
   const dudoso = (a: Archivo) => a.estado === 'incierto' || a.estado === 'ausente'
+
+  const sinPermiso = () => avisar.current.onSinPermiso(sinGuardar().filter(dudoso).map((a) => a.via))
+  const esSinPermiso = (e: unknown) => e instanceof ErrorApi && e.tipo === 'sin-permiso'
+
+  /** Justo antes de enviar. Si no se puede comprobar, no se envía. */
+  async function autorizado(senal: AbortSignal): Promise<boolean> {
+    const permiso = await comprobarPermiso(cliente, estudianteId, senal)
+    if (senal.aborted || permiso === 'sesion') return false
+    if (permiso === 'permitido') return true
+    if (permiso === 'retirado') sinPermiso()
+    else {
+      for (const a of sinGuardar()) cambiar(a.via, { motivo: `${FALLOS_PERMISO[permiso]} ${dudoso(a) ? `No se envió otra vez. ${AUSENTE}` : 'Todavía no se envió.'}` })
+      setSinComprobar(true)
+    }
+    return false
+  }
 
   /** Busca en el servidor lo que falta. Devuelve false si no se pudo consultar: entonces no se puede reenviar. */
   async function consultar(senal: AbortSignal): Promise<boolean> {
@@ -89,6 +106,10 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
       return true
     } catch (e) {
       if (senal.aborted || (e instanceof ErrorApi && e.tipo === 'sin-sesion')) return false
+      if (esSinPermiso(e)) {
+        sinPermiso()
+        return false
+      }
       for (const a of sinGuardar()) cambiar(a.via, { estado: dudoso(a) ? 'incierto' : 'pendiente', motivo: `${dudoso(a) ? `${INCIERTO} ` : ''}${falloLista(e, dudoso(a))}` })
       setSinComprobar(true)
       return false
@@ -107,6 +128,7 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
         for (const p of sinGuardar()) if (!dudoso(p)) cambiar(p.via, { motivo: SIN_ENVIAR })
         return
       }
+      if (!(await autorizado(senal))) return
       cambiar(a.via, { estado: 'enviando', motivo: '' })
       try {
         const documento = await cliente.subirDocumento(estudianteId, aBase64(a.bytes!), senal)
@@ -116,11 +138,15 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
       } catch (e) {
         // Con 401, el cliente ya cerró la sesión y esta pantalla desaparece.
         if (senal.aborted || (e instanceof ErrorApi && e.tipo === 'sin-sesion')) return
+        if (esSinPermiso(e)) {
+          cambiar(a.via, { estado: antes ? 'incierto' : 'rechazado' })
+          return sinPermiso()
+        }
         const r = resultado(e)
         // Un envío anterior quedó sin respuesta: un rechazo de ahora no prueba que aquel no se guardó.
         cambiar(a.via, antes && r.estado !== 'incierto' ? { estado: 'incierto', motivo: `${r.motivo} ${INCIERTO}` } : r)
         // Si el problema es de este archivo se sigue con el otro. Si no, le pasaría lo mismo.
-        if (r.estado !== 'rechazado' || (e instanceof ErrorApi && e.tipo === 'sin-permiso')) return
+        if (r.estado !== 'rechazado') return
       }
     }
   }

@@ -73,7 +73,8 @@ En `/inclusion`, elige "Agregar informe" en la tarjeta de un estudiante. Se pued
 - **Sin respuesta:** nada se reenvía solo. "Comprobar" vuelve a consultar esa lista. Solo si no aparece se puede enviar otra vez.
 - **Límites del servidor:** no evita duplicados, no permite borrar y no guarda el nombre ni el tipo de informe.
 - **Tamaño:** 5 MB por archivo y 5 fotos (`LIMITES`, en `src/informes/servicio.ts`). Si las fotos no caben, se reducen y se avisa. Subir un archivo espera hasta 120 segundos.
-- **Voz:** `POST /ninos/{id}/voz?modo=libre`, hasta 8 segundos por dictado. Necesita Vosk en el backend y el permiso de la familia. Sin eso, se puede escribir.
+- **Permiso:** el backend no comprueba el permiso del historial al guardar, así que la pantalla lo consulta con `GET /ninos/{id}/expedientes` al abrir y antes de enviar cada archivo. Con 403 cierra el informe y borra todo. Si no se puede comprobar, no envía nada.
+- **Voz:** `POST /ninos/{id}/voz?modo=libre`, hasta 8 segundos por dictado. Necesita Vosk en el backend y el permiso de la familia. Si solo falta el de voz, se puede escribir.
 - **Privacidad:** el PDF, las fotos, el audio y el texto quedan solo en memoria. Se borran al descartar, guardar, salir, cambiar de estudiante o cerrar sesión.
 - **Librerías:** `pdfjs-dist` muestra los PDF y `jspdf` crea el segundo. Se descargan al usarlas y no entran en la caché sin internet. El servidor real debe entregar los archivos `.mjs` como `text/javascript`.
 - **Cámara y micrófono:** funcionan en `localhost` o con HTTPS. Para probar en un Android, conéctalo por USB y reenvía el puerto 5173 desde `chrome://inspect`.
@@ -87,7 +88,9 @@ En el modo de prueba todo es una simulación y no se guarda nada. Para ver cada 
 | Cometa | Como Colibrí, pero la primera comprobación también falla |
 | Estrella | Falla el segundo archivo: agrega un PDF y un resumen |
 | Nube | 503 la primera vez que se guarda, y siempre al dictar |
-| Río | 403 al guardar y al dictar |
+| Duna | Sin permiso del historial: el informe no se abre |
+| Faro | Pierde el permiso después del primer archivo: agrega un PDF y un resumen |
+| Río | 403 al guardar, que cierra el informe, y 403 solo de voz al dictar |
 | Luna | 400: archivo no aceptado |
 | Mar | 413: archivo muy grande |
 

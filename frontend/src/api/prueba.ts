@@ -1,5 +1,5 @@
 // Modo de prueba (npm run dev:prueba). Datos ficticios que imitan backend/contracts/openapi.v1.json. No entra en la compilación.
-import { guardarDocumento, listarDocumentos, responderVoz } from '../informes/prueba'
+import { guardarDocumento, listarDocumentos, listarExpedientes, responderVoz } from '../informes/prueba'
 
 const CLAVE = 'ejemplo-ficticio-123'
 const CUENTAS: Record<string, string> = {
@@ -24,7 +24,7 @@ const CURSOS = [
   ['Primero EGB', 'INFANTIL', 'Río', 'Estrella'],
   ['Tercero EGB', 'INFANTIL'],
   ['Cuarto EGB', 'INFANTIL', 'Colibrí'],
-  ['Séptimo EGB', 'INFANTIL', 'Bosque', 'Cometa'],
+  ['Séptimo EGB', 'INFANTIL', 'Bosque', 'Cometa', 'Duna', 'Faro'],
   ['Octavo EGB', 'ADOLESCENTE', 'Trueno', 'Volcán'],
 ].map(([nombre, age_segment, ...alias], i) => ({ id: `00000000-0000-4000-8000-0000000001${i}0`, nombre, age_segment, alias }))
   .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
@@ -109,12 +109,12 @@ function responderDirectorio(ruta: string, opciones: RequestInit): Response {
 function responderInforme(ruta: string, opciones: RequestInit): Response | Promise<Response> {
   const correo = SESIONES.get(new Headers(opciones.headers).get('Authorization')?.slice('Bearer '.length) ?? '')
   if (!correo) return error(401)
-  const voz = ruta.startsWith('ninos/')
-  const documento = !voz && opciones.method === 'POST' ? JSON.parse(String(opciones.body)) as { studentId: string; contenidoBase64: string } : null
-  const id = voz ? ruta.split('/')[1] : documento?.studentId ?? new URLSearchParams(ruta.split('?')[1]).get('studentId')
+  const deNino = ruta.startsWith('ninos/')
+  const documento = !deNino && opciones.method === 'POST' ? JSON.parse(String(opciones.body)) as { studentId: string; contenidoBase64: string } : null
+  const id = deNino ? ruta.split('/')[1] : documento?.studentId ?? new URLSearchParams(ruta.split('?')[1]).get('studentId')
   const estudiante = ESTUDIANTES.find((e) => e.id === id)
   if (!estudiante || CUENTAS[correo] !== 'DECE_INCLUSION') return error(403)
-  if (voz) return responderVoz(estudiante)
+  if (deNino) return ruta.endsWith('/expedientes') ? listarExpedientes(estudiante) : responderVoz(estudiante)
   return documento ? guardarDocumento(estudiante, documento.contenidoBase64) : listarDocumentos(estudiante)
 }
 
@@ -124,7 +124,7 @@ export async function responderPrueba(ruta: string, opciones: RequestInit): Prom
   if (ruta === 'auth/logout') return new Response(null, { status: 204 })
   if (ruta === 'avisos') return Response.json(AVISO)
   if (ruta === 'catalogo') return error(500) // la ayuda en crisis usa su copia local
-  if (/^(ninos\/[^/?]+\/voz\?modo=libre$|documentos\b)/.test(ruta)) return responderInforme(ruta, opciones)
+  if (/^(ninos\/[^/?]+\/(voz\?modo=libre|expedientes)$|documentos\b)/.test(ruta)) return responderInforme(ruta, opciones)
   if (/^(ninos|consentimientos)\b/.test(ruta)) return responderPermisos(ruta, opciones)
   if (/^(cursos|estudiantes)\b/.test(ruta)) return responderDirectorio(ruta, opciones)
 
