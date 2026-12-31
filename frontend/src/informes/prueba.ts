@@ -17,9 +17,12 @@ export async function guardar(_perfilId: string, informe: Informe): Promise<'ok'
   return ERRORES[informe.resumen.toLowerCase()] ?? 'ok'
 }
 
-/** Devuelve siempre el mismo texto. No recibe el audio. */
-export async function transcribir(): Promise<{ texto: string } | FalloServicio> {
-  await pausa()
-  if (!navigator.onLine) return 'sinRed'
-  return { texto: 'Texto de ejemplo: el informe ficticio sugiere pausas cortas y avisar antes de cada cambio.' }
+/** Dictados que fallan según el alias. Están en el README. */
+const DICTADOS_DE_ERROR: Record<string, number> = { Río: 403, Nube: 503 }
+
+/** POST /ninos/{id}/voz?modo=libre. Devuelve siempre el mismo texto y no usa el audio. */
+export function responderVoz({ id, alias }: { id: string; alias: string }): Response {
+  const fallo = DICTADOS_DE_ERROR[alias]
+  if (fallo) return Response.json({ code: 'SIMULADO' }, { status: fallo })
+  return Response.json({ student_id: id, texto: 'Texto de ejemplo: el informe ficticio sugiere pausas cortas.', editable: true, registrado: false })
 }

@@ -22,12 +22,10 @@
 .informe-fin { max-width: 40rem; margin: var(--e5) auto 0; text-align: left; }
 /* Al confirmar se apagan las vías y los botones, pero lo que se va a adjuntar se sigue leyendo bien. */
 .informe-vias[inert], .informe-revision [inert] .boton { opacity: 0.6; }
-.informe audio { width: 100%; }
 .informe-casilla { display: flex; align-items: center; gap: var(--e3); min-height: var(--toque); }
 .informe-casilla input { flex: none; width: 1.5rem; height: 1.5rem; accent-color: var(--marca); }
-/* Mientras se graba, el aviso y "Detener" quedan fijos abajo aunque la página se desplace. */
+/* Mientras se dicta, el aviso y sus botones quedan fijos abajo aunque la página se desplace. */
 .grabando { position: fixed; inset: auto 0 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--e2) var(--e5); padding: var(--e3) min(var(--e4), 4vw); border-top: 4px solid var(--alerta); background: var(--alerta-fondo); }
 .grabando p { color: var(--alerta); }
-.grabando-tiempo { white-space: nowrap; font-variant-numeric: tabular-nums; }
 html:has(.grabando) { scroll-padding-bottom: 12rem; }
 body:has(.grabando) { padding-bottom: 12rem; }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { crearCliente, type ClienteOhana } from './api/cliente'
+import { pedir } from './api/pedir'
 import { cerrarSesion, type Rol, type Sesion } from './api/sesion'
 import { BarraAjustes } from './componentes/BarraAjustes'
 import { Consentimiento } from './Consentimiento'
@@ -102,6 +103,8 @@ export function App() {
       },
       finSesion: fin.signal,
       onSesionTerminada: terminarSesion,
+      // Inclusión pasa por pedir.ts, que en el modo de prueba responde con datos ficticios.
+      ...(nueva.rol === 'DECE_INCLUSION' && { base: '', fetch: (ruta, opciones) => pedir(String(ruta).slice(1), opciones ?? {}) }),
     })
     setVencida(false)
     setCerradaEn('')
@@ -141,10 +144,10 @@ export function App() {
 
   function inclusion(pagina: 'directorio' | 'informe') {
     // Sin sesión o con otro rol, no se abre ni pide datos.
-    if (sesion?.rol !== 'DECE_INCLUSION') return espacio('DECE_INCLUSION')
+    if (!activa || sesion?.rol !== 'DECE_INCLUSION') return espacio('DECE_INCLUSION')
     return pagina === 'directorio'
       ? <Directorio sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
-      : <SubirInforme sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+      : <SubirInforme sesion={sesion} cliente={activa.cliente} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
   function consentimiento() {

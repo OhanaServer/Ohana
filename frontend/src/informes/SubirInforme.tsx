@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
+import type { ClienteOhana } from '../api/cliente'
 import { leerCursos, leerEstudiantes, type Estudiante, type FalloDirectorio } from '../api/directorio'
 import type { Sesion } from '../api/sesion'
 import { Icono } from '../componentes/Icono'
@@ -11,7 +12,7 @@ import { servicio, tamano, type FalloServicio } from './servicio'
 import { Foto, TomarFoto } from './TomarFoto'
 
 type FalloVisible = Exclude<FalloDirectorio, 'sesion'> | 'ajeno'
-type Props = { sesion: Sesion; salir: ReactNode; onSesionTerminada: () => void }
+type Props = { sesion: Sesion; cliente: ClienteOhana; salir: ReactNode; onSesionTerminada: () => void }
 
 const FALLOS: Record<FalloVisible, string> = {
   conexion: 'No hay conexión con Ohana. Revisa tu internet y vuelve a intentarlo.',
@@ -29,7 +30,7 @@ export function SubirInforme(props: Props) {
   return <Informe key={id} id={id} {...props} />
 }
 
-function Informe({ id, sesion, salir, onSesionTerminada }: Props & { id: string }) {
+function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id: string }) {
   const { token } = sesion
   const [estudiante, setEstudiante] = useState<Estudiante | null>(null)
   const [fallo, setFallo] = useState<FalloVisible | null>(null)
@@ -70,16 +71,16 @@ function Informe({ id, sesion, salir, onSesionTerminada }: Props & { id: string 
           {(fallo === 'conexion' || fallo === 'servidor') && <button className="boton secundario" onClick={reintentar}>Reintentar</button>}
         </div>
       )}
-      {estudiante && <Formulario estudiante={estudiante} sesion={sesion} onSesionTerminada={onSesionTerminada} />}
+      {estudiante && <Formulario estudiante={estudiante} cliente={cliente} sesion={sesion} onSesionTerminada={onSesionTerminada} />}
     </MarcoEntrada>
   )
 }
 
 type Via = 'pdf' | 'foto' | 'resumen'
 type Paso = 'editar' | 'confirmar' | 'enviando' | 'simulado'
-type PropsFormulario = { estudiante: Estudiante; sesion: Sesion; onSesionTerminada: () => void }
+type PropsFormulario = { estudiante: Estudiante; cliente: ClienteOhana; sesion: Sesion; onSesionTerminada: () => void }
 
-const VIAS: Record<Via, string> = { pdf: '"Archivo PDF"', foto: '"Foto del informe"', resumen: '"Resumen"' }
+const VIAS: Record<Via, string> = { pdf: '"Archivo PDF"', foto: '"Foto del informe"', resumen: '"Resumen" (el dictado)' }
 const FALLOS_ENVIO: Record<Exclude<FalloServicio, 'sesion'>, string> = {
   sinRed: 'No hay conexión. No se envió nada. Tu informe sigue aquí: vuelve a intentarlo cuando tengas internet.',
   incierto: 'No pudimos confirmar si se guardó, así que no lo des por guardado. Tu informe sigue aquí.',
@@ -88,7 +89,7 @@ const FALLOS_ENVIO: Record<Exclude<FalloServicio, 'sesion'>, string> = {
 }
 
 /** El borrador vive solo en este estado: al salir o cerrar sesión desaparece con la pantalla. */
-function Formulario({ estudiante, sesion, onSesionTerminada }: PropsFormulario) {
+function Formulario({ estudiante, cliente, sesion, onSesionTerminada }: PropsFormulario) {
   const [pdf, setPdf] = useState<File | null>(null)
   const [fotos, setFotos] = useState<{ id: number; imagen: Blob }[]>([])
   const [resumen, setResumen] = useState('')
@@ -192,8 +193,8 @@ function Formulario({ estudiante, sesion, onSesionTerminada }: PropsFormulario) 
   return (
     <div className="informe">
       <p className="informe-aviso"><Icono nombre="atencion" /><span>{servicio
-        ? 'Modo de prueba: guardar y transcribir son simulaciones. Nada se guarda ni se envía de verdad.'
-        : 'Guardar y transcribir todavía no están disponibles. Nada de lo que hagas aquí se guardará.'}</span></p>
+        ? 'Modo de prueba: guardar y dictar son simulaciones. Nada se guarda ni se envía de verdad.'
+        : 'Guardar todavía no está disponible. Nada de lo que hagas aquí se guardará.'}</span></p>
       <div className="permiso informe-uso">
         <h2>Para qué se usa</h2>
         <p>El equipo de DECE / Inclusión usa el informe para preparar los apoyos de este estudiante en la escuela. Ohana no hace diagnósticos.</p>
@@ -207,7 +208,7 @@ function Formulario({ estudiante, sesion, onSesionTerminada }: PropsFormulario) 
           setFotos((antes) => [...antes, { id, imagen }])
           setAviso('La foto está en la revisión.')
         }} />
-        <ResumenVoz texto={resumen} onTexto={setResumen} onPendiente={marcar('resumen')} sesionVigente={sesionVigente} onSesionTerminada={onSesionTerminada} />
+        <ResumenVoz cliente={cliente} estudianteId={estudiante.id} texto={resumen} onTexto={setResumen} onPendiente={marcar('resumen')} />
       </div>
       <section className="permiso informe-revision" aria-labelledby="revision">
         <h2 id="revision" ref={revision} tabIndex={-1}>Revisión</h2>

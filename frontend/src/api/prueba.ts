@@ -1,4 +1,6 @@
 // Modo de prueba (npm run dev:prueba). Datos ficticios que imitan backend/contracts/openapi.v1.json. No entra en la compilación.
+import { responderVoz } from '../informes/prueba'
+
 const CLAVE = 'ejemplo-ficticio-123'
 const CUENTAS: Record<string, string> = {
   'docente@example.test': 'DOCENTE',
@@ -103,11 +105,23 @@ function responderDirectorio(ruta: string, opciones: RequestInit): Response {
   return Response.json({ estudiantes: ESTUDIANTES.filter((e) => !cursoId || e.cursoId === cursoId) })
 }
 
+/** OH-41: rutas de un estudiante que usa la pantalla del informe. */
+function responderInforme(id: string, opciones: RequestInit): Response {
+  const correo = SESIONES.get(new Headers(opciones.headers).get('Authorization')?.slice('Bearer '.length) ?? '')
+  if (!correo) return error(401)
+  const estudiante = ESTUDIANTES.find((e) => e.id === id)
+  if (!estudiante || CUENTAS[correo] !== 'DECE_INCLUSION') return error(403)
+  return responderVoz(estudiante)
+}
+
 export async function responderPrueba(ruta: string, opciones: RequestInit): Promise<Response> {
   await new Promise((listo) => setTimeout(listo, 300))
   if (!navigator.onLine) throw new TypeError('Sin conexión')
   if (ruta === 'auth/logout') return new Response(null, { status: 204 })
   if (ruta === 'avisos') return Response.json(AVISO)
+  if (ruta === 'catalogo') return error(500) // la ayuda en crisis usa su copia local
+  const voz = /^ninos\/([^/?]+)\/voz\?modo=libre$/.exec(ruta)
+  if (voz) return responderInforme(voz[1], opciones)
   if (/^(ninos|consentimientos)\b/.test(ruta)) return responderPermisos(ruta, opciones)
   if (/^(cursos|estudiantes)\b/.test(ruta)) return responderDirectorio(ruta, opciones)
 

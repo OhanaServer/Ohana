@@ -14,16 +14,18 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+ventana.setTimeout = setTimeout as never
 const { createRoot } = await import('react-dom/client')
+// En Node, la librería de PDF necesita la ruta real de su worker.
+const WORKER_EN_NODE = {
+  name: 'worker-en-node', enforce: 'pre' as const,
+  load: (id: string) => id.endsWith('pdf.worker.min.mjs?url') ? `export default ${JSON.stringify(import.meta.resolve('pdfjs-dist/legacy/build/pdf.worker.min.mjs'))}` : null,
+}
 // Vite sigue abierto durante las pruebas: el modo de prueba carga sus datos al usarlos.
 const vite = await createServer({
   configFile: false, mode: 'prueba', logLevel: 'error',
-  // En Node, la librería de PDF necesita la ruta real de su worker.
-  plugins: [{
-    name: 'worker-en-node', enforce: 'pre',
-    load: (id) => id.endsWith('pdf.worker.min.mjs?url') ? `export default ${JSON.stringify(import.meta.resolve('pdfjs-dist/legacy/build/pdf.worker.min.mjs'))}` : null,
-  }],
-  server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true },
+  plugins: [WORKER_EN_NODE],
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
 })
 after(async () => {
   await vite.close()
@@ -60,8 +62,8 @@ function boton(nombre: string) {
 }
 const pulsar = (nombre: string) => act(async () => boton(nombre).click())
 
-async function entrar(t: TestContext, correo: string) {
-  const router = createMemoryRouter([{ path: '*', Component: App }], { initialEntries: ['/login'] })
+async function entrar(t: TestContext, correo: string, Programa = App) {
+  const router = createMemoryRouter([{ path: '*', Component: Programa }], { initialEntries: ['/login'] })
   const contenedor = document.body.appendChild(document.createElement('div'))
   const raiz = createRoot(contenedor)
   t.after(async () => {
@@ -369,6 +371,7 @@ test('el resumen escrito aparece en la revisión y se conserva si falla la cáma
 
 const { servicio } = await vite.ssrLoadModule('/src/informes/servicio.ts')
 const ID_SOL = SOL.split('/')[3]
+const ID_MAR = ID_SOL.replace('0111', '0112')
 
 test('nada se adjunta sin confirmar, y se adjunta solo lo revisado y solo al perfil confirmado', async (t) => {
   aparatos(t)
@@ -457,159 +460,165 @@ test('si se sale durante el envío, se cancela y la respuesta tardía no cuenta'
   assert.doesNotMatch(texto(), /Simulación terminada|Resumen de ejemplo/)
 })
 
-test('fuera del modo de prueba no se puede adjuntar y la pantalla lo dice', async (t) => {
-  const normal = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } })
-  t.after(() => normal.close())
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
+// --- Modo normal: el mismo programa contra un servidor falso ---
+const viteNormal = await createServer({
+  configFile: false, logLevel: 'error',
+  plugins: [WORKER_EN_NODE], server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
+})
+after(() => viteNormal.close())
+const { App: AppNormal } = await viteNormal.ssrLoadModule('/src/App.tsx')
+
+const fallo = (status: number) => () => Response.json({ code: 'X', message: 'detalle interno' }, { status })
+const sinRed = () => Promise.reject(new TypeError('Sin red'))
+type Llamada = { que: string; init: RequestInit }
+type AMedida = Record<string, (n: number, init: RequestInit) => Response | Promise<Response>>
+const VOZ = `POST /api/v1/ninos/${ID_SOL}/voz?modo=libre`
+const dictado = (dicho: string) => Response.json({ student_id: ID_SOL, texto: dicho, editable: true, registrado: false })
+
+/** Abre el informe de Sol en el modo normal. La clave de `aMedida` es el método y la dirección. */
+async function abrirNormal(t: TestContext, aMedida: AMedida = {}) {
+  const llamadas: Llamada[] = []
+  const consola = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => t.mock.method(console, m, () => {}))
+  const real = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit = {}) => {
+    if (!String(url).startsWith('/api/')) return real(url, init)
+    const que = `${init.method ?? 'GET'} ${url}`
+    llamadas.push({ que, init })
+    if (aMedida[que]) return aMedida[que](llamadas.filter((l) => l.que === que).length, init)
+    if (url.endsWith('/auth/institucional')) return Response.json({ id: 'a1', rol: 'DECE_INCLUSION', token: 'ficticio', vence: new Date(Date.now() + 60_000).toISOString() })
+    if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
     if (url.endsWith('/cursos')) return Response.json({ cursos: [{ id: 'c1', nombre: 'Inicial 2', age_segment: 'INFANTIL' }] })
-    if (url.endsWith('/estudiantes')) return Response.json({ estudiantes: [{ id: 'e1', alias: 'Sol', cursoId: 'c1', cursoNombre: 'Inicial 2' }] })
-    throw new Error('Petición inesperada ' + url)
+    if (url.endsWith('/estudiantes')) return Response.json({ estudiantes: [{ id: ID_SOL, alias: 'Sol', cursoId: 'c1', cursoNombre: 'Inicial 2' }, { id: ID_MAR, alias: 'Mar', cursoId: 'c1', cursoNombre: 'Inicial 2' }] })
+    throw new Error('Petición inesperada ' + que)
   })
-  const { SubirInforme } = await normal.ssrLoadModule('/src/informes/SubirInforme.tsx')
-  const sesion = { id: 'a', rol: 'DECE_INCLUSION', token: 'x', vence: new Date(Date.now() + 60_000).toISOString() }
-  const Pagina = () => createElement(SubirInforme, { sesion, salir: null, onSesionTerminada: () => {} })
-  const router = createMemoryRouter([{ path: '/:id', Component: Pagina }], { initialEntries: ['/e1'] })
-  const contenedor = document.body.appendChild(document.createElement('div'))
-  const raiz = createRoot(contenedor)
-  t.after(async () => { await act(async () => raiz.unmount()); router.dispose(); contenedor.remove() })
-  await act(async () => raiz.render(createElement(RouterProvider, { router })))
-  await esperar('abrir el informe', () => texto().includes('Guardar y transcribir todavía no están disponibles'))
-  await escribir('Resumen de ejemplo')
-  await pulsar('Adjuntar al perfil de Sol')
-  assert.doesNotMatch(texto(), /Sí, adjuntar|Simulación/)
-  assert.match(texto(), /Guardar todavía no está disponible/)
-  // Sin transcripción no tiene sentido grabar: no se pide el micrófono.
-  const { pedidos } = aparatos(t)
-  await pulsar('Grabar')
-  assert.deepEqual(pedidos, [])
-  assert.match(texto(), /Transcribir todavía no está disponible/)
-})
+  const sesion = await entrar(t, 'inclusion@example.test', AppNormal)
+  await sesion.ir(SOL)
+  await esperar('abrir el informe', () => texto().includes('Para qué se usa'))
+  return { ...sesion, llamadas, consola, cuantas: (que: string) => llamadas.filter((l) => l.que === que).length }
+}
 
-// Grabadora falsa: al detenerse entrega un audio y avisa, como la real.
-class GrabadoraFalsa {
-  static isTypeSupported = () => true
-  state = 'inactive'
-  mimeType = 'audio/webm'
-  ondataavailable?: (e: { data: Blob }) => void
-  onstop?: () => void
-  start() { this.state = 'recording' }
-  stop() {
-    this.state = 'inactive'
-    this.ondataavailable?.({ data: new Blob(['audio ficticio']) })
-    this.onstop?.()
+/** Micrófono falso. `hablar` entrega sonido y `pista` dice si quedó encendido. */
+function microfono(t: TestContext, permiso: () => Promise<void> = async () => {}) {
+  const pista = { onended: null, detenida: false, stop() { this.detenida = true } }
+  const nodos: { port: { onmessage: null | ((e: { data: Float32Array }) => void) } }[] = []
+  let pedidos = 0
+  class Contexto {
+    state = 'running'; sampleRate = 48000; audioWorklet = { addModule: async () => {} }
+    createMediaStreamSource() { return { connect() {} } }
+    async close() { this.state = 'closed' }
   }
+  class Nodo { port = { onmessage: null }; constructor() { nodos.push(this) } disconnect() {} }
+  Object.assign(globalThis, { AudioContext: Contexto, AudioWorkletNode: Nodo })
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    getUserMedia: async () => { pedidos++; await permiso(); return { getTracks: () => [pista], getAudioTracks: () => [pista] } },
+  } })
+  t.after(() => {
+    Reflect.deleteProperty(navigator, 'mediaDevices')
+    Reflect.deleteProperty(globalThis, 'AudioContext')
+    Reflect.deleteProperty(globalThis, 'AudioWorkletNode')
+  })
+  return { pista, pedidos: () => pedidos, hablar: () => nodos.at(-1)!.port.onmessage!({ data: new Float32Array(4800).fill(0.5) }) }
 }
-Object.assign(globalThis, { MediaRecorder: GrabadoraFalsa })
-ventana.HTMLMediaElement.prototype.pause = () => {}
-
-async function grabar() {
+const resumenEscrito = () => document.querySelector('textarea')!.value
+async function dictar() {
   await act(async () => document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
-  await pulsar('Grabar')
+  await pulsar('Dictar')
 }
-const audios = () => [...direcciones.values()].filter((b) => b.type.startsWith('audio')).length
 
-test('al confirmar la transcripción corregida queda el texto y se borra el audio', async (t) => {
-  const { pedidos, apagados } = aparatos(t)
-  const guardar = t.mock.method(servicio, 'guardar')
-  await abrirInforme(t)
-  await escribir('Escrito antes.')
-  // Sin confirmar que es solo su voz, ni siquiera se pide el micrófono.
-  await pulsar('Grabar')
-  assert.deepEqual(pedidos, [])
-  await grabar()
-  assert.deepEqual(pedidos, ['audio'])
-  assert.match(texto(), /Grabando tu voz/)
-  assert.match(texto(), /0:00 de 3:00/)
-  await pulsar('Adjuntar al perfil de Sol')
-  assert.doesNotMatch(texto(), /Sí, adjuntar/)
-  await pulsar('Detener')
-  assert.ok(apagados())
-  assert.equal(audios(), 1)
-  await pulsar('Transcribir')
-  await esperar('ver la transcripción', () => texto().includes('Corrige la transcripción'))
-  await escribir('Texto corregido.', '.confirmar textarea')
-  await pulsar('Usar este texto')
-  assert.equal(document.querySelector('textarea')!.value, 'Escrito antes.\nTexto corregido.')
-  assert.equal(audios(), 0)
+test('voz: cada dictado se confirma, se agrega a lo escrito y no se guarda en ningún lado', async (t) => {
+  const { pista, pedidos, hablar } = microfono(t)
+  const { llamadas } = await abrirNormal(t, { [VOZ]: (n) => dictado(n === 1 ? 'le ayudan las pausas' : 'y avisar los cambios') })
+  await escribir('Escrito antes:')
+  await pulsar('Dictar') // sin confirmar que es solo su voz, ni siquiera se pide el micrófono
+  assert.equal(pedidos(), 0)
+  await dictar()
+  assert.match(texto(), /Grabando tu voz, hasta 8 segundos/)
+  hablar()
+  await pulsar('Terminar dictado')
+  assert.equal(pista.detenida, true)
+  assert.equal(resumenEscrito(), 'Escrito antes: le ayudan las pausas')
+  await pulsar('Dictar')
+  assert.equal(pedidos(), 1)
+  await dictar()
+  hablar()
+  await pulsar('Terminar dictado')
+  assert.equal(resumenEscrito(), 'Escrito antes: le ayudan las pausas y avisar los cambios')
+  await escribir('Corregido')
+  assert.match(revision(), /Corregido/)
   assert.equal(document.querySelector('audio'), null)
-  await pulsar('Adjuntar al perfil de Sol')
-  await pulsar('Sí, adjuntar')
-  await esperar('terminar', () => texto().includes('Simulación terminada'))
-  assert.deepEqual(guardar.mock.calls[0].arguments[1], { pdf: null, fotos: [], resumen: 'Escrito antes.\nTexto corregido.' })
+  assert.ok(!llamadas.some((l) => l.que.includes('observaciones')))
 })
 
-for (const [error, mensaje] of [['NotAllowedError', 'No hay permiso para usar el micrófono'], ['NotFoundError', 'No encontramos un micrófono']]) {
-  test(`micrófono con ${error}: se ofrecen las otras vías y no se pierde nada`, async (t) => {
-    aparatos(t, { audio: error })
-    await abrirInforme(t)
+for (const [status, mensaje] of [[403, /No tienes permiso para dictar/], [422, /No se entendió/], [503, /El dictado no está disponible/]] as const) {
+  test(`voz: con ${status} se explica, no se pierde nada y se puede escribir`, async (t) => {
+    const { hablar } = microfono(t)
+    await abrirNormal(t, { [VOZ]: fallo(status) })
     await verPdf()
     await pulsar('Usar este PDF')
     await escribir('Escrito antes.')
-    await grabar()
-    await esperar('ver el motivo', () => texto().includes(mensaje))
-    assert.match(texto(), /Puedes escribir el resumen, elegir un PDF o tomar una foto/)
+    await dictar()
+    hablar()
+    await pulsar('Terminar dictado')
+    assert.match(texto(), mensaje)
+    assert.doesNotMatch(texto(), /detalle interno/)
+    assert.equal(resumenEscrito(), 'Escrito antes.')
     assert.match(revision(), /informe\.pdf/)
-    assert.match(revision(), /Escrito antes\./)
+    await escribir('Escrito a mano.')
+    assert.match(revision(), /Escrito a mano/)
   })
 }
 
-test('si falla la transcripción, el audio sigue para reintentar y se puede descartar', async (t) => {
-  aparatos(t)
-  t.mock.method(servicio, 'transcribir', async () => 'servidor')
-  await abrirInforme(t)
-  await grabar()
-  await pulsar('Detener')
-  await pulsar('Transcribir')
-  await esperar('ver el motivo', () => texto().includes('No pudimos transcribir el audio'))
-  assert.equal(audios(), 1)
-  await pulsar('Descartar audio')
-  assert.equal(audios(), 0)
-  assert.match(revision(), /Todavía no hay nada/)
+test('voz: sin permiso de micrófono se ofrece escribir', async (t) => {
+  microfono(t, async () => { throw Object.assign(new Error(), { name: 'NotAllowedError' }) })
+  await abrirNormal(t)
+  await dictar()
+  assert.match(texto(), /No hay permiso para usar el micrófono.*Puedes escribir el resumen/)
 })
 
-test('la grabación para a los 3 minutos y al ocultar la página', async (t) => {
-  const { apagados } = aparatos(t)
-  await abrirInforme(t)
-  const ahora = Date.now()
-  const reloj = t.mock.method(Date, 'now', () => ahora)
-  await grabar()
-  reloj.mock.mockImplementation(() => ahora + 180_000)
-  await esperar('llegar al máximo', () => texto().includes('se detuvo al llegar al máximo'))
-  reloj.mock.restore()
-  assert.ok(apagados())
-  await pulsar('Descartar audio')
-  await grabar()
+test('voz: cancelar, ocultar la página, salir o cerrar sesión apagan el micrófono y descartan lo pendiente', async (t) => {
+  const tarde = Promise.withResolvers<Response>()
+  const { pista, hablar } = microfono(t)
+  const { ir, llamadas } = await abrirNormal(t, { [VOZ]: () => tarde.promise })
+  const apagado = () => { const si = pista.detenida; pista.detenida = false; return si }
+  await dictar()
+  await pulsar('Cancelar dictado')
+  assert.ok(apagado())
+  await dictar()
   Object.defineProperty(document, 'hidden', { value: true, configurable: true })
   await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')) })
   Reflect.deleteProperty(document, 'hidden')
-  assert.ok(apagados())
-  assert.match(texto(), /se detuvo porque saliste de la página/)
-})
-
-test('al salir o cerrar sesión se apaga el micrófono y se borra el audio', async (t) => {
-  const { apagados } = aparatos(t)
-  const { ir } = await abrirInforme(t)
-  await grabar()
-  await ir('/inclusion')
-  assert.ok(apagados())
-  await ir(SOL)
-  await esperar('abrir el informe', () => document.querySelector('input[type=checkbox]'))
-  await grabar()
-  await pulsar('Detener')
-  assert.equal(audios(), 1)
+  assert.ok(apagado())
+  assert.equal(llamadas.filter((l) => l.que === VOZ).length, 0)
+  await dictar()
+  hablar()
+  await pulsar('Terminar dictado')
+  await ir(SOL.replace('0111', '0112'))
+  assert.equal(llamadas.find((l) => l.que === VOZ)!.init.signal!.aborted, true)
+  await act(async () => tarde.resolve(dictado('texto de Sol')))
+  await esperar('abrir otro informe', () => texto().includes('Informe externo de Mar') && texto().includes('Revisión'))
+  assert.equal(resumenEscrito(), '')
+  apagado()
+  await dictar()
   await pulsar('Cerrar sesión')
-  assert.ok(apagados())
-  assert.equal(direcciones.size, 0)
+  assert.ok(apagado())
 })
 
-test('un permiso de micrófono que llega después de salir no deja nada encendido', async (t) => {
-  const permiso = Promise.withResolvers<unknown>()
-  const pista = Object.assign(new EventTarget(), { readyState: 'live', stop() { this.readyState = 'ended' } })
-  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: () => permiso.promise }, configurable: true })
-  t.after(() => Reflect.deleteProperty(navigator, 'mediaDevices'))
-  const { ir } = await abrirInforme(t)
-  await grabar()
+test('voz: un permiso que llega después de salir no deja nada encendido', async (t) => {
+  const permiso = Promise.withResolvers<void>()
+  const { pista } = microfono(t, () => permiso.promise)
+  const { ir } = await abrirNormal(t)
+  await dictar()
   await ir('/inclusion')
-  await act(async () => permiso.resolve({ getTracks: () => [pista], getAudioTracks: () => [pista] }))
-  assert.equal(pista.readyState, 'ended')
+  await act(async () => permiso.resolve())
+  assert.equal(pista.detenida, true)
+})
+
+test('voz: el modo de prueba usa un texto de ejemplo y lo dice', async (t) => {
+  const { hablar } = microfono(t)
+  await abrirInforme(t)
+  assert.match(texto(), /tu audio no se envía y el texto es un ejemplo/)
+  await dictar()
+  hablar()
+  await pulsar('Terminar dictado')
+  await esperar('recibir el texto', () => /Texto de ejemplo/.test(resumenEscrito()))
 })
