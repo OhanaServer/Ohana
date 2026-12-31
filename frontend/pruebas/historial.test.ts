@@ -247,9 +247,8 @@ test('reporte: se previsualiza y se exporta con el período, los conteos y todos
   const imprimir = t.mock.fn()
   window.print = imprimir
   await abrir(t, [episodio(0), episodio(1, { efectividad: 'PARCIAL' }), episodio(2, { efectividad: 'NO' }), episodio(3, { efectividad: null })])
-  assert.ok(reporte()!.classList.contains('solo-impresion'))
+  assert.equal(reporte(), null)
   await pulsar('Ver vista previa')
-  assert.equal(reporte()!.classList.contains('solo-impresion'), false)
   const contenido = reporte()!.textContent!
   assert.match(contenido, /EstudianteSolGradoInicial 2PeríodoDel 15 de diciembre de 2026 al 18 de diciembre de 2026Episodios4Sí ayudó1Ayudó en parte1No ayudó1Sin valoración1/)
   assert.match(contenido, /Del más reciente al más antiguo/)
@@ -259,8 +258,29 @@ test('reporte: se previsualiza y se exporta con el período, los conteos y todos
   assert.equal(imprimir.mock.callCount(), 1)
 })
 
+test('reporte: el contenido solo está en la página con la vista previa abierta', async t => {
+  const cerrada = () => {
+    assert.ok(!reporte())
+    assert.equal(document.querySelectorAll('.episodio').length, 3) // solo los de la lista de la pantalla
+    assert.equal(boton('Exportar PDF'), undefined)
+    // Lo único que sale con Ctrl+P.
+    const avisos = Array.from(document.querySelectorAll('.solo-impresion'), (e) => e.textContent!)
+    assert.equal(avisos.length, 1)
+    assert.match(avisos[0], /Abre la vista previa/)
+    assert.doesNotMatch(avisos[0], /Sol|Inicial/)
+  }
+  await abrir(t, varios(3))
+  cerrada()
+  await pulsar('Ver vista previa')
+  assert.equal(reporte()!.querySelectorAll('.episodio').length, 3)
+  assert.equal(document.querySelector('.solo-impresion'), null)
+  await pulsar('Ocultar vista previa')
+  cerrada()
+})
+
 test('reporte: con más de 100 episodios salen todos', async t => {
   await abrir(t, varios(250))
+  await pulsar('Ver vista previa')
   assert.equal(reporte()!.querySelectorAll('.episodio').length, 250)
 })
 
@@ -271,6 +291,7 @@ test('reporte: si los conteos no coinciden se lee otra vez, y si siguen sin coin
       [`GET ${API}historial`]: (n, url) => pagina(n === 1 ? [episodio(0)] : nueva, url),
       [`GET ${API}reporte-basico`]: () => conteos(nueva),
     })
+    await pulsar('Ver vista previa')
     assert.equal(reporte()!.querySelectorAll('.episodio').length, 2)
     assert.equal(document.querySelectorAll(`${LISTA} .episodio`).length, 2)
   })
@@ -280,6 +301,7 @@ test('reporte: si los conteos no coinciden se lee otra vez, y si siguen sin coin
       [`GET ${API}historial`]: (n, url) => pagina(n === 1 ? varios(150) : nueva, url),
       [`GET ${API}reporte-basico`]: () => conteos(nueva),
     })
+    await pulsar('Ver vista previa')
     assert.equal(reporte()!.querySelectorAll('.episodio').length, 151)
   })
   await t.test('falta un episodio', async t => {
@@ -298,8 +320,9 @@ for (const [nombre, respuesta, aviso] of [['500', fallo(500), /No se pudo compro
     await abrir(t, varios(2), { [`GET ${API}reporte-basico`]: (n) => n === 1 ? respuesta() : conteos(varios(2)) })
     assert.match(texto(), aviso)
     assert.equal(document.querySelectorAll(`${LISTA} .episodio`).length, 2)
-    assert.equal(reporte(), null)
+    assert.equal(boton('Ver vista previa'), undefined)
     await pulsar('Reintentar')
+    await pulsar('Ver vista previa')
     assert.ok(reporte())
   })
 }
@@ -308,6 +331,7 @@ test('reporte: vacío no se exporta, y un 403 retira todos los datos', async t =
   await t.test('vacío', async t => {
     await abrir(t)
     assert.match(texto(), /No hay registros para exportar/)
+    assert.equal(boton('Ver vista previa'), undefined)
     assert.equal(reporte(), null)
   })
   await t.test('403', async t => {
@@ -343,6 +367,7 @@ test('DIAC: el borrador se puede corregir, dice que no está validado y no entra
   assert.doesNotMatch(texto(), /VALIDADO/)
   await cambiar(campo('objetivo'), 'Objetivo corregido')
   assert.equal(campo('objetivo').value, 'Objetivo corregido')
+  await pulsar('Ver vista previa')
   assert.doesNotMatch(reporte()!.textContent!, /propuest|corregido/)
 })
 
@@ -408,6 +433,7 @@ test('DIAC: sin expediente, con varios y con error al buscarlo', async t => {
     await abrir(t, varios(3), { [`GET ${API}expedientes`]: () => Response.json({ expedientes: [] }) })
     assert.match(texto(), /Sol todavía no tiene un expediente/)
     assert.equal(boton('Preparar borrador'), undefined)
+    await pulsar('Ver vista previa')
     assert.ok(reporte())
   })
   await t.test('varios: hay que elegir', async t => {
@@ -421,6 +447,7 @@ test('DIAC: sin expediente, con varios y con error al buscarlo', async t => {
   await t.test('error', async t => {
     await abrir(t, varios(3), { [`GET ${API}expedientes`]: (n) => n === 1 ? fallo(500)() : Response.json({ expedientes: [{ expedienteId: 'x1' }] }) })
     assert.match(texto(), /No se pudo buscar el expediente/)
+    await pulsar('Ver vista previa')
     assert.ok(reporte())
     await pulsar('Reintentar')
     assert.ok(boton('Preparar borrador'))
@@ -472,6 +499,7 @@ test('aprobar: pide confirmar con el estudiante y el grado, envía lo corregido 
   assert.match(texto(), /VALIDADO_DECEDIAC de Sol, grado 2Versión 4\. Aprobado el 30 de diciembre de 2026/)
   assert.match(texto(), /Objetivo corregido.*Apoyo según el servidor/)
   assert.doesNotMatch(texto(), /Borrador sin validar/)
+  await pulsar('Ver vista previa')
   assert.doesNotMatch(reporte()!.textContent!, /corregido|VALIDADO/)
   await pulsar('Preparar otro borrador')
   assert.match(texto(), /¿Dejar de ver el DIAC validado\?/)

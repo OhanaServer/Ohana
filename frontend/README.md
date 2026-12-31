@@ -69,7 +69,7 @@ Para probar sin conexión, entra con `inclusion@example.test`, elige "Offline" e
 En `/inclusion`, elige "Ver historial" en la tarjeta de un estudiante. Las fechas y horas son siempre de Ecuador.
 
 - **Historial:** se leen todas las páginas de `GET /ninos/{id}/historial`. Un episodio que se repite entre páginas se reconoce por su id.
-- **Reporte en PDF:** usa la impresión del navegador, con "Guardar como PDF". Desactiva "Encabezados y pies de página", porque podría agregar la dirección de la página. Solo se exporta si los episodios leídos coinciden con `GET /ninos/{id}/reporte-basico`. No usa la IA ni incluye el DIAC.
+- **Reporte en PDF:** usa la impresión del navegador, con "Guardar como PDF". Primero hay que abrir la vista previa: si está cerrada, Ctrl+P solo imprime un aviso. Desactiva "Encabezados y pies de página", porque podría agregar la dirección de la página. Solo se exporta si los episodios leídos coinciden con `GET /ninos/{id}/reporte-basico`. No usa la IA ni incluye el DIAC.
 - **DIAC:** el borrador se corrige en pantalla y se aprueba con una confirmación. `VALIDADO_DECE`, la versión y la fecha salen solo de la respuesta del servidor. Cada envío crea otra versión, así que nunca se reintenta solo.
 - **Privacidad:** todo queda en memoria. Se borra al cambiar de estudiante, salir, recargar o cerrar sesión.
 

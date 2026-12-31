@@ -33,7 +33,7 @@ function coinciden(episodios: Episodio[], c: ReporteBasico) {
 
 /**
  * Reporte del historial (OH-19). No usa la IA ni incluye el DIAC.
- * Se exporta con la impresión del navegador, y solo si están todos los episodios.
+ * Se exporta con la impresión del navegador, solo si están todos los episodios y con la vista previa abierta.
  */
 export function Reporte({ cliente, estudiante, episodios, onEpisodios, onSinPermiso }: Props) {
   const { destino, zona } = useFocoSeguro<HTMLHeadingElement>()
@@ -93,14 +93,15 @@ export function Reporte({ cliente, estudiante, episodios, onEpisodios, onSinPerm
         <>
           <p>Reúne todos los episodios registrados. No usa inteligencia artificial y no incluye el DIAC.</p>
           <div className="historial-acciones">
-            <button type="button" className="boton secundario" aria-expanded={abierto} aria-controls="reporte" onClick={() => setAbierto(!abierto)}>
+            <button type="button" className="boton secundario" aria-expanded={abierto} aria-controls={abierto ? 'reporte' : undefined} onClick={() => setAbierto(!abierto)}>
               {abierto ? 'Ocultar vista previa' : 'Ver vista previa'}
             </button>
             {abierto && <button type="button" className="boton" onClick={() => window.print()}>Exportar PDF</button>}
           </div>
           {abierto && <p>Al exportar, elige "Guardar como PDF". Si aparece la opción "Encabezados y pies de página", desactívala: podría agregar la dirección de esta página.</p>}
-          {/* Cerrada, la vista previa no se ve en pantalla, pero sí se imprime con Ctrl+P. */}
-          <article id="reporte" className={abierto ? 'reporte' : 'reporte solo-impresion'} aria-label="Vista previa del reporte">
+          {/* Con la vista previa cerrada, Ctrl+P imprime solo este aviso. */}
+          {!abierto && <p className="solo-impresion">Abre la vista previa del reporte y revísala antes de exportarlo.</p>}
+          {abierto && <article id="reporte" className="reporte" aria-label="Vista previa del reporte">
             <h3>Reporte del historial ABC</h3>
             <dl className="reporte-datos">
               <div><dt>Estudiante</dt><dd>{estudiante.alias}</dd></div>
@@ -116,7 +117,7 @@ export function Reporte({ cliente, estudiante, episodios, onEpisodios, onSinPerm
             <p>Son observaciones registradas por adultos. No son un diagnóstico ni reemplazan una evaluación profesional.</p>
             <p><strong>{ORDEN}</strong></p>
             <ListaEpisodios episodios={episodios} />
-          </article>
+          </article>}
         </>
       )}
     </section>
