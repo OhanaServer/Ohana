@@ -15,6 +15,9 @@ const CONDUCTAS = ['LLANTO', 'SE_CUBRE_LOS_OIDOS', 'SE_ALEJA', 'OTRA']
 const DESPUES = ['PAUSA', 'MENOS_RUIDO', 'ACOMPANAMIENTO']
 const EFECTIVIDAD = ['SI', 'PARCIAL', null, 'NO', 'SI']
 
+/** Identificador ficticio propio de cada estudiante: lleva el final del suyo en el segundo grupo y termina en `numero`, de cuatro cifras. */
+const idDe = (perfilId: string, numero: number) => perfilId.slice(0, 9) + perfilId.slice(-4) + perfilId.slice(13, -4) + numero
+
 function episodiosDe(perfilId: string, alias: string) {
   return Array.from({ length: CANTIDADES[alias] ?? 5 }, (_, i) => {
     const momento = Date.parse('2026-12-18T15:05:00.000Z') - i * 86_400_000 + (i % 4) * 47 * 60_000
@@ -22,7 +25,7 @@ function episodiosDe(perfilId: string, alias: string) {
     const tecnica = i % 2 ? 'HORIZONTE' : 'CIRCULO'
     return {
       perfilId,
-      id: perfilId.slice(0, -4) + String(9000 - i),
+      id: idDe(perfilId, 9000 - i),
       antecedente: ANTES[i % ANTES.length],
       conducta: CONDUCTAS[i % CONDUCTAS.length],
       consecuencia: DESPUES[i % DESPUES.length],
@@ -96,7 +99,7 @@ export function responderHistorial(perfil: { id: string; alias: string }, recurs
     const total = conteos.si + conteos.parcial + conteos.no + conteos.sinValoracion + (alias === 'Arena' ? 1 : 0)
     return Response.json({ total, ...conteos })
   }
-  const expedientes = Array.from({ length: alias === 'Estrella' ? 0 : alias === 'Luna' ? 2 : 1 }, (_, i) => ({ expedienteId: id.slice(0, -4) + (8001 + i) }))
+  const expedientes = Array.from({ length: alias === 'Estrella' ? 0 : alias === 'Luna' ? 2 : 1 }, (_, i) => ({ expedienteId: idDe(id, 8001 + i) }))
   if (recurso === 'expedientes') return Response.json({ expedientes })
   if (recurso === 'diac') {
     if (!cuerpo) return error(400)

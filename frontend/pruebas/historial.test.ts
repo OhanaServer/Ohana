@@ -5,6 +5,7 @@ import { Window } from 'happy-dom'
 import { act, createElement } from 'react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { createServer } from 'vite'
+import { responderHistorial } from '../src/historial/prueba.ts'
 
 // Un equipo con otra zona horaria debe mostrar igual la hora de Ecuador.
 process.env.TZ = 'Asia/Tokyo'
@@ -586,4 +587,16 @@ test('aprobar: si se cambia de estudiante, la confirmación tardía no se muestr
   assert.deepEqual(Object.keys(localStorage), ['ohana-ajustes-visuales'])
   assert.equal(sessionStorage.length, 0)
   assert.deepEqual(consola.map((m) => m.mock.callCount()), [0, 0, 0, 0, 0])
+})
+
+test('modo de prueba: los expedientes y los episodios no se repiten entre estudiantes', async () => {
+  const ids: string[] = []
+  for (const [final, alias] of [['0111', 'Sol'], ['0112', 'Mar'], ['0113', 'Luna'], ['0121', 'Río'], ['0122', 'Arena']]) {
+    const leer = async (recurso: string) => (await responderHistorial({ id: `00000000-0000-4000-8000-00000000${final}`, alias }, recurso, new URLSearchParams('limite=250'), {}, null)).json()
+    if (alias !== 'Río') ids.push(...(await leer('historial')).episodios.map((e: Episodio) => e.id))
+    ids.push(...(await leer('expedientes')).expedientes.map((e: { expedienteId: string }) => e.expedienteId))
+  }
+  assert.equal(ids.length, 5 + 0 + 250 + 5 + 6)
+  assert.equal(new Set(ids).size, ids.length)
+  for (const id of ids) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/)
 })
