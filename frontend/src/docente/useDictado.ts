@@ -10,7 +10,7 @@ import { aPcm16, SEGUNDOS_VOZ } from './pcm'
  * para obtener el texto y se borran. El texto vuelve editable y no queda registrado.
  */
 export type EstadoDictado =
-  | 'apagado' | 'pidiendo' | 'escuchando' | 'procesando' | 'listo'
+  | 'apagado' | 'pidiendo' | 'escuchando' | 'procesando' | 'listo' | 'cancelado'
   | 'denegado' | 'sin-microfono' | 'no-entendido' | 'no-disponible'
 
 type Captura = {
@@ -52,8 +52,8 @@ export function useDictado(opciones: Opciones) {
   const ultimas = useRef(opciones)
   useEffect(() => { ultimas.current = opciones })
 
-  /** Detiene todo sin enviar nada. */
-  const cancelar = useCallback(() => {
+  /** Suelta el micrófono y descarta lo pendiente. */
+  const descartar = useCallback(() => {
     const c = captura.current
     captura.current = null
     if (!c) return
@@ -71,7 +71,7 @@ export function useDictado(opciones: Opciones) {
     const vigente = () => captura.current === c
     const fallar = (motivo: EstadoDictado) => {
       if (!vigente()) return
-      cancelar()
+      descartar()
       setEstado(motivo)
     }
 
@@ -131,13 +131,19 @@ export function useDictado(opciones: Opciones) {
     } catch {
       fallar('no-disponible')
     }
-  }, [cancelar])
+  }, [descartar])
 
   const terminarActual = useRef<() => void>(() => {})
   const terminar = useCallback(() => terminarActual.current(), [])
 
   // Al salir o cambiar de estudiante se suelta el micrófono y se descarta lo pendiente.
-  useEffect(() => cancelar, [cancelar])
+  useEffect(() => descartar, [descartar])
 
-  return { estado, campo, iniciar, terminar }
+  /** El adulto cancela: se suelta el micrófono y se ignora cualquier respuesta. Con `apagado` no se anuncia, porque se sigue por otro camino. */
+  const cancelar = useCallback((queda: 'cancelado' | 'apagado' = 'cancelado') => {
+    descartar()
+    setEstado(queda)
+  }, [descartar])
+
+  return { estado, campo, iniciar, terminar, cancelar }
 }
