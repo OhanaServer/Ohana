@@ -1,5 +1,6 @@
 // Informes externos (OH-41). Usa el modo de prueba: todos los datos son ficticios.
 import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
 import { after, test, type TestContext } from 'node:test'
 import { Window } from 'happy-dom'
 import { act, createElement } from 'react'
@@ -9,6 +10,7 @@ import { createServer } from 'vite'
 const ventana = new Window({ url: 'http://localhost/' })
 Object.assign(globalThis, {
   window: ventana, document: ventana.document, history: ventana.history, FormData: ventana.FormData,
+  localStorage: ventana.localStorage, sessionStorage: ventana.sessionStorage,
   requestAnimationFrame: ventana.requestAnimationFrame.bind(ventana),
   cancelAnimationFrame: ventana.cancelAnimationFrame.bind(ventana),
   IS_REACT_ACT_ENVIRONMENT: true,
@@ -40,7 +42,7 @@ const viteNormal = await createServer({
 after(() => viteNormal.close())
 const { App: AppNormal } = await viteNormal.ssrLoadModule('/src/App.tsx')
 const { crearPdf: crear } = await vite.ssrLoadModule('/src/informes/crearPdf.ts')
-const { noAdmitidas, ordenar, servicio } = await vite.ssrLoadModule('/src/informes/servicio.ts')
+const { noAdmitidas, ordenar } = await vite.ssrLoadModule('/src/informes/servicio.ts')
 const { getDocument, OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs')
 
 // happy-dom no dibuja: este lienzo acepta todas las órdenes y anota cuántas páginas pintaron algo.
@@ -258,8 +260,12 @@ function aparatos(t: TestContext, falla: Partial<Record<Aparato, string>> = {}) 
 // happy-dom no tiene video ni JPEG: se imita solo lo que usa la cámara.
 Object.defineProperties(ventana.HTMLMediaElement.prototype, { srcObject: { value: null, writable: true } })
 Object.defineProperties(ventana.HTMLVideoElement.prototype, { videoWidth: { value: 640 }, videoHeight: { value: 480 } })
+const HORIZONTAL = '/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAkAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAMF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AkAWZoAAAAAAAAAAAAAAAAAAAAAD/2Q=='
+const VERTICAL = '/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCABAACQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAMF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AkAWZoAAAAAAAAAAAAAAAAAAAAAD/2Q=='
+/** JPEG real de 64x36 o 36x64. Los bytes extra van después del final de la imagen: la hacen única o más pesada. */
+const jpeg = (extra: string | Uint8Array<ArrayBuffer> = '', base = HORIZONTAL) => new Blob([Buffer.from(base, 'base64'), extra], { type: 'image/jpeg' })
 let numeroDeFoto = 0
-ventana.HTMLCanvasElement.prototype.toBlob = ((listo: (b: Blob) => void) => listo(new Blob([`foto ${++numeroDeFoto}`], { type: 'image/jpeg' }))) as never
+ventana.HTMLCanvasElement.prototype.toBlob = ((listo: (b: Blob) => void) => listo(jpeg(`foto ${++numeroDeFoto}`))) as never
 // Direcciones temporales que siguen vivas.
 const direcciones = new Map<string, Blob>()
 const crearDireccion = URL.createObjectURL
@@ -381,93 +387,6 @@ test('el resumen escrito aparece en la revisión y se conserva si falla la cáma
 
 const ID_SOL = SOL.split('/')[3]
 const ID_MAR = ID_SOL.replace('0111', '0112')
-
-test('nada se adjunta sin confirmar, y se adjunta solo lo revisado y solo al perfil confirmado', async (t) => {
-  aparatos(t)
-  const guardar = t.mock.method(servicio, 'guardar')
-  await abrirInforme(t)
-  await verPdf()
-  await pulsar('Usar este PDF')
-  await tomarFoto()
-  await pulsar('Descartar')
-  await abrirCamara()
-  await pulsar('Adjuntar al perfil de Sol')
-  assert.doesNotMatch(texto(), /Sí, adjuntar/)
-  await tomarFoto()
-  await pulsar('Adjuntar al perfil de Sol')
-  assert.match(revision(), /usa o descarta lo que dejaste abierto en "Foto del informe"/)
-  assert.doesNotMatch(texto(), /Sí, adjuntar/)
-  const usada = [...direcciones.values()].at(-1)
-  await pulsar('Usar esta foto')
-  await escribir(' Resumen de ejemplo ')
-  await pulsar('Adjuntar al perfil de Sol')
-  assert.match(texto(), /¿Adjuntar al perfil de Sol, Inicial 2\?/)
-  await pulsar('Seguir editando')
-  assert.equal(guardar.mock.callCount(), 0)
-  await pulsar('Adjuntar al perfil de Sol')
-  await pulsar('Sí, adjuntar')
-  await esperar('terminar', () => texto().includes('Simulación terminada'))
-  assert.equal(guardar.mock.callCount(), 1)
-  const [perfil, informe] = guardar.mock.calls[0].arguments
-  assert.equal(perfil, ID_SOL)
-  assert.equal(informe.pdf.name, 'informe.pdf')
-  assert.deepEqual(informe.fotos, [usada])
-  assert.equal(informe.resumen, 'Resumen de ejemplo')
-  // Al terminar no queda nada y no se dice que se guardó.
-  assert.match(texto(), /No se guardó nada de verdad/)
-  assert.equal(direcciones.size, 0)
-  await pulsar('Empezar otro informe')
-  assert.match(revision(), /Todavía no hay nada/)
-  assert.equal(document.querySelector('textarea')!.value, '')
-})
-
-for (const [resumen, mensaje] of [['error respuesta', 'no lo des por guardado'], ['error permiso', 'No se guardó nada'], ['error servidor', 'no pudo guardar']]) {
-  test(`${resumen}: se explica y el informe sigue ahí, sin reintentos`, async (t) => {
-    const guardar = t.mock.method(servicio, 'guardar')
-    await abrirInforme(t)
-    await escribir(resumen)
-    await pulsar('Adjuntar al perfil de Sol')
-    await pulsar('Sí, adjuntar')
-    await esperar('ver el motivo', () => texto().includes(mensaje))
-    assert.equal(document.querySelector('textarea')!.value, resumen)
-    assert.equal(guardar.mock.callCount(), 1)
-  })
-}
-
-test('sin conexión no se envía y el informe sigue ahí', async (t) => {
-  await abrirInforme(t)
-  await escribir('Resumen de ejemplo')
-  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
-  t.after(() => Object.defineProperty(navigator, 'onLine', { value: true, configurable: true }))
-  await pulsar('Adjuntar al perfil de Sol')
-  await pulsar('Sí, adjuntar')
-  await esperar('ver el motivo', () => texto().includes('No se envió nada'))
-  assert.match(revision(), /Resumen de ejemplo/)
-})
-
-test('con la sesión vencida se borra todo y se pide entrar', async (t) => {
-  const { router } = await abrirInforme(t)
-  await escribir('error sesion')
-  await pulsar('Adjuntar al perfil de Sol')
-  await pulsar('Sí, adjuntar')
-  await esperar('volver a entrar', () => router.state.location.pathname === '/login')
-  assert.doesNotMatch(texto(), /error sesion|Inicial 2/)
-})
-
-test('si se sale durante el envío, se cancela y la respuesta tardía no cuenta', async (t) => {
-  const respuesta = Promise.withResolvers<string>()
-  const guardar = t.mock.method(servicio, 'guardar', () => respuesta.promise)
-  const { ir } = await abrirInforme(t)
-  await escribir('Resumen de ejemplo')
-  await pulsar('Adjuntar al perfil de Sol')
-  await pulsar('Sí, adjuntar')
-  assert.ok(document.querySelector('.informe-vias')!.hasAttribute('inert'))
-  await ir(SOL.replace('0111', '0112'))
-  assert.equal(guardar.mock.calls[0].arguments[2].aborted, true)
-  await act(async () => respuesta.resolve('ok'))
-  await esperar('abrir otro informe', () => texto().includes('Todavía no hay nada'))
-  assert.doesNotMatch(texto(), /Simulación terminada|Resumen de ejemplo/)
-})
 
 // --- Modo normal: el mismo programa contra un servidor falso ---
 
@@ -627,11 +546,6 @@ test('voz: el modo de prueba usa un texto de ejemplo y lo dice', async (t) => {
 })
 
 // --- PDF de las fotos y el resumen ---
-const HORIZONTAL = '/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAkAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAMF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AkAWZoAAAAAAAAAAAAAAAAAAAAAD/2Q=='
-const VERTICAL = '/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCABAACQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAMF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AkAWZoAAAAAAAAAAAAAAAAAAAAAD/2Q=='
-/** JPEG real de 64x36 o 36x64. Los bytes extra van después del final de la imagen: la hacen única o más pesada. */
-const jpeg = (extra: string | Uint8Array<ArrayBuffer> = '', base = HORIZONTAL) => new Blob([Buffer.from(base, 'base64'), extra], { type: 'image/jpeg' })
-
 /** Abre un PDF y devuelve el texto y las fotos dibujadas en cada página. */
 async function abrirPdf(bytes: Uint8Array) {
   const documento = await getDocument({ data: new Uint8Array(bytes), verbosity: 0 }).promise
@@ -711,4 +625,278 @@ test('PDF: las letras que no se pueden escribir se detectan antes', () => {
   assert.deepEqual(noAdmitidas(ordenar('Señal 😀 bien ❤️ 😀')), ['😀', '❤'])
   assert.deepEqual(noAdmitidas(ordenar('nin\u0303a\tpidio\u0301\r\n“pausa”')), [])
   assert.equal(ordenar('nin\u0303a\r\nb'), 'niña\nb')
+})
+
+// --- Guardado ---
+const SUBIR = 'POST /api/v1/documentos'
+const LISTAR = `GET /api/v1/documentos?studentId=${ID_SOL}`
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const enviado = (init: RequestInit) => Buffer.from(JSON.parse(String(init.body)).contenidoBase64, 'base64')
+const documento = (bytes: Uint8Array) => ({ id: randomUUID(), studentId: ID_SOL, contentType: 'application/pdf', sizeBytes: bytes.length, sha256: sha(bytes), createdAt: '2026-12-31T00:00:00.000Z' })
+/** Servidor que guarda de verdad en `lista`. */
+function almacen() {
+  const lista: ReturnType<typeof documento>[] = []
+  const guardar = (init: RequestInit) => {
+    const nuevo = documento(enviado(init))
+    lista.push(nuevo)
+    return Response.json({ documento: nuevo }, { status: 201 })
+  }
+  return { lista, guardar, listar: () => Response.json({ documentos: lista }) }
+}
+async function revisar() {
+  await pulsar('Adjuntar al perfil de Sol')
+  await esperar('revisar lo que se envía', () => /¿Adjuntar al perfil de Sol, Inicial 2\?/.test(texto()))
+  await esperar('ver los archivos', () => boton('Sí, adjuntar').getAttribute('aria-disabled') === 'false')
+}
+async function adjuntar() {
+  await revisar()
+  await pulsar('Sí, adjuntar')
+}
+async function conPdf() {
+  await verPdf()
+  await pulsar('Usar este PDF')
+}
+const hayBoton = (nombre: string) => Array.from(document.querySelectorAll('button')).some((b) => b.textContent?.startsWith(nombre))
+const cuando = (mensaje: RegExp) => esperar(String(mensaje), () => mensaje.test(texto()))
+
+test('guardar: el PDF va sin cambios, las fotos y el resumen en otro, y solo se dice guardado con la confirmación', async (t) => {
+  aparatos(t)
+  const { guardar } = almacen()
+  const pausa = Promise.withResolvers<void>()
+  const { llamadas, cuantas, consola } = await abrirNormal(t, { [SUBIR]: async (_n, init) => { await pausa.promise; return guardar(init) } })
+  assert.doesNotMatch(texto(), /no está disponible|Modo de prueba|simulaci/)
+  await conPdf()
+  await tomarFoto()
+  await pulsar('Adjuntar al perfil de Sol') // hay una foto sin decidir
+  assert.match(revision(), /usa o descarta lo que dejaste abierto en "Foto del informe"/)
+  const usada = Buffer.from(await [...direcciones.values()].at(-1)!.arrayBuffer())
+  await pulsar('Usar esta foto')
+  await escribir(' La niña pidió una pausa ')
+  await revisar()
+  assert.match(revision(), /PDF elegido: informe\.pdf.*PDF con 1 foto y el resumen/)
+  assert.equal(document.querySelectorAll('.informe-revision canvas').length, 2)
+  await pulsar('Seguir editando')
+  assert.equal(cuantas(SUBIR), 0)
+  await revisar()
+  const si = boton('Sí, adjuntar')
+  await act(async () => { si.click(); si.click() })
+  assert.match(texto(), /Enviando/)
+  assert.doesNotMatch(texto(), /[Gg]uardado/)
+  assert.equal(cuantas(SUBIR), 1)
+  await act(async () => pausa.resolve())
+  await cuando(/El servidor confirmó que guardó los 2 archivos de Sol/)
+  assert.equal(cuantas(SUBIR), 2)
+  assert.equal(cuantas(LISTAR), 0)
+  const envios = llamadas.filter((l) => l.que === SUBIR)
+  for (const { init } of envios) {
+    const { studentId, contentType } = JSON.parse(String(init.body))
+    assert.deepEqual([studentId, contentType], [ID_SOL, 'application/pdf'])
+  }
+  assert.equal(enviado(envios[0].init).toString('latin1'), crearPdf())
+  const segundo = enviado(envios[1].init)
+  assert.ok(segundo.includes(usada))
+  const paginas = await abrirPdf(segundo)
+  assert.equal(paginas.length, 2)
+  assert.match(paginas[0].texto, /Informe externo de Sol.*La niña pidió una pausa/)
+  // No queda nada en la página, el navegador ni la consola.
+  assert.equal(direcciones.size, 0)
+  assert.deepEqual(consola.map((m) => m.mock.callCount()), [0, 0, 0, 0, 0])
+  assert.deepEqual(Object.keys(ventana.localStorage), ['ohana-ajustes-visuales'])
+  assert.equal(ventana.sessionStorage.length, 0)
+  await pulsar('Empezar otro informe')
+  assert.match(revision(), /Todavía no hay nada/)
+  assert.equal(resumenEscrito(), '')
+})
+
+test('guardar: si uno falla se dice cuál y se completa solo ese', async (t) => {
+  const { lista, guardar, listar } = almacen()
+  const { llamadas, cuantas } = await abrirNormal(t, { [SUBIR]: (n, init) => n === 2 ? fallo(503)() : guardar(init), [LISTAR]: listar })
+  await conPdf()
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/servicio de documentos no está disponible/)
+  assert.match(revision(), /PDF elegido: informe\.pdfGuardado\..*PDF con el resumenSin enviar\./)
+  assert.doesNotMatch(texto(), /El servidor confirmó/)
+  await pulsar('Enviar lo que falta')
+  await cuando(/El servidor confirmó/)
+  assert.equal(cuantas(LISTAR), 1)
+  const envios = llamadas.filter((l) => l.que === SUBIR).map((l) => sha(enviado(l.init)))
+  assert.equal(envios.length, 3)
+  assert.equal(envios[1], envios[2]) // los mismos bytes
+  assert.equal(lista.length, 2)
+})
+
+test('guardar: sin respuesta no se afirma nada; Comprobar lo encuentra y no se envía otra vez', async (t) => {
+  const { guardar, listar } = almacen()
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => { guardar(init); return sinRed() }, [LISTAR]: listar })
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/No sabemos si se guardó/)
+  assert.doesNotMatch(revision(), /Guardado|No se guardó|falló/)
+  for (const nombre of ['Enviar otra vez', 'Enviar lo que falta', 'Seguir editando']) assert.ok(!hayBoton(nombre), nombre)
+  assert.equal(cuantas(LISTAR), 0) // nada se hace solo
+  await pulsar('Comprobar')
+  await cuando(/El servidor confirmó/)
+  assert.equal(cuantas(SUBIR), 1)
+})
+
+test('guardar: si no aparece se puede enviar otra vez con aviso, y antes se vuelve a comprobar', async (t) => {
+  await t.test('no llegó: se envían los mismos bytes', async (t) => {
+    const { guardar, listar } = almacen()
+    const { llamadas, cuantas } = await abrirNormal(t, { [SUBIR]: (n, init) => n === 1 ? fallo(500)() : guardar(init), [LISTAR]: listar })
+    await escribir('Resumen')
+    await adjuntar()
+    await cuando(/No sabemos si se guardó/)
+    await pulsar('Comprobar')
+    await cuando(/podría quedar duplicado/)
+    assert.equal(cuantas(SUBIR), 1)
+    const b = boton('Enviar otra vez')
+    await act(async () => { b.click(); b.click() })
+    await cuando(/El servidor confirmó/)
+    const envios = llamadas.filter((l) => l.que === SUBIR).map((l) => sha(enviado(l.init)))
+    assert.equal(envios.length, 2)
+    assert.equal(envios[0], envios[1])
+    assert.equal(cuantas(LISTAR), 2)
+  })
+  await t.test('llegó tarde: no se duplica', async (t) => {
+    const { lista, listar } = almacen()
+    let tarde: Buffer
+    const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => { tarde = enviado(init); return sinRed() }, [LISTAR]: listar })
+    await escribir('Resumen')
+    await adjuntar()
+    await cuando(/No sabemos si se guardó/)
+    await pulsar('Comprobar')
+    await cuando(/podría quedar duplicado/)
+    lista.push(documento(tarde!))
+    await pulsar('Enviar otra vez')
+    await cuando(/El servidor confirmó/)
+    assert.equal(cuantas(SUBIR), 1)
+  })
+})
+
+test('guardar: si la consulta también falla no se puede reenviar', async (t) => {
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: sinRed, [LISTAR]: (n) => n === 1 ? Response.json({ documentos: [] }) : n === 2 ? sinRed() : fallo(500)() })
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/No sabemos si se guardó/)
+  await pulsar('Comprobar')
+  await cuando(/podría quedar duplicado/)
+  await pulsar('Enviar otra vez')
+  await cuando(/No hay conexión para comprobar/)
+  assert.ok(!hayBoton('Enviar otra vez'))
+  await pulsar('Comprobar')
+  await cuando(/No pudimos comprobar la lista/)
+  assert.ok(!hayBoton('Enviar otra vez'))
+  assert.equal(cuantas(SUBIR), 1)
+})
+
+test('guardar: un rechazo del segundo intento no prueba que el primero no se guardó', async (t) => {
+  await abrirNormal(t, { [SUBIR]: (n) => n === 1 ? sinRed() : fallo(403)(), [LISTAR]: () => Response.json({ documentos: [] }) })
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/No sabemos si se guardó/)
+  await pulsar('Comprobar')
+  await cuando(/podría quedar duplicado/)
+  await pulsar('Enviar otra vez')
+  await cuando(/no puede agregar documentos/)
+  assert.match(revision(), /Sin confirmar\..*No sabemos si se guardó/)
+})
+
+test('guardar: una respuesta con otra huella no cuenta como confirmación', async (t) => {
+  await abrirNormal(t, { [SUBIR]: () => Response.json({ documento: documento(Buffer.from('otro')) }, { status: 201 }) })
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/No sabemos si se guardó/)
+  assert.doesNotMatch(texto(), /El servidor confirmó/)
+})
+
+for (const [status, mensaje, envios] of [[400, /no aceptó este archivo/, 2], [413, /pesa demasiado/, 2], [403, /no puede agregar documentos/, 1], [503, /no está disponible ahora/, 1]] as const) {
+  test(`guardar: ${status} se explica sin reintentar, y el informe sigue ahí`, async (t) => {
+    const { cuantas } = await abrirNormal(t, { [SUBIR]: fallo(status) })
+    await conPdf()
+    await escribir('Resumen')
+    await adjuntar()
+    await cuando(mensaje)
+    assert.equal(cuantas(SUBIR), envios)
+    assert.equal(cuantas(LISTAR), 0)
+    assert.doesNotMatch(texto(), /detalle interno/)
+    await pulsar('Seguir editando')
+    assert.match(revision(), /informe\.pdf.*Resumen/)
+  })
+}
+
+test('guardar: con 401 se borra todo y se pide entrar', async (t) => {
+  const { router } = await abrirNormal(t, { [SUBIR]: fallo(401) })
+  await escribir('Texto privado')
+  await adjuntar()
+  await esperar('volver a entrar', () => router.state.location.pathname === '/login')
+  assert.doesNotMatch(texto(), /Texto privado|Sol/)
+})
+
+test('guardar: sin conexión no se envía y se puede completar después', async (t) => {
+  const { guardar, listar } = almacen()
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => guardar(init), [LISTAR]: listar })
+  await escribir('Resumen')
+  await revisar()
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+  t.after(() => Object.defineProperty(navigator, 'onLine', { value: true, configurable: true }))
+  await pulsar('Sí, adjuntar')
+  await cuando(/No hay conexión\. Todavía no se envió/)
+  assert.equal(cuantas(SUBIR), 0)
+  Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+  await pulsar('Enviar lo que falta')
+  await cuando(/El servidor confirmó/)
+  assert.equal(cuantas(SUBIR), 1)
+})
+
+test('guardar: al cambiar de estudiante se cancela y la respuesta tardía no cuenta', async (t) => {
+  const { guardar } = almacen()
+  const pausa = Promise.withResolvers<void>()
+  const { ir, llamadas } = await abrirNormal(t, { [SUBIR]: async (_n, init) => { await pausa.promise; return guardar(init) } })
+  await conPdf()
+  await escribir('Texto de Sol')
+  await adjuntar()
+  assert.ok(document.querySelector('.informe-vias')!.hasAttribute('inert'))
+  await ir(SOL.replace('0111', '0112'))
+  const { init } = llamadas.find((l) => l.que === SUBIR)!
+  assert.equal(init.signal!.aborted, true)
+  await act(async () => pausa.resolve())
+  await cuando(/Informe externo de Mar.*Todavía no hay nada para el perfil de Mar/)
+  assert.doesNotMatch(texto(), /Sol|informe\.pdf|confirmó/)
+  assert.equal(llamadas.filter((l) => l.que === SUBIR).length, 1)
+})
+
+test('guardar: con emojis en el resumen se avisa antes y no se quitan solos', async (t) => {
+  const { cuantas } = await abrirNormal(t)
+  await escribir('Va mejor 😀')
+  await pulsar('Adjuntar al perfil de Sol')
+  assert.match(revision(), /no puede escribir esto del resumen: 😀/)
+  assert.equal(resumenEscrito(), 'Va mejor 😀')
+  assert.equal(cuantas(SUBIR), 0)
+})
+
+/** Abre un estudiante del modo de prueba, escribe un resumen y lo adjunta. */
+async function simular(t: TestContext, final: string, alias: string) {
+  const sesion = await entrar(t, 'inclusion@example.test')
+  await sesion.ir(SOL.replace('0111', final))
+  await esperar('abrir el informe', () => texto().includes(`Informe externo de ${alias}`) && texto().includes('Revisión'))
+  await conPdf()
+  await escribir('Resumen')
+  await pulsar(`Adjuntar al perfil de ${alias}`)
+  await esperar('ver los archivos', () => hayBoton('Sí, adjuntar') && boton('Sí, adjuntar').getAttribute('aria-disabled') === 'false')
+  await pulsar('Sí, adjuntar')
+}
+
+test('modo de prueba: termina diciendo que es una simulación, y el fallo parcial se completa', async (t) => {
+  await t.test('correcto', async (t) => {
+    await simular(t, '0111', 'Sol')
+    await cuando(/Simulación terminada.*No se guardó nada de verdad/)
+    assert.doesNotMatch(texto(), /El servidor confirmó/)
+  })
+  await t.test('fallo parcial', async (t) => {
+    await simular(t, '0122', 'Estrella')
+    await cuando(/servicio de documentos no está disponible/)
+    await pulsar('Enviar lo que falta')
+    await cuando(/Simulación terminada/)
+  })
 })

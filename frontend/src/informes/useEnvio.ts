@@ -1,0 +1,142 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ErrorApi, type ClienteOhana } from '../api/cliente'
+import { aBase64 } from './servicio'
+
+/**
+ * pendiente: el servidor no lo tiene, o avisó que no podía guardarlo. incierto: se envió y no llegó la respuesta.
+ * ausente: además se comprobó y no está en la lista. rechazado: el servidor no acepta estos bytes.
+ */
+export type EstadoArchivo = 'pendiente' | 'enviando' | 'guardado' | 'incierto' | 'ausente' | 'rechazado'
+export type Via = 'pdf' | 'propio'
+export type Archivo = {
+  via: Via
+  nombre: string
+  /** Los mismos bytes en la vista previa y en cada intento. null: ya se guardó y se borraron de la página. */
+  bytes: Uint8Array<ArrayBuffer> | null
+  sha256: string
+  estado: EstadoArchivo
+  motivo: string
+}
+
+const INCIERTO = 'No llegó la respuesta del servidor. No sabemos si se guardó.'
+const AUSENTE = 'No aparece en la lista del servidor, pero podría llegar en un momento. Si lo envías otra vez, podría quedar duplicado.'
+const SIN_ENVIAR = 'No hay conexión. Todavía no se envió.'
+
+/** Qué pasó con un archivo que se envió, según la respuesta. Lo que no es un rechazo claro queda incierto. */
+function resultado(e: unknown): Pick<Archivo, 'estado' | 'motivo'> {
+  const { tipo, estado } = e instanceof ErrorApi ? e : new ErrorApi('servidor')
+  if (tipo === 'sin-permiso') return { estado: 'rechazado', motivo: 'Tu cuenta no puede agregar documentos a este estudiante.' }
+  if (estado === 413) return { estado: 'rechazado', motivo: 'El servidor dice que este archivo pesa demasiado.' }
+  if (tipo === 'datos-invalidos') return { estado: 'rechazado', motivo: 'El servidor no aceptó este archivo. Usa otra copia.' }
+  if (estado === 503) return { estado: 'pendiente', motivo: 'El servicio de documentos no está disponible ahora. Vuelve a intentarlo en un momento.' }
+  return { estado: 'incierto', motivo: INCIERTO }
+}
+
+function falloLista(e: unknown) {
+  const tipo = e instanceof ErrorApi ? e.tipo : 'servidor'
+  const causa = tipo === 'sin-conexion' ? 'No hay conexión para comprobar la lista del servidor.'
+    : tipo === 'sin-permiso' ? 'Tu cuenta no puede consultar los documentos de este estudiante.' : 'No pudimos comprobar la lista del servidor.'
+  return `${causa} Para no duplicarlo, no se envió otra vez.`
+}
+
+/**
+ * Envío de los archivos confirmados (OH-41). La ruta no tiene borrado ni clave contra duplicados: nada se
+ * reintenta solo, y antes de cualquier reintento se busca el sha256 en la lista del servidor.
+ */
+export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado: (via: Via) => void) {
+  const [archivos, setArchivos] = useState<Archivo[]>([])
+  const [ocupado, setOcupado] = useState<'' | 'enviando' | 'comprobando'>('')
+  const lista = useRef<Archivo[]>([])
+  const trabajo = useRef<AbortController | null>(null)
+  const avisar = useRef(onGuardado)
+
+  useEffect(() => { avisar.current = onGuardado })
+
+  const poner = useCallback((nuevos: Archivo[]) => {
+    lista.current = nuevos
+    setArchivos(nuevos)
+  }, [])
+
+  // Al salir o cambiar de estudiante se cancela el envío y su respuesta ya no cuenta.
+  useEffect(() => () => {
+    trabajo.current?.abort()
+    lista.current = []
+  }, [])
+
+  function cambiar(via: Via, datos: Partial<Archivo>) {
+    poner(lista.current.map((a) => a.via === via ? { ...a, ...datos } : a))
+  }
+
+  function guardado(via: Via) {
+    cambiar(via, { estado: 'guardado', motivo: '', bytes: null })
+    avisar.current(via)
+  }
+
+  const sinGuardar = () => lista.current.filter((a) => a.estado !== 'guardado' && a.estado !== 'rechazado')
+  const dudoso = (a: Archivo) => a.estado === 'incierto' || a.estado === 'ausente'
+
+  /** Busca en el servidor lo que falta. Devuelve false si no se pudo consultar: entonces no se puede reenviar. */
+  async function consultar(senal: AbortSignal): Promise<boolean> {
+    try {
+      const documentos = await cliente.documentos(estudianteId, senal)
+      if (senal.aborted) return false
+      for (const a of sinGuardar()) {
+        if (documentos.some((d) => d.sha256 === a.sha256)) guardado(a.via)
+        else if (dudoso(a)) cambiar(a.via, { estado: 'ausente', motivo: AUSENTE })
+      }
+      return true
+    } catch (e) {
+      if (senal.aborted || (e instanceof ErrorApi && e.tipo === 'sin-sesion')) return false
+      for (const a of sinGuardar()) cambiar(a.via, { estado: dudoso(a) ? 'incierto' : 'pendiente', motivo: `${dudoso(a) ? `${INCIERTO} ` : ''}${falloLista(e)}` })
+      return false
+    }
+  }
+
+  async function subir(senal: AbortSignal) {
+    for (const a of sinGuardar()) {
+      const antes = dudoso(a)
+      // Sin red no se llega a enviar, así que se puede afirmar.
+      if (navigator.onLine === false) {
+        for (const p of sinGuardar()) if (!dudoso(p)) cambiar(p.via, { motivo: SIN_ENVIAR })
+        return
+      }
+      cambiar(a.via, { estado: 'enviando', motivo: '' })
+      try {
+        const documento = await cliente.subirDocumento(estudianteId, aBase64(a.bytes!), senal)
+        if (senal.aborted) return
+        if (documento.sha256 !== a.sha256) throw new ErrorApi('servidor')
+        guardado(a.via)
+      } catch (e) {
+        // Con 401, el cliente ya cerró la sesión y esta pantalla desaparece.
+        if (senal.aborted || (e instanceof ErrorApi && e.tipo === 'sin-sesion')) return
+        const r = resultado(e)
+        // Un envío anterior quedó sin respuesta: un rechazo de ahora no prueba que aquel no se guardó.
+        cambiar(a.via, antes && r.estado !== 'incierto' ? { estado: 'incierto', motivo: `${r.motivo} ${INCIERTO}` } : r)
+        // Si el problema es de este archivo se sigue con el otro. Si no, le pasaría lo mismo.
+        if (r.estado !== 'rechazado' || (e instanceof ErrorApi && e.tipo === 'sin-permiso')) return
+      }
+    }
+  }
+
+  /** Una sola operación a la vez, aunque se pulse varias veces. */
+  async function ocupar(en: 'enviando' | 'comprobando', operacion: (senal: AbortSignal) => Promise<unknown>) {
+    if (trabajo.current) return
+    const control = new AbortController()
+    trabajo.current = control
+    setOcupado(en)
+    await operacion(control.signal)
+    if (control.signal.aborted) return
+    trabajo.current = null
+    setOcupado('')
+  }
+
+  return {
+    archivos,
+    ocupado,
+    preparar: poner,
+    enviar: () => ocupar('enviando', subir),
+    comprobar: () => ocupar('comprobando', consultar),
+    /** Comprueba y, solo si pudo, envía lo que no está. */
+    reintentar: () => ocupar('enviando', async (senal) => { if (await consultar(senal)) await subir(senal) }),
+  }
+}

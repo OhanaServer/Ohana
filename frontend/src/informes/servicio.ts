@@ -17,7 +17,7 @@ export function noAdmitidas(texto: string): string[] {
 }
 
 /** Une las tildes sueltas a su letra, unifica saltos y tabuladores y quita marcas que no se ven. No cambia lo que se lee. */
-export const ordenar = (texto: string) => texto.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[\u00AD\u200B-\u200D\u2060\uFE0F\uFEFF]/g, '').trim()
+export const ordenar = (texto: string) => texto.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/\u00AD|\u200B|\u200C|\u200D|\u2060|\uFE0F|\uFEFF/g, '').trim()
 
 /** Tamaño legible, por ejemplo "2,4 MB". */
 export function tamano(bytes: number): string {
@@ -25,25 +25,15 @@ export function tamano(bytes: number): string {
   return `${(bytes / (enMb ? MB : 1024)).toLocaleString('es-EC', { maximumFractionDigits: 1 })} ${enMb ? 'MB' : 'KB'}`
 }
 
-/** Lo que la persona revisó y confirmó. Nunca incluye capturas descartadas ni audio. */
-export type Informe = { pdf: File | null; fotos: Blob[]; resumen: string }
-
-/** incierto: se envió, pero no llegó la respuesta. No se puede decir que se guardó. */
-export type FalloServicio = 'sinRed' | 'incierto' | 'sesion' | 'permiso' | 'servidor'
-
-export type ServicioInformes = {
-  guardar: (perfilId: string, informe: Informe, cancelar: AbortSignal) => Promise<'ok' | FalloServicio>
+/** Huella con la que el servidor identifica cada archivo. */
+export async function huella(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const resumen = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  return Array.from(resumen, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/**
- * TODO (OH-43): falta conectar el guardado. Fuera del modo de prueba no hay servicio
- * y la pantalla lo dice. Al compilar, la simulación se elimina.
- */
-export const servicio: ServicioInformes | null = SIMULACION
-  ? {
-      guardar: async (perfilId, informe) => {
-        const prueba = await import('./prueba').catch(() => null)
-        return prueba ? prueba.guardar(perfilId, informe) : 'sinRed'
-      },
-    }
-  : null
+/** Por partes: con un archivo grande de una sola vez, el navegador falla. */
+export function aBase64(bytes: Uint8Array): string {
+  let texto = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) texto += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(texto)
+}

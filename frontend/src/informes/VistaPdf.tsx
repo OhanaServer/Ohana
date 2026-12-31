@@ -24,7 +24,7 @@ const ANCHO = 1200 // píxeles: se lee bien al ampliar
 const AREA_MAXIMA = 5_000_000 // los celulares fallan con imágenes enormes
 
 export type FalloVista = 'danado' | 'clave' | 'visor'
-type Props = { pdf: File; onLista: () => void; onFallo: (motivo: FalloVista) => void }
+type Props = { pdf: Blob; onLista: () => void; onFallo: (motivo: FalloVista) => void }
 
 /** Dibuja cada página como imagen. No crea enlaces ni campos y no ejecuta scripts del archivo. */
 export function VistaPdf({ pdf, onLista, onFallo }: Props) {
