@@ -582,6 +582,11 @@ test('PDF: tildes, ñ, alias, fecha y todas las fotos, sin cambiar sus bytes', a
     assert.match(p.texto, new RegExp(`Página ${i + 1} de 4`))
   })
   for (const foto of fotos) assert.ok(Buffer.from(bytes).includes(Buffer.from(await foto.arrayBuffer())))
+  // El título no lleva datos del estudiante.
+  const abierto = await getDocument({ data: new Uint8Array(bytes), verbosity: 0 }).promise
+  const { info } = await abierto.getMetadata() as { info: { Title?: string; Language?: string } }
+  await abierto.loadingTask.destroy()
+  assert.deepEqual([info.Title, info.Language], ['Informe externo', 'es'])
   // Lo que exige el servidor.
   const crudo = Buffer.from(bytes).toString('latin1')
   assert.match(crudo.slice(0, 8), /^%PDF-[12]\.\d/)

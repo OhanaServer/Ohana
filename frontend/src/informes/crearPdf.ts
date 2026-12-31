@@ -48,6 +48,8 @@ async function reducir(foto: Blob, { lado, calidad }: (typeof REDUCCIONES)[numbe
 function armar({ alias, fecha, resumen }: Contenido, fotos: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const nombre = noAdmitidas(alias).reduce((a, c) => a.replaceAll(c, '?'), alias)
   const pdf = new jsPDF({ format: 'a4', unit: 'mm', compress: true })
+  // El título no lleva el alias: algunos programas lo muestran fuera del documento.
+  pdf.setProperties({ title: 'Informe externo' }).setLanguage('es')
   // jsPDF empieza con una página. Se quita para que cada parte agregue la suya con su orientación.
   pdf.deletePage(1)
   const dia = new Intl.DateTimeFormat('es-EC', { dateStyle: 'long', timeZone: 'America/Guayaquil' }).format(fecha)
