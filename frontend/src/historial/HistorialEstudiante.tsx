@@ -7,6 +7,7 @@ import { Icono } from '../componentes/Icono'
 import { MarcoEntrada } from '../componentes/MarcoEntrada'
 import { useFocoSeguro } from '../crisis/useFocoSeguro'
 import '../estilos/historial.css'
+import { Diac } from './Diac'
 import { leerHistorial } from './leerHistorial'
 import { ListaEpisodios } from './ListaEpisodios'
 import { Reporte } from './Reporte'
@@ -95,6 +96,7 @@ function Ficha({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id: 
             </section>
             <Reporte cliente={cliente} estudiante={ficha.estudiante} episodios={ficha.episodios}
               onEpisodios={(episodios) => setEstado({ ...ficha, episodios })} onSinPermiso={() => setEstado(NEGADO)} />
+            <Diac cliente={cliente} estudiante={ficha.estudiante} onSinPermiso={() => setEstado(NEGADO)} />
           </>
         )}
       </div>

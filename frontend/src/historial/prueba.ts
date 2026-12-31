@@ -8,7 +8,7 @@ const error = (status: number) => Response.json({ code: FALLOS[status] }, { stat
 // Cuántos episodios tiene cada alias. Los demás tienen cinco.
 const CANTIDADES: Record<string, number> = { Mar: 0, Luna: 250 }
 // Lecturas que fallan según el alias. Están en el README.
-const LECTURAS_DE_ERROR: Record<string, number> = { 'Río historial': 403, 'Nube historial': 500, 'Lluvia reporte-basico': 500 }
+const LECTURAS_DE_ERROR: Record<string, number> = { 'Río historial': 403, 'Nube historial': 500, 'Lluvia reporte-basico': 500, 'Colibrí diac': 403, 'Bosque diac': 503, 'Cometa diac': 502 }
 
 const ANTES = ['RUIDO', 'RUIDO', 'CAMBIO', 'RUIDO', 'ESPERA']
 const CONDUCTAS = ['LLANTO', 'SE_CUBRE_LOS_OIDOS', 'SE_ALEJA', 'OTRA']
@@ -35,8 +35,52 @@ function episodiosDe(perfilId: string, alias: string) {
   })
 }
 
+type PedidoDiac = { expedienteId: string; grado: 1 | 2 | 3 }
+
+// Textos del ejemplo del contrato y de backend/src/services/borrador.ts.
+const ADAPTACIONES = {
+  1: {
+    objetivo: 'Facilitar el acceso a la actividad con el mismo objetivo del grupo.',
+    estrategia: 'Acordar un lugar y materiales accesibles antes de iniciar la actividad.',
+    evaluacion: 'Registrar si pudo acceder a la consigna con el apoyo elegido.',
+  },
+  2: {
+    objetivo: 'Mantener el objetivo del grupo y ofrecer distintas formas de participar.',
+    estrategia: 'Presentar la tarea en pasos breves y modelar el primero.',
+    evaluacion: 'Permitir una respuesta oral, visual o práctica con el mismo criterio de logro.',
+  },
+  3: {
+    objetivo: 'Definir con el DECE una destreza prioritaria y un objetivo individual observable.',
+    estrategia: 'Dividir la destreza elegida en pasos y acordar los apoyos para cada uno.',
+    evaluacion: 'Acordar un criterio individual y documentar los avances en cada paso.',
+  },
+}
+const APOYO = 'Ofrecer un espacio con menos ruido y dejar que el niño decida si desea usarlo.'
+const DESCARGAS = 'https://educacion.gob.ec/wp-content/uploads/downloads/'
+
+function borrador({ expedienteId, grado }: PedidoDiac, respaldoLocal: boolean) {
+  return {
+    estado: 'PENDIENTE_VALIDACION_HUMANA', requiereValidacionHumana: true, exportable: false, editable: true, aprobado: false,
+    respaldoLocal, expedienteId, grado,
+    observaciones: ['En la mayoría de los registros recientes se señaló ruido antes del episodio.'],
+    sugerencias: [APOYO],
+    limites: [
+      'Requiere validación humana antes de cualquier uso o exportación. Verificar vigencia y pertinencia de las referencias.',
+      'Los registros no establecen causas ni permiten diagnosticar o prescribir tratamientos.',
+      'Revisar la propuesta con el docente. Los registros pueden incluir situaciones fuera del aula.',
+    ],
+    referencias: [
+      { tema: 'LOEI', fuente: 'Ley Orgánica de Educación Intercultural, edición consultada de 2024, art. 47', url: DESCARGAS + '2024/01/Ley-organica-de-educacion-intercultural-LOEI-reformada.pdf#page=49', revision: 'Comprobar si el apoyo facilita la participación y reduce una barrera del entorno.' },
+      { tema: 'DIAC', fuente: 'Acuerdo MINEDUC-ME-2016-00122-A codificado, arts. 12 y 13', url: DESCARGAS + '2022/10/Acuerdo-No-MINEDUC-ME-2016-00122-A_Codificado.pdf#page=6', revision: 'Contrastar el ajuste con la planificación individual aplicable y la planificación del aula.' },
+      { tema: 'NEE', fuente: 'Acuerdo MINEDUC-MINEDUC-2023-00084-A, arts. 7 a 9', url: DESCARGAS + '2023/11/MINEDUC-MINEDUC-2023-00084-A.pdf#page=6', revision: 'Revisar la accesibilidad del material y del espacio con el equipo educativo.' },
+      { tema: 'SALUD_MENTAL', fuente: 'Ley Orgánica de Salud Mental, Registro Oficial 471 de 2024, p. 8', url: DESCARGAS + '2024/07/LEY-ORGANICA-SALUD-MENTAL.pdf#page=8', revision: 'Valorar el bienestar en el entorno educativo y mantener el alcance pedagógico.' },
+    ],
+    campos: { ...ADAPTACIONES[grado], apoyo: APOYO },
+  }
+}
+
 /** Rutas de /ninos/{id} que usa la pantalla del historial. */
-export function responderHistorial(perfil: { id: string; alias: string }, recurso: string, consulta: URLSearchParams, aviso: unknown): Response {
+export function responderHistorial(perfil: { id: string; alias: string }, recurso: string, consulta: URLSearchParams, aviso: unknown, cuerpo: PedidoDiac | null): Response {
   const { id, alias } = perfil
   const fallo = LECTURAS_DE_ERROR[`${alias} ${recurso}`]
   if (fallo) return error(fallo)
@@ -46,6 +90,14 @@ export function responderHistorial(perfil: { id: string; alias: string }, recurs
     // Con Arena, el servidor dice que hay un episodio más de los que entrega.
     const total = conteos.si + conteos.parcial + conteos.no + conteos.sinValoracion + (alias === 'Arena' ? 1 : 0)
     return Response.json({ total, ...conteos })
+  }
+  const expedientes = Array.from({ length: alias === 'Estrella' ? 0 : alias === 'Luna' ? 2 : 1 }, (_, i) => ({ expedienteId: id.slice(0, -4) + (8001 + i) }))
+  if (recurso === 'expedientes') return Response.json({ expedientes })
+  if (recurso === 'diac') {
+    if (!cuerpo) return error(400)
+    if (!expedientes.some((e) => e.expedienteId === cuerpo.expedienteId)) return error(404)
+    if (episodiosDe(id, alias).length === 0) return error(422)
+    return Response.json(borrador(cuerpo, alias === 'Luna'))
   }
   const limite = Number(consulta.get('limite') ?? 25)
   const desde = Number(consulta.get('desde') ?? 0)

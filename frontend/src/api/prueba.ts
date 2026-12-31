@@ -111,7 +111,7 @@ function responderFicha(id: string, recurso: string, ruta: string, opciones: Req
   if (!correo) return error(401)
   const perfil = ESTUDIANTES.find((e) => e.id === id)
   if (!perfil || (CUENTAS[correo] ?? 'DECE_INCLUSION') !== 'DECE_INCLUSION') return error(403)
-  return responderHistorial(perfil, recurso, new URLSearchParams(ruta.split('?')[1]), AVISO)
+  return responderHistorial(perfil, recurso, new URLSearchParams(ruta.split('?')[1]), AVISO, opciones.body ? JSON.parse(String(opciones.body)) : null)
 }
 
 export async function responderPrueba(ruta: string, opciones: RequestInit): Promise<Response> {
@@ -120,7 +120,7 @@ export async function responderPrueba(ruta: string, opciones: RequestInit): Prom
   if (ruta === 'auth/logout') return new Response(null, { status: 204 })
   if (ruta === 'avisos') return Response.json(AVISO)
   if (ruta === 'catalogo') return error(500) // la ayuda en crisis usa su copia local
-  const ficha = /^ninos\/([^/?]+)\/(historial|reporte-basico)(?:\?|$)/.exec(ruta)
+  const ficha = /^ninos\/([^/?]+)\/(historial|reporte-basico|expedientes|diac)(?:\?|$)/.exec(ruta)
   if (ficha) return responderFicha(ficha[1], ficha[2], ruta, opciones)
   if (/^(ninos|consentimientos)\b/.test(ruta)) return responderPermisos(ruta, opciones)
   if (/^(cursos|estudiantes)\b/.test(ruta)) return responderDirectorio(ruta, opciones)

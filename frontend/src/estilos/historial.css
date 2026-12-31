@@ -25,6 +25,21 @@
 .reporte-datos dd { margin: 0; font-weight: 700; }
 @media screen { .solo-impresion { display: none; } }
 
+/* DIAC */
+.historial-seccion > :is([role='status'], [role='alert']):empty { display: none; }
+.historial-seccion .campo { width: 100%; }
+.historial-seccion .campo :is(select, textarea) { width: 100%; min-height: var(--toque-grande); padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; scroll-margin-block: var(--e4); }
+.historial-seccion .campo select { font-size: min(1.125rem, 4.5vw * var(--escala)); }
+.historial-seccion .campo textarea { resize: vertical; }
+.historial-seccion .campo textarea[aria-invalid='true'] { border-color: var(--alerta); }
+.historial-seccion .campo textarea[readonly] { border-style: dashed; }
+.diac-borrador, .diac-pregunta { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); width: 100%; }
+.diac-pregunta { padding: min(var(--e4), 4vw); border: 2px solid var(--atencion); border-radius: var(--radio); }
+.diac-borrador ul { display: grid; gap: var(--e2); margin: 0; padding-left: 1.25rem; }
+.diac-borrador summary { min-height: var(--toque); color: var(--marca); font-weight: 700; cursor: pointer; }
+.diac-borrador a { color: var(--marca); }
+.diac-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--e4); }
+
 /* El PDF se ve igual con Modo Calma, A+ o una pantalla de celular: colores, tamaños y columnas propios. Solo sale el reporte. */
 @page reporte { size: A4; margin: 15mm; }
 @media print {

@@ -17,6 +17,11 @@ export type Perfiles = Json<'listarPerfiles', 200>
 export type Perfil = Json<'consultarPerfil', 200>
 export type Historial = Json<'historial', 200>
 export type ReporteBasico = Json<'reporteBasico', 200>
+export type Expedientes = Json<'listarExpedientes', 200>
+export type PedidoDiac = Cuerpo<'prepararDiac'>
+export type GradoDiac = PedidoDiac['grado']
+export type BorradorDiac = Json<'prepararDiac', 200>
+export type CamposDiac = BorradorDiac['campos']
 export type NuevaCrisis = Cuerpo<'registrarCrisis'>
 export type CrisisRegistrada = Json<'registrarCrisis', 201>
 export type Efectividad = NonNullable<Cuerpo<'cerrarCrisis'>['efectividad']>
@@ -46,13 +51,16 @@ export type TipoError =
 export class ErrorApi extends Error {
     readonly tipo: TipoError
     readonly traceId?: string
+    /** Código HTTP, si hubo respuesta: distingue errores del mismo tipo, como 502 y 503. */
+    readonly estado?: number
     /** Un intento anterior de la misma escritura quedó sin respuesta: el servidor pudo haberla guardado. */
     intentoPrevioIncierto = false
-    constructor(tipo: TipoError, traceId?: string) {
+    constructor(tipo: TipoError, traceId?: string, estado?: number) {
         super(MENSAJES[tipo])
         this.name = 'ErrorApi'
         this.tipo = tipo
         this.traceId = traceId
+        this.estado = estado
     }
 }
 
@@ -162,7 +170,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
         // Un 401 tardío de otra sesión no puede cerrar la actual.
         if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
         if (r.status === 401 && token && token === obtenerToken()) onSesionTerminada?.()
-        if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r))
+        if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r), r.status)
         if (r.status === 204) return undefined as T
         try {
             return (await r.json()) as T
@@ -267,6 +275,17 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
         /** Conteos de episodios y valoraciones. No depende de la IA. */
         reporteBasico: (perfilId: string, senal?: AbortSignal) =>
             pedir<ReporteBasico>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/reporte-basico`, senal }),
+
+        /** DECE_INCLUSION: identificadores de expedientes, sin notas clínicas. */
+        expedientes: (perfilId: string, senal?: AbortSignal) =>
+            pedir<Expedientes>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/expedientes`, senal }),
+
+        /** Borrador DIAC. El servidor no lo guarda. Se descarta si no corresponde a lo pedido. */
+        prepararDiac: async (perfilId: string, pedido: PedidoDiac, senal?: AbortSignal) => {
+            const r = await pedir<BorradorDiac>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/diac`, cuerpo: pedido, senal })
+            if (r.expedienteId !== pedido.expedienteId || r.grado !== pedido.grado || r.estado !== 'PENDIENTE_VALIDACION_HUMANA') throw new ErrorApi('servidor')
+            return r
+        },
 
         /**
          * Registra un episodio. Navegar a otra vista no cancela la escritura.

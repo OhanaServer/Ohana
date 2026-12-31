@@ -50,6 +50,13 @@ const conteos = (lista: Episodio[], extra = 0) => {
   const de = (e: string | null) => lista.filter((x) => x.efectividad === e).length
   return Response.json({ total: lista.length + extra, si: de('SI'), parcial: de('PARCIAL'), no: de('NO'), sinValoracion: de(null) })
 }
+const CAMPOS = { objetivo: 'Objetivo propuesto', estrategia: 'Estrategia propuesta', evaluacion: 'Evaluación propuesta', apoyo: 'Apoyo propuesto' }
+const borrador = (pedido: { expedienteId: string; grado: number }) => ({
+  estado: 'PENDIENTE_VALIDACION_HUMANA', requiereValidacionHumana: true, exportable: false, editable: true, aprobado: false, respaldoLocal: false,
+  observaciones: ['Se señaló ruido.'], sugerencias: ['Apoyo propuesto'], limites: ['Requiere validación humana.'],
+  referencias: [{ tema: 'LOEI', fuente: 'Ley', url: 'https://example.test/ley.pdf', revision: 'Comprobar.' }],
+  ...pedido, campos: CAMPOS,
+})
 
 type Llamada = { que: string; url: string; init: RequestInit }
 type AMedida = Record<string, (n: number, url: string, init: RequestInit) => Response | Promise<Response>>
@@ -72,6 +79,8 @@ async function abrir(t: TestContext, episodios: Episodio[] = [], aMedida: AMedid
     if (que.endsWith('/historial')) return pagina([], url)
     if (que === `GET ${API}reporte-basico`) return conteos(episodios)
     if (que.endsWith('/reporte-basico')) return conteos([])
+    if (que.endsWith('/expedientes')) return Response.json({ expedientes: [{ expedienteId: 'x1' }] })
+    if (que === `POST ${API}diac`) return Response.json(borrador(JSON.parse(String(init.body))))
     throw new Error('Petición inesperada ' + que)
   })
   const router = createMemoryRouter([{ path: '*', Component: App }], { initialEntries: ['/login'] })
@@ -305,4 +314,132 @@ test('reporte: vacío no se exporta, y un 403 retira todos los datos', async t =
     assert.match(texto(), /No tienes acceso a este historial/)
     assert.doesNotMatch(texto(), /Sol|Lloró/)
   })
+})
+
+const campo = (nombre: string) => document.querySelector<HTMLTextAreaElement>(`textarea[name=${nombre}]`)!
+async function cambiar(control: HTMLElement, valor: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value')!.set!.call(control, valor)
+    control.dispatchEvent(new ventana.Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }) as never)
+  })
+}
+const grado = () => document.querySelector<HTMLSelectElement>('#diac-grado')!
+/** Elige el grado y pide el borrador. */
+async function conBorrador(numero = '2') {
+  await cambiar(grado(), numero)
+  await pulsar('Preparar borrador')
+}
+
+test('DIAC: el borrador se puede corregir, dice que no está validado y no entra en el PDF', async t => {
+  const { llamadas, cuantas } = await abrir(t, varios(3))
+  assert.equal(cuantas(`POST ${API}diac`), 0) // solo a pedido
+  await pulsar('Preparar borrador')
+  assert.match(texto(), /Elige el grado de adaptación/)
+  assert.equal(cuantas(`POST ${API}diac`), 0)
+  await conBorrador()
+  assert.equal(llamadas.find((l) => l.que === `POST ${API}diac`)!.init.body, JSON.stringify({ expedienteId: 'x1', grado: 2 }))
+  assert.match(texto(), /Borrador sin validarBorrador DIAC de Sol, grado 2/)
+  assert.doesNotMatch(texto(), /VALIDADO/)
+  await cambiar(campo('objetivo'), 'Objetivo corregido')
+  assert.equal(campo('objetivo').value, 'Objetivo corregido')
+  assert.doesNotMatch(reporte()!.textContent!, /propuest|corregido/)
+})
+
+test('DIAC: antes de borrar las correcciones se avisa, al cambiar de grado o pedir otro borrador', async t => {
+  const { cuantas } = await abrir(t, varios(3))
+  await conBorrador()
+  await cambiar(grado(), '1') // sin correcciones no hace falta preguntar
+  assert.equal(campo('objetivo'), null)
+  await pulsar('Preparar borrador')
+  await cambiar(campo('objetivo'), 'Corregido')
+  await cambiar(grado(), '3')
+  assert.match(texto(), /¿Borrar tus correcciones\?/)
+  assert.equal(grado().value, '1')
+  await pulsar('Conservar')
+  assert.equal(campo('objetivo').value, 'Corregido')
+  assert.equal(grado().value, '1')
+  await pulsar('Preparar otro borrador')
+  assert.equal(cuantas(`POST ${API}diac`), 2)
+  await pulsar('Borrar y continuar')
+  assert.equal(cuantas(`POST ${API}diac`), 3)
+  assert.equal(campo('objetivo').value, 'Objetivo propuesto')
+  await cambiar(campo('objetivo'), 'Corregido')
+  await cambiar(grado(), '3')
+  await pulsar('Borrar y continuar')
+  assert.equal(grado().value, '3')
+  assert.equal(campo('objetivo'), null)
+})
+
+for (const [estado, aviso] of [[403, /No tienes permiso para usar el DIAC/], [404, /No encontramos ese expediente/], [422, /no hay registros suficientes/], [502, /no se puede usar/], [503, /La IA no está disponible/], [0, /No hay conexión para preparar/]] as const) {
+  test(`DIAC: ${estado || 'sin conexión'} se explica, y el historial y el PDF siguen`, async t => {
+    window.print = t.mock.fn()
+    await abrir(t, varios(3), { [`POST ${API}diac`]: estado ? fallo(estado) : sinRed })
+    await conBorrador()
+    assert.match(texto(), aviso)
+    assert.doesNotMatch(texto(), /detalle interno|Borrador sin validar/)
+    assert.equal(document.querySelectorAll(`${LISTA} .episodio`).length, 3)
+    await pulsar('Ver vista previa')
+    await pulsar('Exportar PDF')
+    assert.equal((window.print as unknown as ReturnType<typeof t.mock.fn>).mock.callCount(), 1)
+  })
+}
+
+test('DIAC: si el 403 también alcanza al historial, se retira todo', async t => {
+  await abrir(t, varios(3), {
+    [`POST ${API}diac`]: fallo(403),
+    [`GET ${API}reporte-basico`]: (n) => n === 1 ? conteos(varios(3)) : fallo(403)(),
+  })
+  await conBorrador()
+  assert.match(texto(), /No tienes acceso a este historial/)
+  assert.doesNotMatch(texto(), /Sol|Lloró/)
+})
+
+test('DIAC: si falla otro borrador, el anterior sigue', async t => {
+  await abrir(t, varios(3), { [`POST ${API}diac`]: (n, _, init) => n === 1 ? Response.json(borrador(JSON.parse(String(init.body)))) : fallo(503)() })
+  await conBorrador()
+  await pulsar('Preparar otro borrador')
+  assert.match(texto(), /La IA no está disponible ahora\. El borrador anterior sigue aquí/)
+  assert.equal(campo('objetivo').value, 'Objetivo propuesto')
+})
+
+test('DIAC: sin expediente, con varios y con error al buscarlo', async t => {
+  await t.test('ninguno', async t => {
+    await abrir(t, varios(3), { [`GET ${API}expedientes`]: () => Response.json({ expedientes: [] }) })
+    assert.match(texto(), /Sol todavía no tiene un expediente/)
+    assert.equal(boton('Preparar borrador'), undefined)
+    assert.ok(reporte())
+  })
+  await t.test('varios: hay que elegir', async t => {
+    const { llamadas } = await abrir(t, varios(3), { [`GET ${API}expedientes`]: () => Response.json({ expedientes: [{ expedienteId: 'x1' }, { expedienteId: 'x2' }] }) })
+    await conBorrador()
+    assert.match(texto(), /Elige un expediente\./)
+    await cambiar(document.querySelector<HTMLElement>('#diac-expediente')!, 'x2')
+    await pulsar('Preparar borrador')
+    assert.match(String(llamadas.find((l) => l.que === `POST ${API}diac`)!.init.body), /"x2"/)
+  })
+  await t.test('error', async t => {
+    await abrir(t, varios(3), { [`GET ${API}expedientes`]: (n) => n === 1 ? fallo(500)() : Response.json({ expedientes: [{ expedienteId: 'x1' }] }) })
+    assert.match(texto(), /No se pudo buscar el expediente/)
+    assert.ok(reporte())
+    await pulsar('Reintentar')
+    assert.ok(boton('Preparar borrador'))
+  })
+})
+
+test('DIAC: un borrador de otro expediente o de otro grado se descarta', async t => {
+  await abrir(t, varios(3), { [`POST ${API}diac`]: () => Response.json(borrador({ expedienteId: 'ajeno', grado: 2 })) })
+  await conBorrador()
+  assert.equal(campo('objetivo'), null)
+})
+
+test('DIAC: al cambiar de estudiante se borra el borrador y se ignora la respuesta tardía', async t => {
+  const tarde = Promise.withResolvers<Response>()
+  const { ir } = await abrir(t, varios(3), { [`POST ${API}diac`]: (n, _, init) => n === 1 ? Response.json(borrador(JSON.parse(String(init.body)))) : tarde.promise })
+  await conBorrador()
+  await pulsar('Preparar otro borrador')
+  await ir('s2')
+  await act(async () => tarde.resolve(Response.json(borrador({ expedienteId: 'x1', grado: 2 }))))
+  assert.match(texto(), /Historial de Mar/)
+  assert.doesNotMatch(texto(), /Sol|propuest/)
+  assert.equal(grado().value, '')
 })
