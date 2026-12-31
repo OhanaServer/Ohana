@@ -390,6 +390,97 @@ test('el micrófono se abre solo cuando el procesador está listo, y se suelta a
   assert.equal(cuantas(VOZ), 1)
 })
 
+/** Demora la preparación y confirma antes de que se abra el micrófono. */
+async function confirmarMientrasPrepara(t: TestContext, aMedida: AMedida) {
+  const listo = Promise.withResolvers<void>()
+  const { orden, pista } = microfono(t, undefined, () => listo.promise)
+  const vista = await abrir(t, { [VOZ]: () => dictado('Pidió una pausa'), ...aMedida })
+  await escribir('observacion', 'Lectura en el aula')
+  await dictarEn('observacion')
+  assert.match(pagina(), /Esperando el permiso/)
+  await pulsar('Confirmar y guardar')
+  await act(async () => listo.resolve())
+  return { ...vista, orden, pista }
+}
+const enviados = (llamadas: Llamada[]) => llamadas.filter(l => l.que === 'POST ' + API + 'observaciones').map(l => JSON.parse(String(l.init.body)).texto)
+
+test('confirmar mientras se prepara el micrófono cancela el dictado, y el reintento envía el texto confirmado', async t => {
+  const { orden, llamadas, cuantas } = await confirmarMientrasPrepara(t, {
+    ['POST ' + API + 'observaciones']: n => n === 1 ? sinRed() : Response.json(nota('o1', 'Lectura en el aula'), { status: 201 }),
+  })
+  assert.deepEqual(orden, ['procesador']) // el micrófono no llega a abrirse
+  assert.equal(campo('observacion').value, 'Lectura en el aula')
+  assert.equal(boton('Dictar')!.getAttribute('aria-disabled'), 'false') // el otro campo se puede dictar
+  await pulsar('Guardar otra vez')
+  assert.deepEqual(enviados(llamadas), ['Lectura en el aula', 'Lectura en el aula'])
+  assert.equal(cuantas(VOZ), 0)
+})
+
+test('confirmar mientras se prepara el micrófono no deja un dictado pendiente junto al aviso de guardada', async t => {
+  await confirmarMientrasPrepara(t, { ['POST ' + API + 'observaciones']: () => Response.json(nota('o1', 'Lectura en el aula'), { status: 201 }) })
+  assert.match(pagina(), /quedó guardada/)
+  assert.doesNotMatch(pagina(), /Escuchando|Revisa y corrige|Esperando el permiso/)
+  assert.equal(campo('observacion').value, '')
+})
+
+test('si se confirma mientras el navegador pide permiso, el micrófono se suelta al concederlo', async t => {
+  const permiso = Promise.withResolvers<void>()
+  const { pista } = microfono(t, () => permiso.promise)
+  await abrir(t, { ['POST ' + API + 'observaciones']: () => Response.json(nota('o1', 'Nota'), { status: 201 }) })
+  await escribir('observacion', 'Nota')
+  await dictarEn('observacion')
+  await pulsar('Confirmar y guardar')
+  await act(async () => permiso.resolve())
+  assert.equal(pista.detenida, true)
+  assert.doesNotMatch(pagina(), /Escuchando/)
+})
+
+test('mientras se escucha o se pasa a texto no se puede confirmar ni preguntar', async t => {
+  const { hablar } = microfono(t)
+  const espera = Promise.withResolvers<Response>()
+  const { cuantas } = await abrir(t, { [VOZ]: n => n === 1 ? espera.promise : dictado('algo') })
+  await escribir('observacion', 'Nota')
+  await dictarEn('observacion')
+  await pulsar('Confirmar y guardar')
+  hablar()
+  await pulsar('Terminar dictado')
+  assert.equal(boton('Confirmar y guardar')!.getAttribute('aria-disabled'), 'true')
+  await pulsar('Confirmar y guardar')
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 0)
+  await act(async () => espera.resolve(dictado('dictada')))
+  assert.equal(campo('observacion').value, 'Nota dictada')
+  assert.equal(boton('Confirmar y guardar')!.getAttribute('aria-disabled'), 'false')
+  await escribir('consulta', 'Pregunta')
+  await dictarEn('consulta')
+  await pulsar('Preguntar')
+  assert.equal(cuantas('POST ' + API + 'chat'), 0)
+})
+
+test('preguntar mientras se prepara el micrófono cancela el dictado', async t => {
+  const listo = Promise.withResolvers<void>()
+  const { orden } = microfono(t, undefined, () => listo.promise)
+  await abrir(t, { ['POST ' + API + 'chat']: () => Response.json({ student_id: 'p5', respuesta: 'Haz una pausa.', requiereValidacionHumana: true }) })
+  await escribir('consulta', 'Pregunta')
+  await dictarEn('consulta')
+  await pulsar('Preguntar')
+  await act(async () => listo.resolve())
+  assert.deepEqual(orden, ['procesador'])
+  assert.equal(campo('consulta').value, '')
+})
+
+test('un dictado nuevo retira el aviso de la observación anterior', async t => {
+  const { hablar } = microfono(t)
+  await abrir(t, { [VOZ]: () => dictado('Otra nota'), ['POST ' + API + 'observaciones']: () => Response.json(nota('o1', 'Nota'), { status: 201 }) })
+  await escribir('observacion', 'Nota')
+  await pulsar('Confirmar y guardar')
+  assert.match(pagina(), /quedó guardada/)
+  await dictarEn('observacion')
+  hablar()
+  await pulsar('Terminar dictado')
+  assert.match(pagina(), /Revisa y corrige/)
+  assert.doesNotMatch(pagina(), /quedó guardada/)
+})
+
 test('los dos botones de dictado tienen nombres distintos', async t => {
   await abrir(t)
   const nombres = Array.from(document.querySelectorAll('.dictar')).map(b => b.getAttribute('aria-label'))

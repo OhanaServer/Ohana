@@ -23,8 +23,10 @@ type Props = {
  */
 export function Acompanamiento({ cliente, estudiante, docenteId, onSinPermiso }: Props) {
   const [consulta, setConsulta] = useState('')
-  const [observacion, setObservacion] = useState('')
+  const [observacion, cambiarObservacion] = useState('')
   const [bloqueada, setBloqueada] = useState(false)
+  /** Para el dictado: una observación confirmada ya no cambia, aunque llegue un texto. */
+  const setObservacion: typeof cambiarObservacion = (t) => { if (!bloqueada) cambiarObservacion(t) }
 
   /** Devuelve true si el error ya quedó atendido. Con 401, el cliente cierra la sesión por su cuenta. */
   function atender(e: unknown) {
@@ -44,7 +46,7 @@ export function Acompanamiento({ cliente, estudiante, docenteId, onSinPermiso }:
   return (
     <>
       <Chat {...comun} texto={consulta} onTexto={setConsulta} />
-      <Observaciones {...comun} docenteId={docenteId} onSinPermiso={onSinPermiso} texto={observacion} onTexto={setObservacion}
+      <Observaciones {...comun} docenteId={docenteId} onSinPermiso={onSinPermiso} texto={observacion} onTexto={cambiarObservacion}
         bloqueada={bloqueada} onBloquear={setBloqueada} />
     </>
   )
@@ -67,6 +69,14 @@ const AVISOS: Partial<Record<EstadoDictado, string>> = {
   'sin-microfono': 'No hay un micrófono disponible. Puedes escribir el texto.',
   'no-entendido': 'No se entendió lo que dijiste. Inténtalo otra vez o escribe el texto.',
   'no-disponible': 'El dictado no está disponible ahora. Puedes escribir el texto.',
+}
+
+/** Mientras se escucha o se pasa a texto no se envía: el texto podría quedar incompleto. */
+const dictando = (d: Dictado, campo: string) => d.campo === campo && (d.estado === 'escuchando' || d.estado === 'procesando')
+
+/** Si el dictado todavía no empezó, enviar lo cancela: nada llega después a un texto ya confirmado. */
+function cerrarDictado(d: Dictado, campo: string) {
+  if (d.campo === campo && d.estado === 'pidiendo') d.cancelar('apagado')
 }
 
 type CampoProps = {
@@ -119,8 +129,9 @@ function Chat({ cliente, estudiante, atender, dictado, texto, onTexto }: Comun) 
   async function preguntar(e: FormEvent) {
     e.preventDefault()
     const pregunta = texto.trim()
-    if (enCurso.current || pregunta.length > MAX_CONSULTA) return
+    if (enCurso.current || pregunta.length > MAX_CONSULTA || dictando(dictado, 'consulta')) return
     if (!pregunta) return setError('Escribe o dicta tu pregunta.')
+    cerrarDictado(dictado, 'consulta')
     const control = new AbortController()
     enCurso.current = control
     setError('')
@@ -161,7 +172,7 @@ function Chat({ cliente, estudiante, atender, dictado, texto, onTexto }: Comun) 
       <form onSubmit={preguntar}>
         <CampoDictado nombre="consulta" etiqueta="Tu pregunta" ayuda="Por ejemplo: ¿qué hago si llora?" maximo={MAX_CONSULTA}
           texto={texto} onTexto={onTexto} dictado={dictado} />
-        <button className="boton" aria-disabled={aviso === 'Buscando una sugerencia…'}>Preguntar</button>
+        <button className="boton" aria-disabled={aviso === 'Buscando una sugerencia…' || dictando(dictado, 'consulta')}>Preguntar</button>
       </form>
       {/* La respuesta ya se lee en la conversación: aquí solo se anuncia al lector de pantalla. */}
       <p role="status" className={aviso.startsWith('Sugerencia') ? 'solo-lector' : undefined}>{aviso}</p>
@@ -267,14 +278,14 @@ function Observaciones({ cliente, estudiante, docenteId, onSinPermiso, atender, 
   async function enviar(previas: Observacion[] | null) {
     // Otro envío de esta misma observación quedó sin respuesta: un rechazo ahora no prueba que no se guardó.
     const incierto = pendiente.current !== null
-    const limpio = texto.trim()
     try {
       previas ??= await cliente.observaciones(estudiante.id)
       if (vista.current?.signal.aborted) return
       // Sin red no se llega a enviar, así que se puede afirmar que no se guardó.
       if (!incierto && navigator.onLine === false) return noGuardada('No hay conexión. Tu texto sigue aquí.')
-      pendiente.current ??= { texto: limpio, previas: new Set(previas.map((o) => o.id)) }
-      const nueva = await cliente.registrarObservacion(estudiante.id, limpio)
+      // El texto queda fijo desde aquí: todos los reintentos envían exactamente lo que se confirmó.
+      pendiente.current ??= { texto: texto.trim(), previas: new Set(previas.map((o) => o.id)) }
+      const nueva = await cliente.registrarObservacion(estudiante.id, pendiente.current.texto)
       if (vista.current?.signal.aborted) return
       confirmada([nueva, ...previas])
     } catch (e) {
@@ -310,12 +321,11 @@ function Observaciones({ cliente, estudiante, docenteId, onSinPermiso, atender, 
 
   async function guardar(e: FormEvent) {
     e.preventDefault()
-    if (ocupado.current) return
+    if (ocupado.current || dictando(dictado, 'observacion')) return
     const largo = texto.trim().length
     if (largo > MAX_OBSERVACION) return
     if (!largo) return setError('Escribe o dicta la observación.')
-    // Mientras el dictado agrega texto no se guarda: podría quedar incompleto.
-    if (dictado.campo === 'observacion' && ['escuchando', 'procesando'].includes(dictado.estado)) return
+    cerrarDictado(dictado, 'observacion')
     // Al comprobar, el aviso sigue a la vista hasta saber el resultado.
     if (!pendiente.current) { setError(''); setAusente(false) }
     await (pendiente.current ? ocupar('comprobando', comprobar) : ocupar('guardando', () => enviar(lista)))
@@ -331,7 +341,7 @@ function Observaciones({ cliente, estudiante, docenteId, onSinPermiso, atender, 
         <CampoDictado nombre="observacion" etiqueta={`Observación sobre ${estudiante.alias}`} ayuda="Por ejemplo: pidió una pausa y luego volvió a la actividad."
           maximo={MAX_OBSERVACION} texto={texto} onTexto={(t) => { onTexto(t); if (estado === 'guardada') setEstado('editando') }} dictado={dictado} fijo={bloqueada} />
         <div className="acompanar-acciones">
-          <button className="boton" aria-disabled={enCurso}>
+          <button className="boton" aria-disabled={enCurso || dictando(dictado, 'observacion')}>
             {estado === 'incierta' || estado === 'comprobando' ? 'Comprobar si se guardó' : 'Confirmar y guardar'}
           </button>
           {ausente && <button type="button" className="boton secundario" aria-disabled={enCurso} onClick={guardarOtraVez}>Guardar otra vez</button>}
@@ -340,7 +350,7 @@ function Observaciones({ cliente, estudiante, docenteId, onSinPermiso, atender, 
       <p role="status">
         {estado === 'guardando' && 'Guardando…'}
         {estado === 'comprobando' && 'Comprobando…'}
-        {estado === 'guardada' && `La observación de ${estudiante.alias} quedó guardada.`}
+        {estado === 'guardada' && texto === '' && !dictando(dictado, 'observacion') && `La observación de ${estudiante.alias} quedó guardada.`}
       </p>
       <div role="alert">{error && <p className="login-error"><span>{error}</span></p>}</div>
 
