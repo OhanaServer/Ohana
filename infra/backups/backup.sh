@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Respaldo cifrado de PostgreSQL y MinIO hacia S3 privado (OH-44).
 # - Dump PostgreSQL usando el rol de solo lectura OHANA_BACKUP_USER (sin SUPERUSER).
-# - Mirror de MinIO dentro de la red interna ohana_private (sin exponer puertos).
+# - Snapshot atómico único (pg_export_snapshot) para que postgres.dump y los conteos coincidan exactamente.
+# - Mirror de MinIO dentro de la red interna ohana_private con credenciales de solo lectura (MINIO_BACKUP_*).
+# - Ninguna contraseña se pasa en argumentos de proceso (argv); se heredan únicamente por variables de entorno.
 # - Cifrado en cliente con OpenSSL AES-256-CBC + PBKDF2 (600000 iteraciones).
 # - La clave de cifrado (BACKUP_KEY_FILE) vive FUERA del repo, del respaldo y de S3.
-# - Checksum SHA-256 + subida a S3 con SSE-S3 AES256.
-# - Log estructurado en JSON sin contraseñas, claves ni datos personales.
+# - Checksum SHA-256 del artefacto y SHA-256 por objeto de MinIO en manifest.json.
+# - Subida a S3 con SSE-S3 AES256 y log estructurado en JSON sin secretos.
 set -euo pipefail
 umask 077
 
@@ -24,8 +26,8 @@ fi
 : "${POSTGRES_DB:?Falta POSTGRES_DB}"
 : "${OHANA_BACKUP_USER:=ohana_backup}"
 : "${OHANA_BACKUP_PASSWORD:?Falta OHANA_BACKUP_PASSWORD}"
-: "${MINIO_ROOT_USER:?Falta MINIO_ROOT_USER}"
-: "${MINIO_ROOT_PASSWORD:?Falta MINIO_ROOT_PASSWORD}"
+: "${MINIO_BACKUP_USER:?Falta MINIO_BACKUP_USER (credenciales de solo lectura para respaldo de MinIO)}"
+: "${MINIO_BACKUP_PASSWORD:?Falta MINIO_BACKUP_PASSWORD}"
 : "${BACKUP_S3_BUCKET:?Falta BACKUP_S3_BUCKET}"
 : "${BACKUP_KEY_FILE:?Falta BACKUP_KEY_FILE}"
 : "${BACKUP_AWS_REGION:=us-east-2}"
@@ -79,78 +81,130 @@ fi
 
 cd "$REPO_ROOT"
 
-# 1. Dump lógico de PostgreSQL con usuario de solo lectura (sin exponer clave en argv)
-PG_DUMP_FILE="${WORKDIR}/postgres.dump"
-docker compose exec -T \
-  -e PGPASSWORD="$OHANA_BACKUP_PASSWORD" \
-  postgresql \
-  pg_dump \
-    --username="$OHANA_BACKUP_USER" \
-    --dbname="$POSTGRES_DB" \
-    --format=custom \
-    --no-owner \
-    --no-privileges \
-  > "$PG_DUMP_FILE"
+# 1. Snapshot atómico único en PostgreSQL (pg_export_snapshot):
+#    pg_dump y el conteo agregado de tablas leen exactamente el mismo instante.
+export PGPASSWORD="$OHANA_BACKUP_PASSWORD"
+export OHANA_BACKUP_USER POSTGRES_DB
 
+docker compose exec -T \
+  -e PGPASSWORD \
+  -e OHANA_BACKUP_USER \
+  -e POSTGRES_DB \
+  postgresql sh -eu <<'REMOTE_SH' | tar -xf - -C "$WORKDIR"
+D="$(mktemp -d)"
+FIFO_IN="${D}/psql.in"
+FIFO_OUT="${D}/psql.out"
+mkfifo "$FIFO_IN" "$FIFO_OUT"
+PSQL_PID=""
+
+cleanup_remote() {
+  if [ -n "$PSQL_PID" ]; then
+    kill "$PSQL_PID" 2>/dev/null || true
+    wait "$PSQL_PID" 2>/dev/null || true
+  fi
+  rm -rf "$D"
+}
+trap cleanup_remote EXIT
+
+psql -X -v ON_ERROR_STOP=1 -At \
+  --username="$OHANA_BACKUP_USER" \
+  --dbname="$POSTGRES_DB" \
+  < "$FIFO_IN" > "$FIFO_OUT" &
+PSQL_PID=$!
+
+exec 3>"$FIFO_IN"
+exec 4<"$FIFO_OUT"
+
+printf '%s\n' \
+  "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;" \
+  "SELECT pg_export_snapshot();" >&3
+
+IFS= read -r SNAPSHOT_ID <&4
+if [ -z "$SNAPSHOT_ID" ]; then
+  echo "No se pudo exportar snapshot de PostgreSQL" >&2
+  exit 1
+fi
+
+pg_dump \
+  --username="$OHANA_BACKUP_USER" \
+  --dbname="$POSTGRES_DB" \
+  --snapshot="$SNAPSHOT_ID" \
+  --format=custom \
+  --no-owner \
+  --no-privileges \
+  -f "${D}/postgres.dump"
+
+printf '%s\n' \
+  "SELECT COALESCE(json_object_agg(tbl, cnt), '{}'::json) FROM (SELECT c.relname AS tbl, (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text::int AS cnt FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY c.relname) t;" \
+  "COMMIT;" \
+  "\\q" >&3
+exec 3>&-
+
+IFS= read -r COUNTS_LINE <&4
+exec 4<&-
+wait "$PSQL_PID"
+PSQL_PID=""
+
+printf '%s\n' "$COUNTS_LINE" > "${D}/pg_counts.json"
+tar -cf - -C "$D" postgres.dump pg_counts.json
+REMOTE_SH
+
+unset PGPASSWORD
+
+PG_DUMP_FILE="${WORKDIR}/postgres.dump"
 if [[ ! -s "$PG_DUMP_FILE" ]]; then
   log_json "error" "failed" "El dump de PostgreSQL está vacío"
   exit 1
 fi
 
-# Conteo agregado de filas por tabla en public (sin valores ni PII)
-PG_COUNTS_JSON="$(
-  docker compose exec -T \
-    -e PGPASSWORD="$OHANA_BACKUP_PASSWORD" \
-    postgresql \
-    psql -v ON_ERROR_STOP=1 -At \
-      --username="$OHANA_BACKUP_USER" \
-      --dbname="$POSTGRES_DB" \
-      -c "SELECT COALESCE(json_object_agg(tbl, cnt), '{}'::json)
-          FROM (
-            SELECT c.relname AS tbl,
-                   (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text::int AS cnt
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public' AND c.relkind = 'r'
-            ORDER BY c.relname
-          ) t;" | tr -d '\r' | tail -n 1
-)"
-
+PG_COUNTS_JSON="$(tr -d '\r' < "${WORKDIR}/pg_counts.json" | tail -n 1)"
 if [[ -z "$PG_COUNTS_JSON" ]] || ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$PG_COUNTS_JSON"; then
   log_json "error" "failed" "No se pudo obtener JSON válido de conteos de PostgreSQL"
   exit 1
 fi
 PG_TABLE_COUNT="$(jq -r 'length' <<<"$PG_COUNTS_JSON")"
 
-# 2. Mirror de MinIO dentro de la red interna ohana_private
+# 2. Mirror de MinIO dentro de la red interna ohana_private con credenciales de solo lectura.
+#    Las credenciales se heredan por entorno (sin exponerlas en argv de jq ni de docker).
 MINIO_DIR="${WORKDIR}/minio-data"
 mkdir -p "$MINIO_DIR"
 PROJECT_NAME="$(docker compose config --format json | jq -r '.name')"
 PRIVATE_NETWORK="${PROJECT_NAME}_ohana_private"
 
-MINIO_USER_ENC="$(jq -rn --arg v "$MINIO_ROOT_USER" '$v|@uri')"
-MINIO_PASS_ENC="$(jq -rn --arg v "$MINIO_ROOT_PASSWORD" '$v|@uri')"
-MC_HOST_URL="http://${MINIO_USER_ENC}:${MINIO_PASS_ENC}@minio:9000"
+export MINIO_BACKUP_USER MINIO_BACKUP_PASSWORD
+MINIO_USER_ENC="$(jq -rn 'env.MINIO_BACKUP_USER | @uri')"
+MINIO_PASS_ENC="$(jq -rn 'env.MINIO_BACKUP_PASSWORD | @uri')"
+export MC_HOST_ohana="http://${MINIO_USER_ENC}:${MINIO_PASS_ENC}@minio:9000"
+
 docker run --rm \
   --network "$PRIVATE_NETWORK" \
-  -e "MC_HOST_ohana=${MC_HOST_URL}" \
+  -e MC_HOST_ohana \
   -v "${MINIO_DIR}:/backup" \
   "$MC_IMAGE" \
   mirror --quiet --overwrite ohana /backup
+
+unset MC_HOST_ohana MINIO_USER_ENC MINIO_PASS_ENC
 
 MINIO_OBJECT_COUNT="$(find "$MINIO_DIR" -type f | wc -l | tr -dc '0-9')"
 MINIO_OBJECT_COUNT="${MINIO_OBJECT_COUNT:-0}"
 MINIO_TOTAL_BYTES="$(find "$MINIO_DIR" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}' | tr -dc '0-9')"
 MINIO_TOTAL_BYTES="${MINIO_TOTAL_BYTES:-0}"
 
-# 3. Manifiesto de verificación (solo conteos, sin PII ni secretos)
+# Manifiesto SHA-256 por objeto de MinIO (rutas relativas ordenadas -> hash hex)
+MINIO_HASHES_JSON="$(
+  (cd "$MINIO_DIR" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) \
+    | jq -Rsc 'split("\n") | map(select(length > 0)) | map(capture("^(?<hash>[0-9a-f]{64})\\s+\\./(?<path>.+)$") | {(.path): .hash}) | add // {}'
+)"
+
+# 3. Manifiesto de verificación (conteos atómicos + SHA-256 por objeto MinIO, sin PII ni secretos)
 jq -n \
   --arg ts "$TIMESTAMP" \
   --arg db "$POSTGRES_DB" \
   --argjson pg_tables "$PG_COUNTS_JSON" \
   --argjson minio_objects "$MINIO_OBJECT_COUNT" \
   --argjson minio_bytes "$MINIO_TOTAL_BYTES" \
-  '{timestamp:$ts, database:$db, postgres_table_counts:$pg_tables, minio_objects:$minio_objects, minio_bytes:$minio_bytes}' \
+  --argjson minio_file_hashes "$MINIO_HASHES_JSON" \
+  '{timestamp:$ts, database:$db, postgres_table_counts:$pg_tables, minio_objects:$minio_objects, minio_bytes:$minio_bytes, minio_file_hashes:$minio_file_hashes}' \
   > "${WORKDIR}/manifest.json"
 
 # 4. Empaquetado y cifrado en cliente (AES-256-CBC + PBKDF2)

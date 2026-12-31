@@ -3,6 +3,7 @@
 # - OHANA_APP_USER    (default: ohana_app):    rol de la API, SIN superuser, SIN BYPASSRLS, SIN owner.
 # - OHANA_BACKUP_USER (default: ohana_backup): rol de solo lectura para pg_dump (SELECT + BYPASSRLS).
 #   BYPASSRLS es necesario solo para que pg_dump vuelque todas las filas protegidas por RLS.
+# Las contraseñas se leen por entorno dentro de psql (\getenv), nunca en argumentos de proceso (argv).
 set -euo pipefail
 
 : "${OHANA_APP_USER:=ohana_app}"
@@ -10,15 +11,18 @@ set -euo pipefail
 : "${OHANA_BACKUP_USER:=ohana_backup}"
 : "${OHANA_BACKUP_PASSWORD:?Falta OHANA_BACKUP_PASSWORD}"
 
+export OHANA_APP_USER OHANA_APP_PASSWORD OHANA_BACKUP_USER OHANA_BACKUP_PASSWORD
+
 psql -v ON_ERROR_STOP=1 \
   --username "$POSTGRES_USER" \
-  --dbname "$POSTGRES_DB" \
-  --set=app_user="$OHANA_APP_USER" \
-  --set=app_password="$OHANA_APP_PASSWORD" \
-  --set=backup_user="$OHANA_BACKUP_USER" \
-  --set=backup_password="$OHANA_BACKUP_PASSWORD" \
-  --set=db_owner="$POSTGRES_USER" \
-  --set=target_db="$POSTGRES_DB" <<'SQL'
+  --dbname "$POSTGRES_DB" <<'SQL'
+\getenv app_user OHANA_APP_USER
+\getenv app_password OHANA_APP_PASSWORD
+\getenv backup_user OHANA_BACKUP_USER
+\getenv backup_password OHANA_BACKUP_PASSWORD
+\getenv db_owner POSTGRES_USER
+\getenv target_db POSTGRES_DB
+
 -- Rol de aplicación: sin privilegios administrativos ni BYPASSRLS.
 -- Los GRANT específicos sobre tablas/columnas los aplica backend/src/migrate.ts.
 SELECT format(

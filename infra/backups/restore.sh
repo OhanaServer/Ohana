@@ -34,7 +34,7 @@ CLEANUP_CONTAINER="false"
 
 cleanup() {
   if [[ "$CLEANUP_CONTAINER" == "true" ]]; then
-    docker rm -f "$RESTORE_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f -v "$RESTORE_CONTAINER" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORKDIR"
 }
@@ -109,14 +109,19 @@ RESTORE_DB="ohana_restore_verify"
 RESTORE_USER="restore_check"
 RESTORE_PW="$(openssl rand -hex 24)"
 
+export POSTGRES_PASSWORD="$RESTORE_PW"
+unset RESTORE_PW
+
 CLEANUP_CONTAINER="true"
 docker run -d \
   --name "$RESTORE_CONTAINER" \
   --network none \
   -e "POSTGRES_USER=${RESTORE_USER}" \
-  -e "POSTGRES_PASSWORD=${RESTORE_PW}" \
+  -e POSTGRES_PASSWORD \
   -e "POSTGRES_DB=${RESTORE_DB}" \
   "$PG_IMAGE" >/dev/null
+
+unset POSTGRES_PASSWORD
 
 for _ in $(seq 1 30); do
   if docker exec "$RESTORE_CONTAINER" pg_isready -U "$RESTORE_USER" -d "$RESTORE_DB" >/dev/null 2>&1; then
@@ -158,44 +163,59 @@ RESTORED_COUNTS_JSON="$(
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public' AND c.relkind = 'r'
             ORDER BY c.relname
-          ) t;"
+          ) t;" | tr -d '\r' | tail -n 1
 )"
 
 EXPECTED_PG_JSON="$(jq -c '.postgres_table_counts' "${EXTRACT_DIR}/manifest.json")"
 PG_MATCH="$(jq -n --argjson a "$EXPECTED_PG_JSON" --argjson b "$RESTORED_COUNTS_JSON" '$a == $b')"
 
-# 5. Verificar objetos y bytes de MinIO restaurados
-RESTORED_MINIO_OBJECTS="$(find "${EXTRACT_DIR}/minio-data" -type f | wc -l | tr -d ' ')"
-RESTORED_MINIO_BYTES="$(find "${EXTRACT_DIR}/minio-data" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}')"
+# 5. Verificar objetos, bytes y SHA-256 por archivo de MinIO restaurados
+RESTORED_MINIO_OBJECTS="$(find "${EXTRACT_DIR}/minio-data" -type f | wc -l | tr -dc '0-9')"
+RESTORED_MINIO_OBJECTS="${RESTORED_MINIO_OBJECTS:-0}"
+RESTORED_MINIO_BYTES="$(find "${EXTRACT_DIR}/minio-data" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}' | tr -dc '0-9')"
+RESTORED_MINIO_BYTES="${RESTORED_MINIO_BYTES:-0}"
 EXPECTED_MINIO_OBJECTS="$(jq -r '.minio_objects' "${EXTRACT_DIR}/manifest.json")"
 EXPECTED_MINIO_BYTES="$(jq -r '.minio_bytes' "${EXTRACT_DIR}/manifest.json")"
 
+HAS_HASH_MANIFEST="$(jq -r 'has("minio_file_hashes")' "${EXTRACT_DIR}/manifest.json")"
+MINIO_HASHES_MATCH="true"
+if [[ "$HAS_HASH_MANIFEST" == "true" ]]; then
+  EXPECTED_MINIO_HASHES="$(jq -c '.minio_file_hashes' "${EXTRACT_DIR}/manifest.json")"
+  RESTORED_MINIO_HASHES="$(
+    (cd "${EXTRACT_DIR}/minio-data" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) \
+      | jq -Rsc 'split("\n") | map(select(length > 0)) | map(capture("^(?<hash>[0-9a-f]{64})\\s+\\./(?<path>.+)$") | {(.path): .hash}) | add // {}'
+  )"
+  MINIO_HASHES_MATCH="$(jq -n --argjson a "$EXPECTED_MINIO_HASHES" --argjson b "$RESTORED_MINIO_HASHES" '$a == $b')"
+fi
+
 MINIO_MATCH="false"
-if [[ "$RESTORED_MINIO_OBJECTS" == "$EXPECTED_MINIO_OBJECTS" && "$RESTORED_MINIO_BYTES" == "$EXPECTED_MINIO_BYTES" ]]; then
+if [[ "$RESTORED_MINIO_OBJECTS" == "$EXPECTED_MINIO_OBJECTS" && "$RESTORED_MINIO_BYTES" == "$EXPECTED_MINIO_BYTES" && "$MINIO_HASHES_MATCH" == "true" ]]; then
   MINIO_MATCH="true"
 fi
 
 if [[ "$PG_MATCH" == "true" && "$MINIO_MATCH" == "true" ]]; then
-  log_json "info" "ok" "Restauración aislada verificada con coincidencia exacta" \
-    "$(jq -cn \
-      --argjson pg_match true \
-      --argjson minio_match true \
-      --argjson pg_tables "$RESTORED_COUNTS_JSON" \
-      --argjson minio_objects "$RESTORED_MINIO_OBJECTS" \
-      --argjson minio_bytes "$RESTORED_MINIO_BYTES" \
-      '{postgres_match:$pg_match, minio_match:$minio_match, postgres_table_counts:$pg_tables, minio_objects:$minio_objects, minio_bytes:$minio_bytes}')"
+  EXTRA_JSON="$(jq -cn \
+    --argjson pg_match true \
+    --argjson minio_match true \
+    --argjson minio_hashes_verified "$HAS_HASH_MANIFEST" \
+    --argjson pg_tables "$RESTORED_COUNTS_JSON" \
+    --argjson minio_objects "$RESTORED_MINIO_OBJECTS" \
+    --argjson minio_bytes "$RESTORED_MINIO_BYTES" \
+    '{postgres_match:$pg_match, minio_match:$minio_match, minio_hashes_verified:$minio_hashes_verified, postgres_table_counts:$pg_tables, minio_objects:$minio_objects, minio_bytes:$minio_bytes}')"
+  log_json "info" "ok" "Restauración aislada verificada con coincidencia exacta" "$EXTRA_JSON"
   exit 0
 fi
 
-log_json "error" "failed" "Discrepancia detectada en la verificación de restauración" \
-  "$(jq -cn \
-    --argjson pg_match "$PG_MATCH" \
-    --argjson minio_match "$MINIO_MATCH" \
-    --argjson expected_pg "$EXPECTED_PG_JSON" \
-    --argjson actual_pg "$RESTORED_COUNTS_JSON" \
-    --argjson expected_minio_obj "$EXPECTED_MINIO_OBJECTS" \
-    --argjson actual_minio_obj "$RESTORED_MINIO_OBJECTS" \
-    --argjson expected_minio_bytes "$EXPECTED_MINIO_BYTES" \
-    --argjson actual_minio_bytes "$RESTORED_MINIO_BYTES" \
-    '{postgres_match:$pg_match, minio_match:$minio_match, expected_pg:$expected_pg, actual_pg:$actual_pg, expected_minio_objects:$expected_minio_obj, actual_minio_objects:$actual_minio_obj, expected_minio_bytes:$expected_minio_bytes, actual_minio_bytes:$actual_minio_bytes}')"
+EXTRA_JSON="$(jq -cn \
+  --argjson pg_match "$PG_MATCH" \
+  --argjson minio_match "$MINIO_MATCH" \
+  --argjson minio_hashes_match "$MINIO_HASHES_MATCH" \
+  --argjson expected_pg "$EXPECTED_PG_JSON" \
+  --argjson actual_pg "$RESTORED_COUNTS_JSON" \
+  --argjson expected_minio_obj "$EXPECTED_MINIO_OBJECTS" \
+  --argjson actual_minio_obj "$RESTORED_MINIO_OBJECTS" \
+  --argjson expected_minio_bytes "$EXPECTED_MINIO_BYTES" \
+  --argjson actual_minio_bytes "$RESTORED_MINIO_BYTES" \
+  '{postgres_match:$pg_match, minio_match:$minio_match, minio_hashes_match:$minio_hashes_match, expected_pg:$expected_pg, actual_pg:$actual_pg, expected_minio_objects:$expected_minio_obj, actual_minio_objects:$actual_minio_obj, expected_minio_bytes:$expected_minio_bytes, actual_minio_bytes:$actual_minio_bytes}')"
+log_json "error" "failed" "Discrepancia detectada en la verificación de restauración" "$EXTRA_JSON"
 exit 1
