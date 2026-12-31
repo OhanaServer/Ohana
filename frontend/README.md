@@ -81,6 +81,7 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - `src/Paginas.tsx`: ayuda en crisis, recursos e historial.
 - `src/Directorio.tsx`: estudiantes para DECE / Inclusión. Lee los datos con `src/api/directorio.ts`.
 - `src/Consentimiento.tsx`: permisos sobre los datos. Lee el aviso con `src/api/consentimiento.ts`.
+- `src/docente/Acompanamiento.tsx`: chat pedagógico y observaciones de aula, dentro de la ficha del estudiante. `useDictado.ts` maneja el micrófono y `public/captura-pcm.js` entrega el sonido a la página. No se guarda audio.
 - `src/api/pedir.ts`: base de todas las llamadas al backend. `src/api/sesion.ts`: inicio y cierre de sesión. `src/api/prueba.ts`: datos ficticios.
 - `src/estilos/componentes.css`: diseño de los componentes para Login, DECE y Docente.
 - `src/componentes/`: Modo Calma, A−/A+, íconos, campo de texto, estado, tarjeta de estudiante y barra inferior.
