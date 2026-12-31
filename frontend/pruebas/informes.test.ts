@@ -715,7 +715,7 @@ test('guardar: si uno falla se dice cuál y se completa solo ese', async (t) => 
   await escribir('Resumen')
   await adjuntar()
   await cuando(/servicio de documentos no está disponible/)
-  assert.match(revision(), /PDF elegido: informe\.pdfGuardado\..*PDF con el resumenSin enviar\./)
+  assert.match(revision(), /PDF elegido: informe\.pdf ?Guardado\..*PDF con el resumen ?Sin enviar\./)
   assert.doesNotMatch(texto(), /El servidor confirmó/)
   await pulsar('Enviar lo que falta')
   await cuando(/El servidor confirmó/)
@@ -900,3 +900,30 @@ test('modo de prueba: termina diciendo que es una simulación, y el fallo parcia
     await cuando(/Simulación terminada/)
   })
 })
+
+/** Los casos de la tabla del README: qué se ve al enviar y qué botones llevan al final. */
+const CASOS: [alias: string, final: string, aviso: RegExp, botones: string[]][] = [
+  ['Colibrí', '0141', /No sabemos si se guardó/, ['Comprobar']],
+  ['Bosque', '0151', /No sabemos si se guardó/, ['Comprobar', 'Enviar otra vez']],
+  ['Cometa', '0152', /No sabemos si se guardó/, ['Comprobar', 'Comprobar']],
+  ['Nube', '0101', /no está disponible ahora/, ['Enviar lo que falta']],
+  ['Río', '0121', /no puede agregar documentos/, []],
+  ['Luna', '0113', /no aceptó este archivo/, []],
+  ['Mar', '0112', /pesa demasiado/, []],
+]
+for (const [alias, final, aviso, botones] of CASOS) {
+  test(`modo de prueba: ${alias} imita su caso del README`, async (t) => {
+    await simular(t, final, alias)
+    await cuando(aviso)
+    for (const [i, nombre] of botones.entries()) {
+      await esperar(nombre, () => hayBoton(nombre))
+      if (alias === 'Cometa' && i === 1) await cuando(/No pudimos comprobar la lista/)
+      await pulsar(nombre)
+    }
+    if (botones.length === 0) return
+    // Si el primero quedó sin respuesta, el segundo no se envió: falta completarlo.
+    await esperar('un resultado', () => hayBoton('Enviar lo que falta') || /Simulación terminada/.test(texto()))
+    if (hayBoton('Enviar lo que falta')) await pulsar('Enviar lo que falta')
+    await cuando(/Simulación terminada/)
+  })
+}
