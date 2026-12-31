@@ -26,7 +26,7 @@ export function responderVoz({ id, alias }: Alumno): Response {
 
 /** GET /documentos?studentId= */
 export function listarDocumentos({ id, alias }: Alumno): Response {
-  if (alias === 'Cometa' && contar('lista Cometa') === 1) return error(500)
+  if (alias === 'Cometa' && contar('lista Cometa') === 2) return error(500)
   return Response.json({ documentos: DOCUMENTOS.filter((d) => d.studentId === id) })
 }
 

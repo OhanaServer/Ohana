@@ -195,6 +195,7 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
         {SIMULACION
           ? <p><strong>No se guardó nada de verdad.</strong> El informe de prueba de {estudiante.alias} ya se borró de esta página.</p>
           : <p>El servidor confirmó que guardó {envio.archivos.length === 1 ? 'el archivo' : `los ${envio.archivos.length} archivos`} de {estudiante.alias}. Ya se borró de esta página.</p>}
+        {envio.archivos.filter((a) => a.motivo).map((a) => <p key={a.via}>{a.nombre}. {a.motivo}</p>)}
         <button type="button" className="boton secundario" onClick={editar}>Empezar otro informe</button>
       </section>
     )

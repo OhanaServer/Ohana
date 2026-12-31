@@ -37,7 +37,7 @@ type Props = {
 
 /** Última revisión: lo que se ve aquí es exactamente lo que se envía. Después muestra qué pasó con cada archivo. */
 export function RevisionEnvio({ estudiante, envio, reducidas, vistas, onVista, onEditar }: Props) {
-  const { archivos, ocupado, enviar, comprobar, reintentar } = envio
+  const { archivos, ocupado, sinComprobar, enviar, comprobar } = envio
   const [listas, setListas] = useState<Via[]>([])
   const [enviado, setEnviado] = useState(false)
   const pregunta = useRef<HTMLHeadingElement>(null)
@@ -86,11 +86,11 @@ export function RevisionEnvio({ estudiante, envio, reducidas, vistas, onVista, o
         ) : libre && (hay('incierto') || hay('ausente') ? (
           <>
             <button type="button" className="boton secundario" onClick={() => void comprobar()}>Comprobar</button>
-            {!hay('incierto') && <button type="button" className="boton secundario" onClick={() => void reintentar()}>Enviar otra vez</button>}
+            {!hay('incierto') && <button type="button" className="boton secundario" onClick={() => void enviar()}>Enviar otra vez</button>}
           </>
         ) : (
           <>
-            {hay('pendiente') && <button type="button" className="boton secundario" onClick={() => void reintentar()}>Enviar lo que falta</button>}
+            {hay('pendiente') && <button type="button" className="boton secundario" onClick={() => void enviar()}>{sinComprobar ? 'Reintentar' : 'Enviar lo que falta'}</button>}
             <button type="button" className="boton secundario" onClick={onEditar}>Seguir editando</button>
           </>
         ))}

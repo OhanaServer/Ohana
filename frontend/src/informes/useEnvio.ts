@@ -20,6 +20,7 @@ export type Archivo = {
 
 const INCIERTO = 'No llegó la respuesta del servidor. No sabemos si se guardó.'
 const AUSENTE = 'No aparece en la lista del servidor, pero podría llegar en un momento. Si lo envías otra vez, podría quedar duplicado.'
+const YA_ESTABA = 'Ya estaba guardado. No se envió otra vez.'
 const SIN_ENVIAR = 'No hay conexión. Todavía no se envió.'
 
 /** Qué pasó con un archivo que se envió, según la respuesta. Lo que no es un rechazo claro queda incierto. */
@@ -32,20 +33,21 @@ function resultado(e: unknown): Pick<Archivo, 'estado' | 'motivo'> {
   return { estado: 'incierto', motivo: INCIERTO }
 }
 
-function falloLista(e: unknown) {
+function falloLista(e: unknown, enviado: boolean) {
   const tipo = e instanceof ErrorApi ? e.tipo : 'servidor'
   const causa = tipo === 'sin-conexion' ? 'No hay conexión para comprobar la lista del servidor.'
     : tipo === 'sin-permiso' ? 'Tu cuenta no puede consultar los documentos de este estudiante.' : 'No pudimos comprobar la lista del servidor.'
-  return `${causa} Para no duplicarlo, no se envió otra vez.`
+  return `${causa} Para no duplicarlo, ${enviado ? 'no se envió otra vez' : 'todavía no se envió'}.`
 }
 
 /**
  * Envío de los archivos confirmados (OH-41). La ruta no tiene borrado ni clave contra duplicados: nada se
- * reintenta solo, y antes de cualquier reintento se busca el sha256 en la lista del servidor.
+ * reintenta solo, y antes de cada envío o reintento se busca el sha256 en la lista del servidor.
  */
 export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado: (via: Via) => void) {
   const [archivos, setArchivos] = useState<Archivo[]>([])
   const [ocupado, setOcupado] = useState<'' | 'enviando' | 'comprobando'>('')
+  const [sinComprobar, setSinComprobar] = useState(false)
   const lista = useRef<Archivo[]>([])
   const trabajo = useRef<AbortController | null>(null)
   const avisar = useRef(onGuardado)
@@ -67,8 +69,8 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
     poner(lista.current.map((a) => a.via === via ? { ...a, ...datos } : a))
   }
 
-  function guardado(via: Via) {
-    cambiar(via, { estado: 'guardado', motivo: '', bytes: null })
+  function guardado(via: Via, motivo = '') {
+    cambiar(via, { estado: 'guardado', motivo, bytes: null })
     avisar.current(via)
   }
 
@@ -81,18 +83,23 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
       const documentos = await cliente.documentos(estudianteId, senal)
       if (senal.aborted) return false
       for (const a of sinGuardar()) {
-        if (documentos.some((d) => d.sha256 === a.sha256)) guardado(a.via)
+        if (documentos.some((d) => d.sha256 === a.sha256)) guardado(a.via, dudoso(a) ? '' : YA_ESTABA)
         else if (dudoso(a)) cambiar(a.via, { estado: 'ausente', motivo: AUSENTE })
       }
       return true
     } catch (e) {
       if (senal.aborted || (e instanceof ErrorApi && e.tipo === 'sin-sesion')) return false
-      for (const a of sinGuardar()) cambiar(a.via, { estado: dudoso(a) ? 'incierto' : 'pendiente', motivo: `${dudoso(a) ? `${INCIERTO} ` : ''}${falloLista(e)}` })
+      for (const a of sinGuardar()) cambiar(a.via, { estado: dudoso(a) ? 'incierto' : 'pendiente', motivo: `${dudoso(a) ? `${INCIERTO} ` : ''}${falloLista(e, dudoso(a))}` })
+      setSinComprobar(true)
       return false
     }
   }
 
+  /** Primero busca lo que ya está guardado. Si no se puede saber, no envía nada. */
   async function subir(senal: AbortSignal) {
+    if (navigator.onLine !== false || sinGuardar().some(dudoso)) {
+      if (!(await consultar(senal))) return
+    }
     for (const a of sinGuardar()) {
       const antes = dudoso(a)
       // Sin red no se llega a enviar, así que se puede afirmar.
@@ -124,6 +131,7 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
     const control = new AbortController()
     trabajo.current = control
     setOcupado(en)
+    setSinComprobar(false)
     await operacion(control.signal)
     if (control.signal.aborted) return
     trabajo.current = null
@@ -133,10 +141,10 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
   return {
     archivos,
     ocupado,
+    /** La última consulta falló y por eso no se envió. */
+    sinComprobar,
     preparar: poner,
     enviar: () => ocupar('enviando', subir),
     comprobar: () => ocupar('comprobando', consultar),
-    /** Comprueba y, solo si pudo, envía lo que no está. */
-    reintentar: () => ocupar('enviando', async (senal) => { if (await consultar(senal)) await subir(senal) }),
   }
 }

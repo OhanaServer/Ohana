@@ -417,6 +417,7 @@ async function abrirNormal(t: TestContext, aMedida: AMedida = {}) {
     if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
     if (url.endsWith('/cursos')) return Response.json({ cursos: [{ id: 'c1', nombre: 'Inicial 2', age_segment: 'INFANTIL' }] })
     if (url.endsWith('/estudiantes')) return Response.json({ estudiantes: [{ id: ID_SOL, alias: 'Sol', cursoId: 'c1', cursoNombre: 'Inicial 2' }, { id: ID_MAR, alias: 'Mar', cursoId: 'c1', cursoNombre: 'Inicial 2' }] })
+    if (url.includes('/documentos?studentId=')) return Response.json({ documentos: [] })
     throw new Error('Petición inesperada ' + que)
   })
   const sesion = await entrar(t, 'inclusion@example.test', AppNormal)
@@ -713,7 +714,7 @@ test('guardar: el PDF va sin cambios, las fotos y el resumen en otro, y solo se 
   await act(async () => pausa.resolve())
   await cuando(/El servidor confirmó que guardó los 2 archivos de Sol/)
   assert.equal(cuantas(SUBIR), 2)
-  assert.equal(cuantas(LISTAR), 0)
+  assert.equal(cuantas(LISTAR), 1)
   const envios = llamadas.filter((l) => l.que === SUBIR)
   for (const { init } of envios) {
     const { studentId, contentType } = JSON.parse(String(init.body))
@@ -795,6 +796,39 @@ for (const [caso, mala, total] of [['no se puede abrir', 9, 2], ['tiene una imag
   })
 }
 
+test('guardar: un PDF que ya está en el servidor no se envía otra vez', async (t) => {
+  const { lista, guardar, listar } = almacen()
+  lista.push(documento(Buffer.from(crearPdf(), 'latin1')))
+  const { llamadas, cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => guardar(init), [LISTAR]: listar })
+  await conPdf()
+  await adjuntar()
+  await cuando(/PDF elegido: informe\.pdf\. Ya estaba guardado\. No se envió otra vez/)
+  assert.equal(cuantas(SUBIR), 0)
+  // Con otro archivo nuevo, se envía solo ese.
+  await pulsar('Empezar otro informe')
+  await conPdf()
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/Ya estaba guardado/)
+  assert.equal(cuantas(SUBIR), 1)
+  assert.notEqual(sha(enviado(llamadas.find((l) => l.que === SUBIR)!.init)), lista[0].sha256)
+})
+
+test('guardar: si no se puede consultar la lista no se envía nada, y se puede reintentar', async (t) => {
+  const { guardar, listar } = almacen()
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => guardar(init), [LISTAR]: (n) => n === 1 ? sinRed() : n === 2 ? fallo(500)() : listar() })
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/No hay conexión para comprobar.*todavía no se envió/)
+  await pulsar('Reintentar')
+  await cuando(/No pudimos comprobar la lista/)
+  assert.equal(cuantas(SUBIR), 0)
+  assert.equal(resumenEscrito(), 'Resumen')
+  await pulsar('Reintentar')
+  await cuando(/El servidor confirmó/)
+  assert.equal(cuantas(SUBIR), 1)
+})
+
 test('guardar: si uno falla se dice cuál y se completa solo ese', async (t) => {
   const { lista, guardar, listar } = almacen()
   const { llamadas, cuantas } = await abrirNormal(t, { [SUBIR]: (n, init) => n === 2 ? fallo(503)() : guardar(init), [LISTAR]: listar })
@@ -806,7 +840,7 @@ test('guardar: si uno falla se dice cuál y se completa solo ese', async (t) => 
   assert.doesNotMatch(texto(), /El servidor confirmó/)
   await pulsar('Enviar lo que falta')
   await cuando(/El servidor confirmó/)
-  assert.equal(cuantas(LISTAR), 1)
+  assert.equal(cuantas(LISTAR), 2) // antes de cada envío
   const envios = llamadas.filter((l) => l.que === SUBIR).map((l) => sha(enviado(l.init)))
   assert.equal(envios.length, 3)
   assert.equal(envios[1], envios[2]) // los mismos bytes
@@ -821,7 +855,7 @@ test('guardar: sin respuesta no se afirma nada; Comprobar lo encuentra y no se e
   await cuando(/No sabemos si se guardó/)
   assert.doesNotMatch(revision(), /Guardado|No se guardó|falló/)
   for (const nombre of ['Enviar otra vez', 'Enviar lo que falta', 'Seguir editando']) assert.ok(!hayBoton(nombre), nombre)
-  assert.equal(cuantas(LISTAR), 0) // nada se hace solo
+  assert.equal(cuantas(LISTAR), 1) // la de antes de enviar: después nada se hace solo
   await pulsar('Comprobar')
   await cuando(/El servidor confirmó/)
   assert.equal(cuantas(SUBIR), 1)
@@ -843,7 +877,7 @@ test('guardar: si no aparece se puede enviar otra vez con aviso, y antes se vuel
     const envios = llamadas.filter((l) => l.que === SUBIR).map((l) => sha(enviado(l.init)))
     assert.equal(envios.length, 2)
     assert.equal(envios[0], envios[1])
-    assert.equal(cuantas(LISTAR), 2)
+    assert.equal(cuantas(LISTAR), 3)
   })
   await t.test('llegó tarde: no se duplica', async (t) => {
     const { lista, listar } = almacen()
@@ -862,7 +896,7 @@ test('guardar: si no aparece se puede enviar otra vez con aviso, y antes se vuel
 })
 
 test('guardar: si la consulta también falla no se puede reenviar', async (t) => {
-  const { cuantas } = await abrirNormal(t, { [SUBIR]: sinRed, [LISTAR]: (n) => n === 1 ? Response.json({ documentos: [] }) : n === 2 ? sinRed() : fallo(500)() })
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: sinRed, [LISTAR]: (n) => n <= 2 ? Response.json({ documentos: [] }) : n === 3 ? sinRed() : fallo(500)() })
   await escribir('Resumen')
   await adjuntar()
   await cuando(/No sabemos si se guardó/)
@@ -905,7 +939,7 @@ for (const [status, mensaje, envios] of [[400, /no aceptó este archivo/, 2], [4
     await adjuntar()
     await cuando(mensaje)
     assert.equal(cuantas(SUBIR), envios)
-    assert.equal(cuantas(LISTAR), 0)
+    assert.equal(cuantas(LISTAR), 1)
     assert.doesNotMatch(texto(), /detalle interno/)
     await pulsar('Seguir editando')
     assert.match(revision(), /informe\.pdf.*Resumen/)
