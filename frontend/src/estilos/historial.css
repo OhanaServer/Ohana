@@ -1,0 +1,16 @@
+/* Historial ABC, reporte y DIAC (OH-19). En pantalla, todos los colores salen de tokens.css. */
+.historial-abc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e5); margin-top: var(--e5); text-align: left; overflow-wrap: anywhere; }
+.historial-abc > [role='status']:empty { display: none; }
+.historial-abc [role='status'] { font-weight: 700; }
+.historial-seccion { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--e4); padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); line-height: 1.5; }
+.historial-seccion > * { max-width: 100%; }
+.historial-seccion h2 { color: var(--texto); font-size: min(1.5rem, 6vw * var(--escala)); scroll-margin-block: var(--e5); }
+
+/* Episodios: una columna en celular y una fila de datos en computadora */
+.episodios { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); width: 100%; margin: 0; padding: 0; list-style: none; }
+.episodio { padding-top: var(--e3); border-top: 1px solid var(--borde-control); }
+.episodio .episodio-fecha { margin-bottom: var(--e2); color: var(--texto); font-weight: 700; }
+.episodio dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); gap: var(--e2) var(--e4); margin: 0; }
+.episodio dt { color: var(--texto-suave); font-size: 1rem; }
+.episodio dd { margin: 0; font-weight: 700; }
+.episodio .sin-valoracion { justify-self: start; width: fit-content; padding-inline: var(--e2); border: 2px dashed var(--borde-control); border-radius: var(--radio); }
