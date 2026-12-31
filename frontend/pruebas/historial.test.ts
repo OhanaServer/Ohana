@@ -521,6 +521,28 @@ for (const [nombre, respuesta] of [['red', sinRed], ['500', fallo(500)], ['503',
   })
 }
 
+test('aprobar: el aviso de un envío sin confirmar pertenece a su expediente', async t => {
+  await abrir(t, varios(3), {
+    [`GET ${API}expedientes`]: () => Response.json({ expedientes: [{ expedienteId: 'x1' }, { expedienteId: 'x2' }] }),
+    [VALIDAR]: sinRed,
+  })
+  const elegir = (id: string) => cambiar(document.querySelector<HTMLElement>('#diac-expediente')!, id)
+  await elegir('x1')
+  await conBorrador()
+  await aprobar()
+  assert.match(texto(), /No se pudo confirmar si el DIAC se aprobó/)
+  await elegir('x2')
+  await pulsar('Borrar y continuar')
+  assert.doesNotMatch(texto(), /No se pudo confirmar/)
+  await pulsar('Preparar borrador')
+  assert.ok(boton('Aprobar DIAC'))
+  assert.equal(boton('Aprobar otra vez'), undefined)
+  await elegir('x1')
+  assert.match(texto(), /No se pudo confirmar si el DIAC se aprobó/)
+  await pulsar('Preparar borrador')
+  assert.ok(boton('Aprobar otra vez'))
+})
+
 test('aprobar: los rechazos dicen que no se aprobó y conservan las correcciones', async t => {
   for (const [estado, aviso] of [[400, /no aceptó los campos y este envío no se aprobó/], [404, /No encontramos ese expediente.*no se aprobó/]] as const) {
     await t.test(String(estado), async t => {

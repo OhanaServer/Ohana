@@ -63,7 +63,8 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
   const [aprobacion, setAprobacion] = useState<EstadoAprobacion>('no')
   /** Solo lo que devolvió el servidor. Nunca se llena con lo escrito en la página. */
   const [validado, setValidado] = useState<DiacValidado | null>(null)
-  const [incierta, setIncierta] = useState(false)
+  /** Expedientes con un envío sin confirmar. */
+  const [inciertos, setInciertos] = useState<string[]>([])
   const vista = useRef<AbortController | null>(null)
   const alNegar = useRef(onSinPermiso)
 
@@ -87,6 +88,7 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
     return () => control.abort()
   }, [cliente, estudiante.id, intento])
 
+  const incierta = inciertos.includes(expediente)
   const fijo = preparando || cambio !== null || aprobacion !== 'no'
   const corregido = borrador !== null && campos !== null && CAMPOS.some(([c]) => campos[c] !== borrador.campos[c])
 
@@ -120,7 +122,7 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
     try {
       await cliente.reporteBasico(estudiante.id, senal)
     } catch (e) {
-      if (!senal.aborted && e instanceof ErrorApi && e.tipo === 'sin-permiso') alNegar.current(incierta ? INCIERTA : undefined)
+      if (!senal.aborted && e instanceof ErrorApi && e.tipo === 'sin-permiso') alNegar.current(inciertos.length > 0 ? INCIERTA : undefined)
     }
   }
 
@@ -240,7 +242,7 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
           <Aprobacion cliente={cliente} estudiante={estudiante}
             datos={{ expedienteId: borrador.expedienteId, grado: borrador.grado, campos: recortar(campos) }}
             estado={aprobacion} onEstado={setAprobacion} invalido={CAMPOS.some(([c]) => falta(campos[c]) !== '')} bloqueado={preparando || cambio !== null}
-            incierta={incierta} onIncierta={() => setIncierta(true)} onValidado={mostrarValidado} onSinPermiso={() => sinPermiso(vista.current!.signal)} />
+            incierta={incierta} onIncierta={() => setInciertos((lista) => [...lista, borrador.expedienteId])} onValidado={mostrarValidado} onSinPermiso={() => sinPermiso(vista.current!.signal)} />
         </div>
       )}
     </section>
