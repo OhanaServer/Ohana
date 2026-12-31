@@ -1,15 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ErrorApi, type BorradorDiac, type CamposDiac, type ClienteOhana, type GradoDiac } from '../api/cliente'
+import { ErrorApi, type BorradorDiac, type CamposDiac, type ClienteOhana, type DiacValidado, type GradoDiac } from '../api/cliente'
 import type { Estudiante } from '../api/directorio'
 import { Icono } from '../componentes/Icono'
 import { useFocoSeguro } from '../crisis/useFocoSeguro'
+import { Aprobacion, type EstadoAprobacion } from './Aprobacion'
 import { Pregunta } from './Pregunta'
+import { diaYHora } from './textos'
 
 const MAXIMO = 2000
 
 const GRADOS: Record<GradoDiac, string> = {
-  1: 'Grado 1: acceso a la actividad, con el objetivo del grupo',
-  2: 'Grado 2: distintas formas de participar, con el objetivo del grupo',
+  1: 'Grado 1: acceso',
+  2: 'Grado 2: participación',
   3: 'Grado 3: objetivo individual',
 }
 
@@ -17,7 +19,7 @@ const CAMPOS: [keyof CamposDiac, string][] = [
   ['objetivo', 'Objetivo'], ['estrategia', 'Estrategia'], ['evaluacion', 'Evaluación'], ['apoyo', 'Apoyo'],
 ]
 
-const SIGUEN = 'El historial y el PDF siguen disponibles.'
+const SIGUEN = 'El historial y el reporte no cambian.'
 
 /** Por qué no hay borrador. Cada número viene del contrato. */
 function motivo(e: unknown): string {
@@ -34,14 +36,16 @@ type Props = {
   cliente: ClienteOhana
   estudiante: Estudiante
   /** Tampoco hay permiso para el historial: la página retira todos los datos. */
-  onSinPermiso: () => void
+  onSinPermiso: (aviso?: string) => void
 }
 
-/** Lo que la persona quiere hacer y que borraría el borrador actual. */
+const INCIERTA = 'No se pudo confirmar si el DIAC se aprobó. Puede haber quedado guardado.'
+
+/** Lo que la persona quiere hacer y que borraría lo que está en pantalla. */
 type Cambio = { expediente: string } | { grado: GradoDiac | null } | 'otro'
 
 /**
- * Borrador DIAC (OH-19). Todo queda solo en memoria y se pierde al salir.
+ * Borrador y aprobación del DIAC (OH-19). Todo queda solo en memoria y se pierde al salir.
  * Si algo falla aquí, el historial y el reporte no cambian.
  */
 export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
@@ -56,6 +60,10 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
   const [cambio, setCambio] = useState<Cambio | null>(null)
   const [preparando, setPreparando] = useState(false)
   const [error, setError] = useState('')
+  const [aprobacion, setAprobacion] = useState<EstadoAprobacion>('no')
+  /** Solo lo que devolvió el servidor. Nunca se llena con lo escrito en la página. */
+  const [validado, setValidado] = useState<DiacValidado | null>(null)
+  const [incierta, setIncierta] = useState(false)
   const vista = useRef<AbortController | null>(null)
   const alNegar = useRef(onSinPermiso)
 
@@ -79,19 +87,19 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
     return () => control.abort()
   }, [cliente, estudiante.id, intento])
 
-  const ocupado = preparando
-  const fijo = ocupado || cambio !== null
+  const fijo = preparando || cambio !== null || aprobacion !== 'no'
   const corregido = borrador !== null && campos !== null && CAMPOS.some(([c]) => campos[c] !== borrador.campos[c])
 
   function quitarBorrador() {
     setBorrador(null)
     setCampos(null)
+    setAprobacion('no')
   }
 
   /** Antes de borrar algo que la persona escribió, se le pregunta. */
   function pedir(nuevo: Cambio) {
     if (fijo) return
-    if (corregido) setCambio(nuevo)
+    if (corregido || validado || (borrador && incierta)) setCambio(nuevo)
     else aplicar(nuevo)
   }
 
@@ -100,6 +108,7 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
     setError('')
     if (nuevo === 'otro') return void preparar()
     quitarBorrador()
+    setValidado(null)
     if ('grado' in nuevo) setGrado(nuevo.grado)
     else setExpediente(nuevo.expediente)
   }
@@ -111,7 +120,7 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
     try {
       await cliente.reporteBasico(estudiante.id, senal)
     } catch (e) {
-      if (!senal.aborted && e instanceof ErrorApi && e.tipo === 'sin-permiso') alNegar.current()
+      if (!senal.aborted && e instanceof ErrorApi && e.tipo === 'sin-permiso') alNegar.current(incierta ? INCIERTA : undefined)
     }
   }
 
@@ -125,12 +134,13 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
       if (senal.aborted) return
       setBorrador(nuevo)
       setCampos(nuevo.campos)
+      setValidado(null)
     } catch (e) {
       if (senal.aborted) return
       if (e instanceof ErrorApi && e.tipo === 'sin-permiso') await sinPermiso(senal)
       else if (!(e instanceof ErrorApi && e.tipo === 'sin-sesion')) {
         // El borrador anterior solo se reemplaza cuando llega el nuevo.
-        setError(`${motivo(e)} ${borrador ? 'El borrador anterior sigue aquí. ' : ''}${SIGUEN}`)
+        setError(`${motivo(e)} ${borrador ? 'El borrador anterior sigue aquí. ' : validado ? 'El DIAC validado sigue aquí. ' : ''}${SIGUEN}`)
       }
     } finally {
       if (!senal.aborted) setPreparando(false)
@@ -142,10 +152,16 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
     setIntento((n) => n + 1)
   }
 
+  function mostrarValidado(diac: DiacValidado) {
+    quitarBorrador()
+    setValidado(diac)
+  }
+
   return (
     <section className="historial-seccion" aria-labelledby="diac-titulo" {...zona}>
       <h2 id="diac-titulo" ref={destino} tabIndex={-1}>DIAC</h2>
-      <p>La IA prepara un borrador a partir de los episodios. Una persona de DECE / Inclusión debe revisarlo y corregirlo. No es un diagnóstico.</p>
+      <p>La IA prepara un borrador a partir de los episodios. Una persona de DECE / Inclusión debe revisarlo, corregirlo y aprobarlo. No es un diagnóstico.</p>
+      <p>Ohana todavía no permite volver a consultar un DIAC aprobado. Al recargar o salir, dejarás de verlo aquí.</p>
       {!expedientes && !falloExpedientes && <p role="status">Buscando el expediente…</p>}
       {falloExpedientes && (
         <div className="login-error">
@@ -174,11 +190,11 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
             </select>
           </div>
           <button type="button" className="boton secundario" aria-disabled={fijo} onClick={() => pedir('otro')}>
-            {borrador ? 'Preparar otro borrador' : 'Preparar borrador'}
+            {borrador || validado ? 'Preparar otro borrador' : 'Preparar borrador'}
           </button>
           {cambio && (
-            <Pregunta titulo="¿Borrar tus correcciones?" si="Borrar y continuar" no="Conservar" onSi={() => aplicar(cambio)} onNo={() => setCambio(null)}>
-              <p>Si continúas, se borrarán los cambios que hiciste en este borrador.</p>
+            <Pregunta titulo={validado ? '¿Dejar de ver el DIAC validado?' : '¿Borrar tus correcciones?'} si={validado ? 'Continuar' : 'Borrar y continuar'} no="Conservar" onSi={() => aplicar(cambio)} onNo={() => setCambio(null)}>
+              <p>{validado ? 'Sigue guardado en el servidor, pero no podrás volver a consultarlo desde aquí.' : 'Si continúas, se borrarán los cambios que hiciste en este borrador.'}</p>
             </Pregunta>
           )}
         </>
@@ -186,6 +202,21 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
 
       <p role="status">{preparando && 'Preparando el borrador…'}</p>
       <div role="alert">{error && <p className="login-error"><Icono nombre="alerta" /><span>{error}</span></p>}</div>
+
+      <div role="alert">
+        {incierta && !validado && <p className="login-error"><Icono nombre="alerta" /><span>{INCIERTA} No lo enviaremos otra vez por nuestra cuenta. Si vuelves a aprobarlo, podría crearse otra versión.</span></p>}
+      </div>
+      <p role="status">{validado && `El servidor confirmó la aprobación del DIAC de ${estudiante.alias}.`}</p>
+
+      {validado && (
+        <div className="diac-borrador">
+          <p><span className="estado estable"><Icono nombre="estable" />VALIDADO_DECE</span></p>
+          <h3>DIAC de {estudiante.alias}, grado {validado.grado}</h3>
+          <p>Versión {validado.version}. Aprobado el <time dateTime={validado.validadoEn}>{diaYHora(validado.validadoEn)}</time> (hora de Ecuador).</p>
+          {incierta && <p>Un envío anterior quedó sin confirmar, así que puede existir otra versión con ese contenido.</p>}
+          <dl>{CAMPOS.map(([c, etiqueta]) => <div key={c}><dt>{etiqueta}</dt><dd>{validado.campos[c]}</dd></div>)}</dl>
+        </div>
+      )}
 
       {borrador && campos && (
         <div className="diac-borrador">
@@ -206,6 +237,10 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
               ))}
             </ul>
           </details>
+          <Aprobacion cliente={cliente} estudiante={estudiante}
+            datos={{ expedienteId: borrador.expedienteId, grado: borrador.grado, campos: recortar(campos) }}
+            estado={aprobacion} onEstado={setAprobacion} invalido={CAMPOS.some(([c]) => falta(campos[c]) !== '')} bloqueado={preparando || cambio !== null}
+            incierta={incierta} onIncierta={() => setIncierta(true)} onValidado={mostrarValidado} onSinPermiso={() => sinPermiso(vista.current!.signal)} />
         </div>
       )}
     </section>
@@ -213,6 +248,9 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
 }
 
 type CampoProps = { nombre: string; etiqueta: string; texto: string; fijo: boolean; onTexto: (t: string) => void }
+
+const recortar = (c: CamposDiac): CamposDiac =>
+  ({ objetivo: c.objetivo.trim(), estrategia: c.estrategia.trim(), evaluacion: c.evaluacion.trim(), apoyo: c.apoyo.trim() })
 
 /** Error de un campo antes de enviarlo, o vacío. */
 function falta(texto: string) {

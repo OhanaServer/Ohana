@@ -443,3 +443,147 @@ test('DIAC: al cambiar de estudiante se borra el borrador y se ignora la respues
   assert.doesNotMatch(texto(), /Sol|propuest/)
   assert.equal(grado().value, '')
 })
+
+const VALIDAR = `POST ${API}diac/validar`
+/** Respuesta del servidor. Por defecto devuelve los campos con una marca, para saber de dónde sale lo que se muestra. */
+const validada = (init: RequestInit, datos: object = {}) => {
+  const { expedienteId, grado, campos } = JSON.parse(String(init.body))
+  return Response.json({ expedienteId, grado, campos: { ...campos, apoyo: 'Apoyo según el servidor' }, estado: 'VALIDADO_DECE', version: 4, validadoEn: '2026-12-31T04:30:00.000Z', ...datos }, { status: 201 })
+}
+async function aprobar(inicio = 'Aprobar') {
+  await pulsar(inicio)
+  await pulsar('Sí, aprobar')
+}
+
+test('aprobar: pide confirmar con el estudiante y el grado, envía lo corregido y muestra lo que devolvió el servidor', async t => {
+  const { llamadas, cuantas } = await abrir(t, varios(3), { [VALIDAR]: (_, __, init) => validada(init) })
+  await conBorrador()
+  await cambiar(campo('objetivo'), '  Objetivo corregido ')
+  await pulsar('Aprobar DIAC')
+  assert.match(texto(), /¿Aprobar el DIAC de Sol, grado 2\?/)
+  assert.equal(cuantas(VALIDAR), 0)
+  await pulsar('Seguir revisando')
+  assert.equal(cuantas(VALIDAR), 0)
+  await aprobar()
+  assert.deepEqual(JSON.parse(String(llamadas.find((l) => l.que === VALIDAR)!.init.body)),
+    { expedienteId: 'x1', grado: 2, campos: { ...CAMPOS, objetivo: 'Objetivo corregido' }, aprobado: true })
+  // La fecha es de Ecuador: en UTC ya es 31 de diciembre.
+  assert.match(texto(), /VALIDADO_DECEDIAC de Sol, grado 2Versión 4\. Aprobado el 30 de diciembre de 2026/)
+  assert.match(texto(), /Objetivo corregido.*Apoyo según el servidor/)
+  assert.doesNotMatch(texto(), /Borrador sin validar/)
+  assert.doesNotMatch(reporte()!.textContent!, /corregido|VALIDADO/)
+  await pulsar('Preparar otro borrador')
+  assert.match(texto(), /¿Dejar de ver el DIAC validado\?/)
+  await pulsar('Continuar')
+  assert.match(texto(), /Borrador sin validar/)
+  assert.doesNotMatch(texto(), /VALIDADO_DECE/)
+})
+
+test('aprobar: corregir mientras se envía no cambia lo enviado ni lo validado, y dos toques envían una vez', async t => {
+  const pendiente = Promise.withResolvers<Response>()
+  const { llamadas, cuantas } = await abrir(t, varios(3), { [VALIDAR]: () => pendiente.promise })
+  await conBorrador()
+  await pulsar('Aprobar DIAC')
+  const si = boton('Sí, aprobar')!
+  await act(async () => { si.click(); si.click() })
+  assert.match(texto(), /Enviando la aprobación/)
+  assert.doesNotMatch(texto(), /VALIDADO_DECE/)
+  await cambiar(campo('objetivo'), 'Tarde')
+  await cambiar(grado(), '3')
+  await pulsar('Aprobar DIAC')
+  assert.equal(cuantas(VALIDAR), 1)
+  const { init } = llamadas.find((l) => l.que === VALIDAR)!
+  assert.match(String(init.body), /"grado":2.*"Objetivo propuesto"/)
+  await act(async () => pendiente.resolve(validada(init)))
+  assert.match(texto(), /VALIDADO_DECE.*Objetivo propuesto/)
+  assert.doesNotMatch(texto(), /Tarde/)
+})
+
+for (const [nombre, respuesta] of [['red', sinRed], ['500', fallo(500)], ['503', fallo(503)], ['respuesta sin validar', () => Response.json({ estado: 'PENDIENTE_VALIDACION_HUMANA' }, { status: 201 })]] as const) {
+  test(`aprobar: si se pierde la confirmación (${nombre}) no se reenvía sola ni parece validado`, async t => {
+    const { cuantas } = await abrir(t, varios(3), { [VALIDAR]: (n, _, init) => n === 1 ? respuesta() : validada(init, { version: 2 }) })
+    await conBorrador()
+    await cambiar(campo('objetivo'), 'Corregido')
+    await aprobar()
+    // Más que las esperas de los reintentos que el cliente sí hace al registrar una crisis (0,4 y 0,8 s).
+    await act(async () => { await new Promise((listo) => setTimeout(listo, 1500)) })
+    assert.equal(cuantas(VALIDAR), 1)
+    assert.match(texto(), /No se pudo confirmar si el DIAC se aprobó/)
+    assert.doesNotMatch(texto(), /VALIDADO_DECE/)
+    assert.equal(campo('objetivo').value, 'Corregido')
+    await pulsar('Aprobar otra vez')
+    assert.match(texto(), /Si se guardó, esta será otra versión/)
+    assert.equal(cuantas(VALIDAR), 1)
+    await pulsar('Sí, aprobar')
+    assert.equal(cuantas(VALIDAR), 2)
+    assert.match(texto(), /Versión 2\..*puede existir otra versión/)
+  })
+}
+
+test('aprobar: los rechazos dicen que no se aprobó y conservan las correcciones', async t => {
+  for (const [estado, aviso] of [[400, /no aceptó los campos y este envío no se aprobó/], [404, /No encontramos ese expediente.*no se aprobó/]] as const) {
+    await t.test(String(estado), async t => {
+      await abrir(t, varios(3), { [VALIDAR]: fallo(estado) })
+      await conBorrador()
+      await cambiar(campo('objetivo'), 'Corregido')
+      await aprobar()
+      assert.match(texto(), aviso)
+      assert.doesNotMatch(texto(), /VALIDADO_DECE|No se pudo confirmar/)
+      assert.equal(campo('objetivo').value, 'Corregido')
+    })
+  }
+  await t.test('403 borra el borrador y el historial sigue', async t => {
+    await abrir(t, varios(3), { [VALIDAR]: fallo(403) })
+    await conBorrador()
+    await aprobar()
+    assert.match(texto(), /No tienes permiso para usar el DIAC/)
+    assert.equal(campo('objetivo'), null)
+    assert.equal(document.querySelectorAll(`${LISTA} .episodio`).length, 3)
+    await cambiar(grado(), '1') // los controles no quedan bloqueados
+    assert.equal(grado().value, '1')
+  })
+  await t.test('401 cierra la sesión y no queda nada', async t => {
+    await abrir(t, varios(3), { [VALIDAR]: fallo(401) })
+    await conBorrador()
+    await aprobar()
+    assert.match(texto(), /Inicia sesión/)
+    assert.doesNotMatch(texto(), /Sol|propuest/)
+  })
+})
+
+test('aprobar: sin conexión no se envía', async t => {
+  const { cuantas } = await abrir(t, varios(3))
+  await conBorrador()
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+  t.after(() => { delete (navigator as { onLine?: boolean }).onLine })
+  await aprobar()
+  assert.equal(cuantas(VALIDAR), 0)
+  assert.match(texto(), /Este envío no salió/)
+})
+
+test('aprobar: con un campo vacío o demasiado largo no se puede', async t => {
+  await abrir(t, varios(3))
+  await conBorrador()
+  for (const malo of ['   ', 'a'.repeat(2001)]) {
+    await cambiar(campo('apoyo'), malo)
+    await pulsar('Aprobar DIAC')
+    assert.match(texto(), /Revisa los campos marcados/)
+    assert.equal(boton('Sí, aprobar'), undefined)
+  }
+})
+
+test('aprobar: si se cambia de estudiante, la confirmación tardía no se muestra; el DIAC no queda en el navegador', async t => {
+  const pendiente = Promise.withResolvers<Response>()
+  const { ir, llamadas, consola } = await abrir(t, varios(3), { [VALIDAR]: () => pendiente.promise })
+  await conBorrador()
+  await aprobar()
+  await ir('s2')
+  const { init } = llamadas.find((l) => l.que === VALIDAR)!
+  assert.equal(init.signal!.aborted, false) // salir no anula lo que ya se envió
+  await act(async () => pendiente.resolve(validada(init)))
+  assert.match(texto(), /Historial de Mar/)
+  assert.doesNotMatch(texto(), /VALIDADO_DECE|Sol|propuest/)
+  assert.deepEqual(Object.keys(localStorage), ['ohana-ajustes-visuales'])
+  assert.equal(sessionStorage.length, 0)
+  assert.deepEqual(consola.map((m) => m.mock.callCount()), [0, 0, 0, 0, 0])
+})

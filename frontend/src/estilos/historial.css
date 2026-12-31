@@ -39,6 +39,11 @@
 .diac-borrador summary { min-height: var(--toque); color: var(--marca); font-weight: 700; cursor: pointer; }
 .diac-borrador a { color: var(--marca); }
 .diac-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--e4); }
+.diac-borrador > :is([role='status'], [role='alert']):empty { display: none; }
+.diac-borrador > .boton { justify-self: start; }
+.diac-borrador dl { display: grid; gap: var(--e3); margin: 0; }
+.diac-borrador dt { color: var(--texto-suave); font-size: 1rem; }
+.diac-borrador dd { margin: 0; white-space: pre-line; }
 
 /* El PDF se ve igual con Modo Calma, A+ o una pantalla de celular: colores, tamaños y columnas propios. Solo sale el reporte. */
 @page reporte { size: A4; margin: 15mm; }

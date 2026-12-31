@@ -22,7 +22,7 @@ type Estado =
   | { tipo: 'error'; texto: string; reintentar: boolean }
 
 /** El mismo texto si falta el permiso o si el estudiante no existe: no revela cuál de los dos es. */
-const NEGADO: Estado = { tipo: 'error', texto: 'No tienes acceso a este historial.', reintentar: false }
+const NEGADO = { tipo: 'error', texto: 'No tienes acceso a este historial.', reintentar: false } satisfies Estado
 const SIN_CONEXION: Estado = { tipo: 'error', texto: 'No hay conexión con Ohana. Revisa tu internet y vuelve a intentarlo.', reintentar: true }
 const SIN_SERVIDOR: Estado = { tipo: 'error', texto: 'Ohana no pudo mostrar el historial. Vuelve a intentarlo en un momento.', reintentar: true }
 
@@ -96,7 +96,8 @@ function Ficha({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id: 
             </section>
             <Reporte cliente={cliente} estudiante={ficha.estudiante} episodios={ficha.episodios}
               onEpisodios={(episodios) => setEstado({ ...ficha, episodios })} onSinPermiso={() => setEstado(NEGADO)} />
-            <Diac cliente={cliente} estudiante={ficha.estudiante} onSinPermiso={() => setEstado(NEGADO)} />
+            <Diac cliente={cliente} estudiante={ficha.estudiante}
+              onSinPermiso={(aviso) => setEstado(aviso ? { ...NEGADO, texto: `${NEGADO.texto} ${aviso}` } : NEGADO)} />
           </>
         )}
       </div>

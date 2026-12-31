@@ -35,7 +35,12 @@ function episodiosDe(perfilId: string, alias: string) {
   })
 }
 
-type PedidoDiac = { expedienteId: string; grado: 1 | 2 | 3 }
+type PedidoDiac = { expedienteId: string; grado: 1 | 2 | 3; campos?: Record<string, string> }
+
+// Texto en el campo Objetivo que provoca cada error al aprobar. Está en el README.
+const APROBACIONES_DE_ERROR: Record<string, number> = { 'error datos': 400, 'error sesion': 401, 'error permiso': 403, 'error expediente': 404, 'error servidor': 500 }
+/** Última versión de cada expediente. Dura hasta recargar la página. */
+const VERSIONES = new Map<string, number>()
 
 // Textos del ejemplo del contrato y de backend/src/services/borrador.ts.
 const ADAPTACIONES = {
@@ -98,6 +103,16 @@ export function responderHistorial(perfil: { id: string; alias: string }, recurs
     if (!expedientes.some((e) => e.expedienteId === cuerpo.expedienteId)) return error(404)
     if (episodiosDe(id, alias).length === 0) return error(422)
     return Response.json(borrador(cuerpo, alias === 'Luna'))
+  }
+  if (recurso === 'diac/validar') {
+    if (!cuerpo?.campos) return error(400)
+    const { expedienteId, grado, campos } = cuerpo
+    const pedido = campos.objetivo.toLowerCase()
+    if (APROBACIONES_DE_ERROR[pedido]) return error(APROBACIONES_DE_ERROR[pedido])
+    const version = (VERSIONES.get(expedienteId) ?? 0) + 1
+    VERSIONES.set(expedienteId, version)
+    if (pedido === 'error respuesta') throw new TypeError('Respuesta perdida') // se guardó, pero la respuesta no llega
+    return Response.json({ expedienteId, grado, campos, estado: 'VALIDADO_DECE', version, validadoEn: new Date().toISOString() }, { status: 201 })
   }
   const limite = Number(consulta.get('limite') ?? 25)
   const desde = Number(consulta.get('desde') ?? 0)
