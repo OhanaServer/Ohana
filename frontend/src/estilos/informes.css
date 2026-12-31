@@ -11,6 +11,7 @@
   .informe-aviso, .informe-uso { grid-column: 1 / -1; }
   /* Líneas de hasta 70 caracteres. Las letras son en promedio más angostas que el 0 con que se mide ch. */
   .informe .permiso p, .informe-aviso span, .informe-error span { max-width: 54ch; }
+  .informe-error { justify-content: center; }
   .informe-revision { position: sticky; top: var(--e4); }
 }
 .vista-pdf { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3); }
