@@ -9,6 +9,16 @@ export const LIMITES = {
 /** Modo de prueba. Al compilar es falso y la simulación se elimina. */
 export const SIMULACION = import.meta.env.DEV && import.meta.env.MODE === 'prueba'
 
+/** Letras que la fuente del PDF no puede escribir, como emojis. Se avisan antes: nunca se quitan sin decirlo. */
+export function noAdmitidas(texto: string): string[] {
+  // Windows-1252: español y otros idiomas de Europa occidental, con comillas, guiones y puntos suspensivos.
+  const raras = texto.match(/[^\n\x20-\x7E\u00A0-\u00FF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/gu) ?? []
+  return [...new Set(raras)]
+}
+
+/** Une las tildes sueltas a su letra, unifica saltos y tabuladores y quita marcas que no se ven. No cambia lo que se lee. */
+export const ordenar = (texto: string) => texto.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[\u00AD\u200B-\u200D\u2060\uFE0F\uFEFF]/g, '').trim()
+
 /** Tamaño legible, por ejemplo "2,4 MB". */
 export function tamano(bytes: number): string {
   const enMb = bytes >= MB

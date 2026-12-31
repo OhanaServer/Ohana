@@ -32,6 +32,16 @@ after(async () => {
   await ventana.happyDOM.close()
 })
 const { App } = await vite.ssrLoadModule('/src/App.tsx')
+// Un segundo programa en modo normal, que las pruebas conectan a un servidor falso.
+const viteNormal = await createServer({
+  configFile: false, logLevel: 'error',
+  plugins: [WORKER_EN_NODE], server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
+})
+after(() => viteNormal.close())
+const { App: AppNormal } = await viteNormal.ssrLoadModule('/src/App.tsx')
+const { crearPdf: crear } = await vite.ssrLoadModule('/src/informes/crearPdf.ts')
+const { noAdmitidas, ordenar, servicio } = await vite.ssrLoadModule('/src/informes/servicio.ts')
+const { getDocument, OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs')
 
 // happy-dom no dibuja: este lienzo acepta todas las órdenes y anota cuántas páginas pintaron algo.
 let pintadas = 0
@@ -369,7 +379,6 @@ test('el resumen escrito aparece en la revisión y se conserva si falla la cáma
   assert.match(revision(), /Todavía no hay nada/)
 })
 
-const { servicio } = await vite.ssrLoadModule('/src/informes/servicio.ts')
 const ID_SOL = SOL.split('/')[3]
 const ID_MAR = ID_SOL.replace('0111', '0112')
 
@@ -461,12 +470,6 @@ test('si se sale durante el envío, se cancela y la respuesta tardía no cuenta'
 })
 
 // --- Modo normal: el mismo programa contra un servidor falso ---
-const viteNormal = await createServer({
-  configFile: false, logLevel: 'error',
-  plugins: [WORKER_EN_NODE], server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
-})
-after(() => viteNormal.close())
-const { App: AppNormal } = await viteNormal.ssrLoadModule('/src/App.tsx')
 
 const fallo = (status: number) => () => Response.json({ code: 'X', message: 'detalle interno' }, { status })
 const sinRed = () => Promise.reject(new TypeError('Sin red'))
@@ -621,4 +624,91 @@ test('voz: el modo de prueba usa un texto de ejemplo y lo dice', async (t) => {
   hablar()
   await pulsar('Terminar dictado')
   await esperar('recibir el texto', () => /Texto de ejemplo/.test(resumenEscrito()))
+})
+
+// --- PDF de las fotos y el resumen ---
+const HORIZONTAL = '/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAkAEADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAMF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AkAWZoAAAAAAAAAAAAAAAAAAAAAD/2Q=='
+const VERTICAL = '/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCABAACQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAMF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AkAWZoAAAAAAAAAAAAAAAAAAAAAD/2Q=='
+/** JPEG real de 64x36 o 36x64. Los bytes extra van después del final de la imagen: la hacen única o más pesada. */
+const jpeg = (extra: string | Uint8Array<ArrayBuffer> = '', base = HORIZONTAL) => new Blob([Buffer.from(base, 'base64'), extra], { type: 'image/jpeg' })
+
+/** Abre un PDF y devuelve el texto y las fotos dibujadas en cada página. */
+async function abrirPdf(bytes: Uint8Array) {
+  const documento = await getDocument({ data: new Uint8Array(bytes), verbosity: 0 }).promise
+  const paginas: { texto: string; fotos: string[]; horizontal: boolean }[] = []
+  for (let n = 1; n <= documento.numPages; n++) {
+    const pagina = await documento.getPage(n)
+    const { items } = await pagina.getTextContent()
+    const { fnArray, argsArray } = await pagina.getOperatorList()
+    const { width, height } = pagina.getViewport({ scale: 1 })
+    paginas.push({
+      texto: items.map((i) => 'str' in i ? i.str + (i.hasEOL ? ' ' : '') : '').join('').replace(/ +/g, ' '),
+      fotos: fnArray.flatMap((f, i) => f === OPS.paintImageXObject ? [`${argsArray[i][1]}x${argsArray[i][2]}`] : []),
+      horizontal: width > height,
+    })
+  }
+  await documento.loadingTask.destroy()
+  return paginas
+}
+const FECHA = new Date('2027-01-01T03:00:00.000Z') // en Ecuador todavía es 31 de diciembre
+
+test('PDF: tildes, ñ, alias, fecha y todas las fotos, sin cambiar sus bytes', async () => {
+  const fotos = [jpeg('uno'), jpeg('dos', VERTICAL), jpeg('tres')]
+  const resumen = 'La niña pidió más pausas: ¿qué ayudó? ¡Mucho! «Señas», “pingüino” – ÁÉÍÓÚÑ áéíóúñ ü…\nSegunda línea.'
+  const { bytes, reducidas } = await crear({ alias: 'Colibrí Ñandú', fecha: FECHA, resumen, fotos })
+  assert.equal(reducidas, false)
+  const paginas = await abrirPdf(bytes)
+  assert.equal(paginas.length, 4)
+  assert.ok(paginas[0].texto.includes('La niña pidió más pausas: ¿qué ayudó? ¡Mucho! «Señas», “pingüino” – ÁÉÍÓÚÑ áéíóúñ ü…'), paginas[0].texto)
+  assert.match(paginas[0].texto, /Segunda línea\./)
+  assert.deepEqual(paginas.map((p) => p.fotos), [[], ['64x36'], ['36x64'], ['64x36']])
+  assert.deepEqual(paginas.map((p) => p.horizontal), [false, true, false, true])
+  paginas.forEach((p, i) => {
+    assert.match(p.texto, /Informe externo de Colibrí Ñandú\. 31 de diciembre de 2026/)
+    assert.match(p.texto, new RegExp(`Página ${i + 1} de 4`))
+  })
+  for (const foto of fotos) assert.ok(Buffer.from(bytes).includes(Buffer.from(await foto.arrayBuffer())))
+  // Lo que exige el servidor.
+  const crudo = Buffer.from(bytes).toString('latin1')
+  assert.match(crudo.slice(0, 8), /^%PDF-[12]\.\d/)
+  assert.ok(crudo.slice(-1024).includes('%%EOF'))
+})
+
+test('PDF: un texto largo pasa de página sin perder palabras', async () => {
+  const palabras = Array.from({ length: 2500 }, (_, i) => `señal${i}`)
+  const { bytes } = await crear({ alias: 'Sol', fecha: FECHA, resumen: palabras.join(' '), fotos: [] })
+  const paginas = await abrirPdf(bytes)
+  assert.ok(paginas.length > 3)
+  const leidas = paginas.map((p) => p.texto).join(' ').match(/señal\d+/g)
+  assert.deepEqual(leidas, palabras)
+})
+
+test('PDF: solo fotos, sin una página vacía al inicio', async () => {
+  const { bytes } = await crear({ alias: 'Sol', fecha: FECHA, resumen: '', fotos: [1, 2, 3, 4, 5].map((n) => jpeg(String(n))) })
+  assert.deepEqual((await abrirPdf(bytes)).map((p) => p.fotos.length), [1, 1, 1, 1, 1])
+})
+
+test('PDF: si pesa más de 5 MB reduce las fotos, y si ni así cabe lo dice', async (t) => {
+  const medidas: number[] = []
+  Object.assign(globalThis, { createImageBitmap: async () => ({ width: 3000, height: 2000, close() {} }) })
+  t.after(() => Reflect.deleteProperty(globalThis, 'createImageBitmap'))
+  let peso = 0
+  t.mock.method(ventana.HTMLCanvasElement.prototype, 'toBlob', function (this: { width: number }, listo: (b: Blob) => void) {
+    medidas.push(this.width)
+    listo(jpeg(new Uint8Array(this.width > 1600 ? 3 * MB : peso)))
+  } as never)
+  const fotos = [jpeg(new Uint8Array(3 * MB)), jpeg(new Uint8Array(3 * MB))]
+  const creado = await crear({ alias: 'Sol', fecha: FECHA, resumen: '', fotos })
+  assert.equal(creado.reducidas, true)
+  assert.ok(creado.bytes.length <= 5 * MB)
+  assert.deepEqual(medidas, [1920, 1920, 1600, 1600])
+  assert.deepEqual((await abrirPdf(creado.bytes)).map((p) => p.fotos.length), [1, 1])
+  peso = 3 * MB
+  assert.equal(await crear({ alias: 'Sol', fecha: FECHA, resumen: '', fotos }), null)
+})
+
+test('PDF: las letras que no se pueden escribir se detectan antes', () => {
+  assert.deepEqual(noAdmitidas(ordenar('Señal 😀 bien ❤️ 😀')), ['😀', '❤'])
+  assert.deepEqual(noAdmitidas(ordenar('nin\u0303a\tpidio\u0301\r\n“pausa”')), [])
+  assert.equal(ordenar('nin\u0303a\r\nb'), 'niña\nb')
 })
