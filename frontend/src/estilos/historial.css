@@ -52,10 +52,11 @@
     --escala: 1 !important; /* A+ lo fija en el elemento */
     --fondo: #FFFFFF; --superficie: #FFFFFF; --texto: #000000; --texto-suave: #333333; --marca: #000000; --borde-control: #666666;
     font-size: 11pt;
+    page: reporte; /* en toda la página: lo que agregue una extensión no abre otra hoja */
   }
+  :root:has(.seccion-reporte) > :not(head, body), :root:has(.seccion-reporte) > body > :not(#root) { display: none; }
   :root:has(.seccion-reporte) :is(.saltar, .ajustes, .circulos, .entrada-cabecera, footer, .entrada-contenido > :not(.historial-abc), .historial-abc > :not(.seccion-reporte), .seccion-reporte > :not(.reporte, .solo-impresion)) { display: none; }
   :root:has(.seccion-reporte) :is(.entrada, .entrada-contenido, .historial-abc, .seccion-reporte) { display: block; width: auto; min-height: 0; margin: 0; padding: 0; border: 0; }
-  .seccion-reporte { page: reporte; }
   .seccion-reporte .reporte { display: block; padding: 0; border: 0; font-size: 11pt; line-height: 1.4; }
   .reporte > * { margin-bottom: 4mm; }
   .reporte h3 { font-size: 18pt; }
