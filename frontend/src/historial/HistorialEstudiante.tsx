@@ -11,7 +11,7 @@ import { Diac } from './Diac'
 import { leerHistorial } from './leerHistorial'
 import { ListaEpisodios } from './ListaEpisodios'
 import { Reporte } from './Reporte'
-import { ORDEN, type Episodio } from './textos'
+import { INCIERTA, ORDEN, type Episodio } from './textos'
 
 type Props = { sesion: Sesion; cliente: ClienteOhana; salir: ReactNode; onSesionTerminada: () => void }
 
@@ -20,6 +20,12 @@ type Estado =
   | { tipo: 'cargando' }
   | { tipo: 'ficha'; estudiante: Estudiante; episodios: Episodio[] }
   | { tipo: 'error'; texto: string; reintentar: boolean }
+
+/**
+ * Permiso para ver el historial después de un 403 del DIAC. Mientras no esté confirmado,
+ * el historial y el reporte no están en la página.
+ */
+type Permiso = 'confirmado' | 'comprobando' | 'sin-conexion' | 'servidor'
 
 /** El mismo texto si falta el permiso o si el estudiante no existe: no revela cuál de los dos es. */
 const NEGADO = { tipo: 'error', texto: 'No tienes acceso a este historial.', reintentar: false } satisfies Estado
@@ -37,6 +43,8 @@ function Ficha({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id: 
   const { destino, zona } = useFocoSeguro<HTMLHeadingElement>()
   const [estado, setEstado] = useState<Estado>({ tipo: 'cargando' })
   const [intento, setIntento] = useState(0)
+  const [permiso, setPermiso] = useState<Permiso>('confirmado')
+  const [inciertos, setInciertos] = useState<string[]>([])
   const terminar = useRef(onSesionTerminada)
 
   useEffect(() => { terminar.current = onSesionTerminada })
@@ -67,6 +75,20 @@ function Ficha({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id: 
     return () => control.abort()
   }, [cliente, token, id, intento])
 
+  useEffect(() => {
+    if (permiso !== 'comprobando') return
+    const control = new AbortController()
+    cliente.reporteBasico(id, control.signal)
+      .then(() => { if (!control.signal.aborted) setPermiso('confirmado') })
+      .catch((e) => {
+        if (control.signal.aborted) return
+        const tipo = e instanceof ErrorApi ? e.tipo : 'servidor'
+        if (tipo === 'sin-permiso') setEstado(NEGADO)
+        else if (tipo !== 'sin-sesion') setPermiso(tipo === 'sin-conexion' ? 'sin-conexion' : 'servidor')
+      })
+    return () => control.abort()
+  }, [cliente, id, permiso])
+
   function reintentar() {
     setEstado({ tipo: 'cargando' })
     setIntento((n) => n + 1)
@@ -82,22 +104,39 @@ function Ficha({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id: 
         <p role="status">{estado.tipo === 'cargando' && 'Cargando el historial…'}</p>
         {estado.tipo === 'error' && (
           <div className="login-error">
-            <Icono nombre="alerta" /><span role="alert">{estado.texto}</span>
+            <Icono nombre="alerta" /><span role="alert">{estado.texto}{estado === NEGADO && inciertos.length > 0 && ` ${INCIERTA}`}</span>
             {estado.reintentar && <button type="button" className="boton secundario" onClick={reintentar}>Reintentar</button>}
           </div>
         )}
         {ficha && (
           <>
-            <section className="historial-seccion" aria-labelledby="episodios-titulo">
-              <h2 id="episodios-titulo">Episodios registrados</h2>
-              {ficha.episodios.length === 0
-                ? <p>No hay registros de {ficha.estudiante.alias}.</p>
-                : <><p>{ficha.episodios.length === 1 ? '1 episodio' : `${ficha.episodios.length} episodios`}. {ORDEN}</p><ListaEpisodios episodios={ficha.episodios} /></>}
-            </section>
-            <Reporte cliente={cliente} estudiante={ficha.estudiante} episodios={ficha.episodios}
-              onEpisodios={(episodios) => setEstado({ ...ficha, episodios })} onSinPermiso={() => setEstado(NEGADO)} />
-            <Diac cliente={cliente} estudiante={ficha.estudiante}
-              onSinPermiso={(aviso) => setEstado(aviso ? { ...NEGADO, texto: `${NEGADO.texto} ${aviso}` } : NEGADO)} />
+            {permiso === 'confirmado' ? (
+              <>
+                <section className="historial-seccion" aria-labelledby="episodios-titulo">
+                  <h2 id="episodios-titulo">Episodios registrados</h2>
+                  {ficha.episodios.length === 0
+                    ? <p>No hay registros de {ficha.estudiante.alias}.</p>
+                    : <><p>{ficha.episodios.length === 1 ? '1 episodio' : `${ficha.episodios.length} episodios`}. {ORDEN}</p><ListaEpisodios episodios={ficha.episodios} /></>}
+                </section>
+                <Reporte cliente={cliente} estudiante={ficha.estudiante} episodios={ficha.episodios}
+                  onEpisodios={(episodios) => setEstado({ ...ficha, episodios })} onSinPermiso={() => setEstado(NEGADO)} />
+              </>
+            ) : (
+              <section className="historial-seccion seccion-reporte" aria-labelledby="permiso-titulo">
+                <h2 id="permiso-titulo">Historial y reporte</h2>
+                <p role="status">{permiso === 'comprobando' && 'Comprobando si todavía tienes permiso para ver el historial…'}</p>
+                {permiso !== 'comprobando' && (
+                  <div className="login-error">
+                    <Icono nombre="alerta" />
+                    <span role="alert">{permiso === 'sin-conexion' ? 'No hay conexión para comprobar' : 'Ohana no pudo comprobar'} si todavía tienes permiso. El historial y el reporte no se mostrarán hasta confirmarlo.</span>
+                    <button type="button" className="boton secundario" onClick={() => setPermiso('comprobando')}>Reintentar</button>
+                  </div>
+                )}
+                <p className="solo-impresion">No se puede imprimir el historial hasta confirmar el permiso.</p>
+              </section>
+            )}
+            <Diac cliente={cliente} estudiante={ficha.estudiante} inciertos={inciertos} onIncierto={(x) => setInciertos((lista) => [...lista, x])}
+              permitido={permiso === 'confirmado'} onComprobar={() => setPermiso('comprobando')} onSinPermiso={() => setEstado(NEGADO)} />
           </>
         )}
       </div>

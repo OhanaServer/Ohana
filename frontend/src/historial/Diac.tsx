@@ -5,7 +5,7 @@ import { Icono } from '../componentes/Icono'
 import { useFocoSeguro } from '../crisis/useFocoSeguro'
 import { Aprobacion, type EstadoAprobacion } from './Aprobacion'
 import { Pregunta } from './Pregunta'
-import { diaYHora } from './textos'
+import { diaYHora, INCIERTA } from './textos'
 
 const MAXIMO = 2000
 
@@ -35,20 +35,25 @@ function motivo(e: unknown): string {
 type Props = {
   cliente: ClienteOhana
   estudiante: Estudiante
+  /** Expedientes con un envío sin confirmar. */
+  inciertos: string[]
+  onIncierto: (expedienteId: string) => void
+  /** Falso desde un 403 hasta que el servidor confirma que el permiso del historial sigue. */
+  permitido: boolean
+  /** El DIAC respondió 403: la página comprueba si el permiso del historial sigue. */
+  onComprobar: () => void
   /** Tampoco hay permiso para el historial: la página retira todos los datos. */
-  onSinPermiso: (aviso?: string) => void
+  onSinPermiso: () => void
 }
-
-const INCIERTA = 'No se pudo confirmar si el DIAC se aprobó. Puede haber quedado guardado.'
 
 /** Lo que la persona quiere hacer y que borraría lo que está en pantalla. */
 type Cambio = { expediente: string } | { grado: GradoDiac | null } | 'otro'
 
 /**
  * Borrador y aprobación del DIAC (OH-19). Todo queda solo en memoria y se pierde al salir.
- * Si algo falla aquí, el historial y el reporte no cambian.
+ * Si algo falla aquí, el historial y el reporte no cambian, salvo con un 403: puede faltar también el permiso del historial.
  */
-export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
+export function Diac({ cliente, estudiante, inciertos, onIncierto, permitido, onComprobar, onSinPermiso }: Props) {
   const { destino, zona } = useFocoSeguro<HTMLHeadingElement>()
   const [expedientes, setExpedientes] = useState<string[] | null>(null)
   const [falloExpedientes, setFalloExpedientes] = useState('')
@@ -63,8 +68,6 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
   const [aprobacion, setAprobacion] = useState<EstadoAprobacion>('no')
   /** Solo lo que devolvió el servidor. Nunca se llena con lo escrito en la página. */
   const [validado, setValidado] = useState<DiacValidado | null>(null)
-  /** Expedientes con un envío sin confirmar. */
-  const [inciertos, setInciertos] = useState<string[]>([])
   const vista = useRef<AbortController | null>(null)
   const alNegar = useRef(onSinPermiso)
 
@@ -89,7 +92,7 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
   }, [cliente, estudiante.id, intento])
 
   const incierta = inciertos.includes(expediente)
-  const fijo = preparando || cambio !== null || aprobacion !== 'no'
+  const fijo = !permitido || preparando || cambio !== null || aprobacion !== 'no'
   const corregido = borrador !== null && campos !== null && CAMPOS.some(([c]) => campos[c] !== borrador.campos[c])
 
   function quitarBorrador() {
@@ -115,15 +118,12 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
     else setExpediente(nuevo.expediente)
   }
 
-  /** Con 403 puede faltar solo el permiso de análisis, o también el del historial. Se comprueba cuál. */
-  async function sinPermiso(senal: AbortSignal) {
+  /** Con 403 puede faltar solo el permiso de análisis, o también el del historial. La página comprueba cuál. */
+  function sinPermiso() {
     quitarBorrador()
-    setError(`No tienes permiso para usar el DIAC de este estudiante. La familia debe autorizar el análisis. ${SIGUEN}`)
-    try {
-      await cliente.reporteBasico(estudiante.id, senal)
-    } catch (e) {
-      if (!senal.aborted && e instanceof ErrorApi && e.tipo === 'sin-permiso') alNegar.current(inciertos.length > 0 ? INCIERTA : undefined)
-    }
+    setValidado(null)
+    setError('No tienes permiso para usar el DIAC de este estudiante. La familia debe autorizar el análisis.')
+    onComprobar()
   }
 
   async function preparar() {
@@ -139,7 +139,7 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
       setValidado(null)
     } catch (e) {
       if (senal.aborted) return
-      if (e instanceof ErrorApi && e.tipo === 'sin-permiso') await sinPermiso(senal)
+      if (e instanceof ErrorApi && e.tipo === 'sin-permiso') sinPermiso()
       else if (!(e instanceof ErrorApi && e.tipo === 'sin-sesion')) {
         // El borrador anterior solo se reemplaza cuando llega el nuevo.
         setError(`${motivo(e)} ${borrador ? 'El borrador anterior sigue aquí. ' : validado ? 'El DIAC validado sigue aquí. ' : ''}${SIGUEN}`)
@@ -242,7 +242,7 @@ export function Diac({ cliente, estudiante, onSinPermiso }: Props) {
           <Aprobacion cliente={cliente} estudiante={estudiante}
             datos={{ expedienteId: borrador.expedienteId, grado: borrador.grado, campos: recortar(campos) }}
             estado={aprobacion} onEstado={setAprobacion} invalido={CAMPOS.some(([c]) => falta(campos[c]) !== '')} bloqueado={preparando || cambio !== null}
-            incierta={incierta} onIncierta={() => setInciertos((lista) => [...lista, borrador.expedienteId])} onValidado={mostrarValidado} onSinPermiso={() => sinPermiso(vista.current!.signal)} />
+            incierta={incierta} onIncierta={() => onIncierto(borrador.expedienteId)} onValidado={mostrarValidado} onSinPermiso={sinPermiso} />
         </div>
       )}
     </section>

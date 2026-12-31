@@ -71,6 +71,7 @@ En `/inclusion`, elige "Ver historial" en la tarjeta de un estudiante. Las fecha
 - **Historial:** se leen todas las páginas de `GET /ninos/{id}/historial`. Un episodio que se repite entre páginas se reconoce por su id.
 - **Reporte en PDF:** usa la impresión del navegador, con "Guardar como PDF". Primero hay que abrir la vista previa: si está cerrada, Ctrl+P solo imprime un aviso. Desactiva "Encabezados y pies de página", porque podría agregar la dirección de la página. Solo se exporta si los episodios leídos coinciden con `GET /ninos/{id}/reporte-basico`. No usa la IA ni incluye el DIAC.
 - **DIAC:** el borrador se corrige en pantalla y se aprueba con una confirmación. `VALIDADO_DECE`, la versión y la fecha salen solo de la respuesta del servidor. Cada envío crea otra versión, así que nunca se reintenta solo.
+- **Permiso retirado:** con un 403 en el DIAC se borran el borrador y el DIAC validado, y se retiran el historial y el reporte hasta que `reporte-basico` confirme el permiso. Si esa comprobación falla, aparece "Reintentar".
 - **Privacidad:** todo queda en memoria. Se borra al cambiar de estudiante, salir, recargar o cerrar sesión.
 
 En el modo de prueba, entra con `inclusion@example.test`. Sol muestra el recorrido completo. Para ver los demás casos, abre el historial de estos estudiantes:

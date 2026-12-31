@@ -19,7 +19,7 @@ type Props = {
   incierta: boolean
   onIncierta: () => void
   onValidado: (diac: DiacValidado) => void
-  onSinPermiso: () => Promise<void>
+  onSinPermiso: () => void
 }
 
 /**
@@ -58,7 +58,7 @@ export function Aprobacion({ cliente, estudiante, datos, estado, onEstado, inval
     } catch (e) {
       if (!vigente.current) return
       const tipo = e instanceof ErrorApi ? e.tipo : 'servidor'
-      if (tipo === 'sin-permiso') await onSinPermiso()
+      if (tipo === 'sin-permiso') onSinPermiso()
       else if (tipo === 'datos-invalidos') setError('El servidor no aceptó los campos y este envío no se aprobó. Revísalos e inténtalo de nuevo.')
       else if (tipo === 'no-encontrado') setError('No encontramos ese expediente del estudiante. Este envío no se aprobó.')
       else if (tipo !== 'sin-sesion') onIncierta()

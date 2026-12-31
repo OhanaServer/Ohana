@@ -23,6 +23,7 @@
 .reporte-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); gap: var(--e3) var(--e4); margin: 0; }
 .reporte-datos dt { color: var(--texto-suave); font-size: 1rem; }
 .reporte-datos dd { margin: 0; font-weight: 700; }
+/* .seccion-reporte también es el aviso que la reemplaza mientras se comprueba el permiso: al imprimir solo sale su .solo-impresion. */
 @media screen { .solo-impresion { display: none; } }
 
 /* DIAC */

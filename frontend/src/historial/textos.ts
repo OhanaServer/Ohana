@@ -11,6 +11,8 @@ const DIA_Y_HORA = new Intl.DateTimeFormat('es-EC', { ...zona, dateStyle: 'long'
 export const dia = (fecha: string) => DIA.format(new Date(fecha))
 export const diaYHora = (fecha: string) => DIA_Y_HORA.format(new Date(fecha))
 
+export const INCIERTA = 'No se pudo confirmar si el DIAC se aprobó. Puede haber quedado guardado.'
+
 export const ORDEN = 'Del más reciente al más antiguo. Fechas y horas de Ecuador.'
 
 /** La misma pregunta y la misma respuesta que vio el docente al registrar. */

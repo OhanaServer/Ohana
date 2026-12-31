@@ -602,6 +602,109 @@ test('aprobar: los rechazos dicen que no se aprobó y conservan las correcciones
   })
 })
 
+/** Ni el historial ni el reporte están en la página, y no hay forma de exportarlos. */
+function sinHistorial() {
+  assert.equal(document.querySelectorAll('.episodio').length, 0)
+  assert.ok(!reporte())
+  for (const nombre of ['Ver vista previa', 'Ocultar vista previa', 'Exportar PDF']) assert.ok(!boton(nombre), nombre)
+  assert.doesNotMatch(texto(), /Lloró|no cambian/)
+}
+const conHistorial = () => {
+  assert.equal(document.querySelectorAll(`${LISTA} .episodio`).length, 3)
+  assert.ok(!reporte()) // la vista previa vuelve cerrada
+  assert.ok(boton('Ver vista previa'))
+  assert.match(texto(), /No tienes permiso para usar el DIAC.*La familia debe autorizar el análisis/)
+}
+const REPORTE = `GET ${API}reporte-basico`
+
+test('permiso: con un DIAC aprobado, un 403 al pedir otro borrador borra los cuatro campos', async t => {
+  await abrir(t, varios(3), {
+    [`POST ${API}diac`]: (n, _, init) => n === 1 ? Response.json(borrador(JSON.parse(String(init.body)))) : fallo(403)(),
+    [VALIDAR]: (_, __, init) => validada(init),
+  })
+  await conBorrador()
+  await aprobar()
+  assert.match(texto(), /VALIDADO_DECE/)
+  await pulsar('Preparar otro borrador')
+  await pulsar('Continuar')
+  assert.doesNotMatch(texto(), /VALIDADO_DECE|Borrador sin validar|Objetivo propuesto|Estrategia propuesta|Evaluación propuesta|Apoyo según el servidor/)
+  conHistorial()
+})
+
+for (const [accion, ruta] of [['preparar', `POST ${API}diac`], ['aprobar', VALIDAR]] as const) {
+  test(`permiso: tras un 403 al ${accion}, el historial y el reporte no están en la página mientras se comprueba`, async t => {
+    const pendiente = Promise.withResolvers<Response>()
+    const { cuantas } = await abrir(t, varios(3), { [ruta]: fallo(403), [REPORTE]: (n) => n === 2 ? pendiente.promise : conteos(varios(3)) })
+    await pulsar('Ver vista previa')
+    await conBorrador()
+    if (accion === 'aprobar') await aprobar()
+    sinHistorial()
+    assert.ok(!campo('objetivo'))
+    assert.match(texto(), /Comprobando si todavía tienes permiso/)
+    assert.match(document.querySelector('.solo-impresion')!.textContent!, /No se puede imprimir/)
+    await pulsar('Preparar borrador') // bloqueado hasta confirmar el permiso
+    assert.equal(cuantas(`POST ${API}diac`), 1)
+    await act(async () => pendiente.resolve(conteos(varios(3))))
+    conHistorial()
+    await pulsar('Preparar borrador')
+    assert.equal(cuantas(`POST ${API}diac`), 2)
+  })
+}
+
+for (const [nombre, respuesta, aviso] of [['sin conexión', sinRed, /No hay conexión para comprobar/], ['500', fallo(500), /Ohana no pudo comprobar/]] as const) {
+  test(`permiso: si la comprobación falla (${nombre}), siguen retirados hasta que Reintentar confirme`, async t => {
+    for (const final of ['correcta', '403'] as const) {
+      await t.test(`respuesta ${final}`, async t => {
+        const { cuantas } = await abrir(t, varios(3), {
+          [`POST ${API}diac`]: fallo(403),
+          [REPORTE]: (n) => n === 2 || n === 3 ? respuesta() : n > 3 && final === '403' ? fallo(403)() : conteos(varios(3)),
+        })
+        await conBorrador()
+        for (const veces of [2, 3]) {
+          assert.equal(cuantas(REPORTE), veces)
+          sinHistorial()
+          assert.match(texto(), aviso)
+          await pulsar('Preparar borrador')
+          assert.equal(cuantas(`POST ${API}diac`), 1)
+          await pulsar('Reintentar')
+        }
+        if (final === 'correcta') return conHistorial()
+        assert.match(texto(), /No tienes acceso a este historial/)
+        assert.doesNotMatch(texto(), /Sol|Lloró|DIAC/)
+        assert.ok(!boton('Reintentar'))
+      })
+    }
+  })
+}
+
+test('permiso: el aviso de aprobación incierta se conserva', async t => {
+  let retirado = false
+  await abrir(t, varios(3), {
+    [VALIDAR]: (n) => n === 1 ? sinRed() : fallo(403)(),
+    [REPORTE]: (n) => n === 1 ? conteos(varios(3)) : retirado ? fallo(403)() : sinRed(),
+  })
+  await conBorrador()
+  await aprobar()
+  await aprobar()
+  sinHistorial()
+  assert.match(texto(), /No se pudo confirmar si el DIAC se aprobó/)
+  retirado = true
+  await pulsar('Reintentar')
+  assert.match(texto(), /No tienes acceso a este historial\. No se pudo confirmar si el DIAC se aprobó/)
+  assert.doesNotMatch(texto(), /Sol|Lloró/)
+})
+
+test('permiso: al cambiar de estudiante se ignora la comprobación tardía', async t => {
+  const tarde = Promise.withResolvers<Response>()
+  const { ir, llamadas } = await abrir(t, varios(3), { [`POST ${API}diac`]: fallo(403), [REPORTE]: (n) => n === 1 ? conteos(varios(3)) : tarde.promise })
+  await conBorrador()
+  await ir('s2')
+  assert.equal(llamadas.filter((l) => l.que === REPORTE)[1].init.signal!.aborted, true)
+  await act(async () => tarde.resolve(fallo(403)()))
+  assert.match(texto(), /Historial de Mar/)
+  assert.doesNotMatch(texto(), /No tienes|Sol|Comprobando si/)
+})
+
 test('aprobar: sin conexión no se envía', async t => {
   const { cuantas } = await abrir(t, varios(3))
   await conBorrador()
