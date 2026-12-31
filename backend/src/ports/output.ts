@@ -1,7 +1,7 @@
 import type {
   ABC, Adulto, Categoria, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Curso, Docente,
-  DocumentoAlmacenado, DocumentoPrivado, Efectividad, Episodio, Estudiante, Pauta, Perfil, Recurso,
-  ReporteBasico, Rol, TipoDocumento,
+  CamposDiac, DiacValidado, DocumentoAlmacenado, DocumentoPrivado, Efectividad, Episodio, Estudiante,
+  Grado, Observacion, Pauta, Perfil, Recurso, ReporteBasico, Rol, TipoDocumento,
 } from '../entities/domain';
 
 export const IDENTIDAD = Symbol('IdentidadRepository');
@@ -10,6 +10,11 @@ export const VIDEOS = Symbol('AlmacenamientoVideoPort');
 export const TOKENS = Symbol('Tokens');
 export const MOTOR_ANALISIS = Symbol('MotorAnalisisIAPort');
 export const DOCUMENTOS_STORAGE = Symbol('AlmacenamientoDocumentoPort');
+export const VOZ_LOCAL = Symbol('VozLocalPort');
+
+export interface VozLocalPort {
+  reconocer(pcm: Buffer, cancelacion: AbortSignal, modo?: 'libre'): Promise<unknown>;
+}
 
 export interface MotorAnalisisIAPort {
   analizar(categoria: Categoria, cancelacion: AbortSignal): Promise<unknown>;
@@ -30,6 +35,11 @@ export interface IdentidadRepository {
 }
 
 export interface PerfilesRepository {
+  crearObservacion(id: string, texto: string): Promise<Observacion>;
+  observaciones(id: string, limite: number, desde: number): Promise<Observacion[]>;
+  expedientes(id: string): Promise<{ expedienteId: string }[]>;
+  validarDiac(id: string, expedienteId: string, grado: Grado, campos: CamposDiac): Promise<DiacValidado>;
+  tieneExpediente(id: string, expedienteId: string): Promise<boolean>;
   pautas(id: string): Promise<Pauta[]>;
   listar(familia: string): Promise<(Perfil & Pick<Consentimiento, 'version' | 'decision'>)[]>;
   crear(familia: string, alias: string, edad: number): Promise<Perfil>;
@@ -80,7 +90,7 @@ export interface LoteImportacion {
 }
 
 export interface ImportacionesRepository {
-  cursosPorNombre(): Promise<Map<string, string>>;
+  cursosPorNombre(): Promise<Map<string, string | null>>;
   clavesExistentes(claves: string[]): Promise<Set<string>>;
   familiasExistentes(ids: string[]): Promise<Set<string>>;
   buscarLote(idempotencyKey: string): Promise<LoteImportacion | undefined>;

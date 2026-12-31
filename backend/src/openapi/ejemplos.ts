@@ -1,5 +1,5 @@
 import { aviso, avisoAnalisis, avisoAnalisisExterno } from '../services/perfiles.service';
-import { prepararBorrador } from '../services/borrador';
+import { prepararBorrador, prepararDiac } from '../services/borrador';
 
 // Solo valores sintéticos y constantes. El documento se genera también sin base de datos.
 export const perfilId = '00000000-0000-4000-8000-000000000001';
@@ -33,6 +33,22 @@ export const constanciaAnalisisExterno = {
   ...constancia, ...decisionAnalisisExterno, finalidad: avisoAnalisisExterno.finalidad, momento: '2026-01-10T10:04:30.000Z',
 };
 export const borrador = prepararBorrador('AMBIENTE', 'AULA', { ajuste: 'ESPACIO_TRANQUILO' });
+export const expedienteId = '00000000-0000-4000-8000-000000000009';
+export const diac = { ...prepararDiac(2, borrador, false), expedienteId };
+export const validacionDiac = { expedienteId, grado: 2, campos: diac.campos, aprobado: true };
+export const diacValidado = {
+  expedienteId, grado: 2, campos: diac.campos, estado: 'VALIDADO_DECE', version: 1,
+  validadoEn: '2026-01-10T10:30:00.000Z',
+};
+export const observacion = {
+  id: '00000000-0000-4000-8000-000000000010', ninoId: perfilId, autorId: docente.id,
+  texto: 'Pidió una pausa y luego retomó la actividad.', fecha: '2026-01-10T10:20:00.000Z',
+};
+export const vozLibre = { student_id: perfilId, texto: observacion.texto, editable: true, registrado: false };
+export const voz = {
+  student_id: perfilId, abc: { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' },
+  requiereValidacionHumana: true, registrado: false,
+};
 export const seleccion = { perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
 export const recurso = {
   tecnica: 'CIRCULO', video: '/api/v1/videos/circulo.mp4',

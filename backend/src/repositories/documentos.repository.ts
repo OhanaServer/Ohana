@@ -10,7 +10,14 @@ export class PgDocumentos implements DocumentosRepository {
   constructor(private readonly sql: PoolClient) {}
 
   async estudianteVisible(id: string): Promise<boolean> {
-    return (await this.sql.query('SELECT 1 FROM students WHERE id=$1', [id])).rowCount === 1;
+    // Alineado con private_documents_insert (009): para PSICOLOGO no basta INTERVENCION; exige HISTORIAL
+    // antes de escribir el objeto en MinIO, devolviendo 403 sin llamadas de almacenamiento.
+    return (await this.sql.query(
+      `SELECT 1 FROM students
+       WHERE id=$1
+         AND (app_role() <> 'PSICOLOGO' OR (familia_id IS NOT NULL AND app_psychologist_consent(id, familia_id, 'HISTORIAL')))`,
+      [id],
+    )).rowCount === 1;
   }
 
   async registrar(datos: {

@@ -8,6 +8,7 @@ export const valoraciones = ['SI', 'PARCIAL', 'NO'] as const;
 export const antecedentes = ['RUIDO', 'CAMBIO', 'ESPERA', 'OTRO'] as const;
 export const conductas = ['LLANTO', 'SE_CUBRE_LOS_OIDOS', 'SE_ALEJA', 'OTRA'] as const;
 export const consecuencias = ['PAUSA', 'MENOS_RUIDO', 'ACOMPANAMIENTO', 'OTRA'] as const;
+export const vozPcm = { hz: 16000, bytesMaximos: 8 * 16000 * 2 } as const;
 
 export type Rol = typeof roles[number];
 export type Finalidad = typeof finalidades[number];
@@ -112,6 +113,17 @@ export type NuevoPerfil = CambioPerfil & { consentimiento: { version: string; de
 export type Decision = Omit<Consentimiento, 'momento' | 'autorizanteId' | 'finalidad'> & { finalidad: Finalidad };
 export type DecisionAnalisis = Pick<Decision, 'destinatarioId' | 'decision' | 'version'>;
 export type Categoria = 'AMBIENTE' | 'TRANSICIONES' | 'TIEMPOS';
+export type Grado = 1 | 2 | 3;
+export interface Observacion { id: string; ninoId: string; autorId: string; texto: string; fecha: Date }
+export interface CamposDiac { objetivo: string; estrategia: string; evaluacion: string; apoyo: string }
+export interface DiacValidado {
+  expedienteId: string;
+  grado: Grado;
+  campos: CamposDiac;
+  estado: 'VALIDADO_DECE';
+  version: number;
+  validadoEn: Date;
+}
 export interface ReporteBasico { total: number; si: number; parcial: number; no: number; sinValoracion: number }
 export type Seleccion = ABC & Pick<Episodio, 'perfilId'>;
 export type Paginacion = { limite: number; desde: number };

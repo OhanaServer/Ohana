@@ -12,9 +12,12 @@ import { IdentidadController } from './controllers/identidad.controller';
 import { ImportacionesController } from './controllers/importaciones.controller';
 import { PerfilesController } from './controllers/perfiles.controller';
 import { OpenApiController } from './controllers/openapi.controller';
+import { VozController } from './controllers/voz.controller';
 import {
-  DOCUMENTOS_STORAGE, IDENTIDAD, MOTOR_ANALISIS, TOKENS, TRANSACCIONES, VIDEOS, type MotorAnalisisIAPort,
+  DOCUMENTOS_STORAGE, IDENTIDAD, MOTOR_ANALISIS, TOKENS, TRANSACCIONES, VIDEOS, VOZ_LOCAL, type MotorAnalisisIAPort,
 } from './ports/output';
+import { VozLocal } from './repositories/voz.local';
+import { VozService } from './services/voz.service';
 import { GeminiApiAdapter, proveedorIA } from './repositories/gemini-api.adapter';
 import { MinioS3Adapter } from './repositories/minio-s3.adapter';
 import { MotorPedagogicoLocal } from './repositories/motor-pedagogico.local';
@@ -33,11 +36,13 @@ import { PerfilesService } from './services/perfiles.service';
   imports: [JwtModule.registerAsync({ useFactory: configurarJwt })],
   controllers: [
     AnalisisController, CrisisController, DirectorioController, DocumentosController,
-    IdentidadController, ImportacionesController, PerfilesController, OpenApiController,
+    IdentidadController, ImportacionesController, PerfilesController, OpenApiController, VozController,
   ],
   providers: [
     Database, CrisisService, DirectorioService, DocumentosService, IdentidadService,
     ImportacionesService, PerfilesService, AnalisisService,
+    MotorPedagogicoLocal, VozService,
+    { provide: VOZ_LOCAL, useClass: VozLocal },
     {
       provide: MOTOR_ANALISIS,
       useFactory: (): MotorAnalisisIAPort =>

@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AppModule } from './app.module';
+import { esPostVoz } from './controllers/http';
 
 // Mantiene 100 KiB en rutas estándar (p. ej. /crisis y /analisis) y amplía solo en rutas de carga
 // de documentos/importaciones para alojar hasta 5 MiB binarios codificados en base64 (~6,67 MiB + JSON).
@@ -44,16 +45,20 @@ function lectorJson(req: SolicitudJson, res: ServerResponse, next: (err?: unknow
     limpiar();
     next(err);
   };
-  // Corta sin drenar el stream indefinidamente: detiene lectura, envía Connection: close y destruye
-  // el socket una vez entregada la respuesta 413.
+  // Corta sin drenar indefinidamente: detiene lectura, envía Connection: close y hace FIN limpio
+  // tras entregar la respuesta 413 (evita ECONNRESET en Windows/Node 24 antes de leer el cuerpo JSON).
   const rechazarExcesivo = () => {
     req.pause();
     if (!res.headersSent) res.setHeader('Connection', 'close');
-    const destruir = () => {
-      if (!req.destroyed) req.destroy();
-    };
-    res.once('finish', destruir);
-    res.once('close', destruir);
+    res.once('finish', () => {
+      const socket = res.socket;
+      if (!socket || socket.destroyed) return;
+      socket.end();
+      const timer = setTimeout(() => {
+        if (!socket.destroyed) socket.destroy();
+      }, 2000);
+      timer.unref();
+    });
     terminar(new ErrorCuerpo('entity.too.large'));
   };
 
@@ -102,9 +107,11 @@ function lectorJson(req: SolicitudJson, res: ServerResponse, next: (err?: unknow
 export async function iniciar(port: number) {
   const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false, bodyParser: false });
   app.setGlobalPrefix('api/v1');
-  app.use((_req: IncomingMessage, res: ServerResponse, next: () => void) => {
+  app.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    // El lector de voz aplica su propio límite. No entregar el cuerpo a los lectores JSON/form.
+    if (esPostVoz(req) && req.headers['content-type'] !== 'audio/pcm') delete req.headers['content-type'];
     next();
   });
   app.use(lectorJson);

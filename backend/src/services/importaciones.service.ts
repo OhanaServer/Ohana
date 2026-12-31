@@ -15,10 +15,10 @@ import { decodificarBase64Estricto } from './documentos.service';
 import {
   leerFilasImportacion,
   mapeadorCanonicoPorDefecto,
-  normalizarTextoComparacion,
   type FilaMapeada,
   type MapeadorColumnas,
 } from './importacion-parser';
+import { normalizarTextoComparacion } from './importacion-texto';
 
 const CLAVE_EXTERNA_RE = /^[\p{L}\p{N}_.:-]+$/u;
 const ALIAS_RE = /^[\p{L}\p{M} -]+$/u;
@@ -121,8 +121,15 @@ export async function evaluarImportacion(
       });
     }
 
-    const courseId = cursos.get(normalizarTextoComparacion(cursoTexto));
-    if (!cursoTexto || !courseId) {
+    const courseId = cursoTexto ? cursos.get(normalizarTextoComparacion(cursoTexto)) : undefined;
+    if (courseId === null) {
+      erroresFila.push({
+        fila: fila.fila,
+        campo: 'cursoNombre',
+        codigo: 'CURSO_AMBIGUO',
+        mensaje: 'El curso o grado coincide con más de un registro en la institución.',
+      });
+    } else if (!courseId) {
       erroresFila.push({
         fila: fila.fila,
         campo: 'cursoNombre',

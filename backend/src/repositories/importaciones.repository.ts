@@ -1,17 +1,23 @@
 import type { PoolClient } from 'pg';
 import type { ImportacionesRepository, LoteImportacion } from '../ports/output';
-import { normalizarTextoComparacion } from '../services/importacion-parser';
+import { normalizarTextoComparacion } from '../services/importacion-texto';
 
 export class PgImportaciones implements ImportacionesRepository {
   constructor(private readonly sql: PoolClient) {}
 
-  async cursosPorNombre(): Promise<Map<string, string>> {
+  async cursosPorNombre(): Promise<Map<string, string | null>> {
     const { rows } = await this.sql.query<{ id: string; name: string }>(
       'SELECT id, name FROM courses WHERE app_is_member()',
     );
-    const mapa = new Map<string, string>();
+    const mapa = new Map<string, string | null>();
     for (const row of rows) {
-      mapa.set(normalizarTextoComparacion(row.name), row.id);
+      const clave = normalizarTextoComparacion(row.name);
+      // Si dos cursos distintos colisionan al normalizar (p. ej. "Ingreso v1" vs "Ingreso V1"), marcar como ambiguo (null).
+      if (mapa.has(clave) && mapa.get(clave) !== row.id) {
+        mapa.set(clave, null);
+      } else {
+        mapa.set(clave, row.id);
+      }
     }
     return mapa;
   }

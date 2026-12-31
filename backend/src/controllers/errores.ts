@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseError } from 'pg';
 import { ErrorDominio, type Motivo } from '../entities/errores';
 import { proveedorIA } from '../repositories/gemini-api.adapter';
+import { esPostVoz } from './http';
 
 // Lista cerrada compartida con OpenAPI. Nunca interpolar mensajes de excepciones.
 export const errores = {
@@ -23,7 +24,7 @@ export type EstadoError = keyof typeof errores;
 
 const estados: Record<Motivo, EstadoError> = {
   datos: 400, sesion: 401, permiso: 403, ausente: 404, conflicto: 409,
-  riesgo: 422, salida: 502, indisponible: 503,
+  riesgo: 422, salida: 502, indisponible: 503, exceso: 413,
 };
 
 function estado(error: unknown): EstadoError {
@@ -62,8 +63,18 @@ export class ErroresHttp implements ExceptionFilter {
     if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/analisis\/?(?:\?|$)/i.test(req.url ?? '')) {
       console.info({ evento: this.eventoAnalisis, resultado: code });
     }
+    if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/diac\/?(?:\?|$)/i.test(req.url ?? '')) {
+      console.info({ evento: 'DIAC', resultado: code });
+    }
     const traceId = randomUUID();
     if (status === 500) console.error({ code, traceId, exceptionName: tipoInterno(error) });
+    if (esPostVoz(req)) {
+      // Connection: close hace que Node finalice el socket al enviar la respuesta.
+      // Destruirlo en res.finish puede truncar el JSON con ECONNRESET en Windows.
+      req.pause();
+      if (!res.headersSent) res.setHeader('Connection', 'close');
+      req.socket.once('finish', () => req.destroy());
+    }
     if (res.headersSent) return res.end();
     res.statusCode = status;
     res.setHeader('Cache-Control', 'no-store');

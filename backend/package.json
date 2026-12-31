@@ -23,6 +23,7 @@
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11.1.0",
     "exceljs": "^4.4.0",
+    "koffi": "^2.16.4",
     "pg": "^8.16.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
@@ -36,6 +37,7 @@
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "eslint": "^10.17.0",
+    "mespeak": "^2.0.2",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.50.0"
   }

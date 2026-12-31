@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { ServerResponse } from 'node:http';
-import { cierre, pagina, seleccion, uuid, valoracion } from '../dtos/requests';
+import { cierre, pagina, seleccion, sinParametros, tresToques, uuid, valoracion } from '../dtos/requests';
 import type { Adulto } from '../entities/domain';
 import { CrisisService } from '../services/crisis.service';
 import { aviso } from '../services/perfiles.service';
@@ -32,6 +32,15 @@ export class CrisisController {
     const valorado = await this.crisis.cerrar(adulto, validar(uuid, id), validar(uuid, episodio),
       validar(valoracion, body).efectividad);
     return { episodio: episodioHttp(valorado), aviso };
+  }
+
+  @Put('ninos/:id/crisis/tres-toques')
+  async tresToques(@Sesion() adulto: Adulto, @Param('id') id: string, @Headers('idempotency-key') clave: string,
+    @Body() body: unknown, @Query() query: unknown) {
+    validar(sinParametros, query);
+    const { efectividad, ...abc } = validar(tresToques, body);
+    const cerrado = await this.crisis.tresToques(adulto, validar(uuid, id), validar(uuid, clave), abc, efectividad ?? null);
+    return { episodio: { ...episodioHttp(cerrado), cerradoEn: cerrado.cerradoEn }, aviso };
   }
 
   @Put('ninos/:id/crisis/:episodioId/cierre')

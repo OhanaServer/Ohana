@@ -2,6 +2,9 @@ import ExcelJS from 'exceljs';
 import type { TipoImportacion } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
 import { validarContenidoDocumento } from './documentos.service';
+import { normalizarEncabezado, normalizarTextoComparacion } from './importacion-texto';
+
+export { normalizarEncabezado, normalizarTextoComparacion };
 
 // Tope de filas por lote para acotar memoria y tiempo de validación (también mitiga hojas XLSX infladas).
 export const MAX_FILAS_IMPORTACION = 5000;
@@ -23,23 +26,6 @@ export interface MapeadorColumnas {
   readonly columnasRequeridas: readonly string[];
   readonly columnasOpcionales: readonly string[];
   mapear(fila: number, cruda: FilaCruda): FilaMapeada;
-}
-
-// Elimina BOM, tildes (NFD) y espacios repetidos para comparar cursos sin sensibilidad a mayúsculas ni acentos.
-// Nota: la normalización NFD también convierte `ñ` en `n`.
-export function normalizarTextoComparacion(texto: string): string {
-  return texto
-    .replace(/^\uFEFF/, '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
-// Compacta guiones, guiones bajos y espacios para aceptar variantes como `clave_externa` o `Clave Externa`.
-export function normalizarEncabezado(texto: string): string {
-  return normalizarTextoComparacion(texto).replace(/[_\-\s]+/g, '');
 }
 
 // Mapeador sintético provisional hasta recibir el Excel/CSV real del colegio.

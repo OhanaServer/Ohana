@@ -90,7 +90,7 @@ La consulta proyecta únicamente el antecedente de hasta 20 registros recientes 
 
 Los eventos de análisis van a la salida estándar con solo `evento` y `resultado`. Se omiten identificadores, contexto, cuerpo, errores originales y borradores. El despliegue gestiona la conservación de estos eventos. La constancia de consentimiento se guarda por separado en PostgreSQL.
 
-Solo se aceptan códigos de ajuste previstos. El servidor redacta las observaciones, sugerencias y límites, y fija cuatro referencias para revisión profesional. El servidor devuelve cada borrador en estado `PENDIENTE_VALIDACION_HUMANA` con `requiereValidacionHumana: true` y `exportable: false`. No existe una ruta para aprobarlo o exportarlo. Una salida imprevista devuelve 502. Un fallo o espera superior a 1,5 segundos devuelve 503. El registro ABC, los videos y el reporte básico son independientes.
+Solo se aceptan códigos de ajuste previstos. El servidor redacta las observaciones, sugerencias y límites, y fija cuatro referencias para revisión profesional. El servidor devuelve cada borrador en estado `PENDIENTE_VALIDACION_HUMANA` con `requiereValidacionHumana: true` y `exportable: false`. El análisis general no se aprueba ni se exporta. La validación del DIAC corresponde a un flujo independiente del DECE. Una salida imprevista devuelve 502. Un fallo o espera superior a 1,5 segundos devuelve 503. El registro ABC, los videos y el reporte básico son independientes.
 
 Referencias para contrastar barreras de participación en la [LOEI, art. 47 de la edición consultada](https://educacion.gob.ec/wp-content/uploads/downloads/2024/01/Ley-organica-de-educacion-intercultural-LOEI-reformada.pdf#page=49), planificación individual en el [acuerdo sobre DIAC, arts. 12 y 13](https://educacion.gob.ec/wp-content/uploads/downloads/2022/10/Acuerdo-No-MINEDUC-ME-2016-00122-A_Codificado.pdf#page=6), ajustes del entorno en los [lineamientos de atención a NEE, arts. 7 a 9](https://educacion.gob.ec/wp-content/uploads/downloads/2023/11/MINEDUC-MINEDUC-2023-00084-A.pdf#page=6) y bienestar en el ámbito educativo en la [Ley Orgánica de Salud Mental, p. 8](https://educacion.gob.ec/wp-content/uploads/downloads/2024/07/LEY-ORGANICA-SALUD-MENTAL.pdf#page=8). Verificar vigencia, pertinencia institucional y revisión jurídica antes de cualquier uso real.
 
@@ -133,9 +133,71 @@ Para publicar una ampliación compatible, modifica los DTO y la definición en `
 
 El job `api` de `CI Ohana` ejecuta las pruebas con PostgreSQL 16 y una cuenta `ohana_app` sin privilegios de propietario ni BYPASSRLS. Para comprobar la compatibilidad, recupera el JSON de la base del PR cuando ya existe. `OPENAPI_BASE` permite repetir esa comparación localmente con la ruta a una copia previa. Se admiten operaciones nuevas y cambios de ejemplos. Las firmas de las operaciones ya publicadas quedan protegidas, incluidos parámetros, cuerpos, seguridad y respuestas. Conserva v1 y publica los cambios incompatibles con una versión de ruta independiente.
 
+## [OH-40](https://arquitectura5.atlassian.net/browse/OH-40) · Voz, chat, DIAC y tres toques
+
+Las rutas de esta sección requieren JWT y usan `/api/v1/ninos/{id}`. El UUID v4 de la ruta es el `student_id` del directorio. El servidor toma la institución y el rol de la sesión. Consulta los [contratos para integrar las pantallas](contracts/aula-diac.md) y [OpenAPI v1](contracts/openapi.v1.json).
+
+| Método y sufijo | Entrada de ejemplo | Resultado (200 salvo indicación) |
+| --- | --- | --- |
+| `POST /voz` | Bytes `audio/pcm` del dictado «ruido llanto pausa» | Selección ABC para revisar. No crea un episodio |
+| `POST /voz?modo=libre` | Dictado del adulto en PCM, docente o DECE | Texto editable y `registrado: false` |
+| `POST /observaciones` | `{"texto":"Solicitó una pausa."}` | Observación con autor y fecha del servidor (201) |
+| `GET /observaciones` | `limite` y `desde` opcionales | `observaciones` del estudiante por fecha descendente |
+| `GET /expedientes` | Sin cuerpo, solo DECE | `expedientes` con identificadores del estudiante, sin notas |
+| `POST /chat` | `{"consulta":"¿Cómo anticipar un cambio?"}` | `student_id`, `respuesta` y `requiereValidacionHumana: true` |
+| `POST /diac` | `{"expedienteId":"00000000-0000-4000-8000-000000000009","grado":2}` | Borrador con campos editables, referencias, límites y estado pendiente |
+| `POST /diac/validar` | `expedienteId`, `grado`, `campos` revisados y `aprobado: true` | `VALIDADO_DECE`, versión incremental y `validadoEn` (201) |
+| `PUT /crisis/tres-toques` | `{"antecedente":"RUIDO","conducta":"LLANTO","consecuencia":"PAUSA","efectividad":"NO"}` | `episodio` con `id`, `tecnica`, `video`, `cerradoEn` y valoración, más el `aviso` |
+
+**Acceso al aula.** El docente requiere asignación al curso e `INTERVENCION` vigente. El DECE necesita `HISTORIAL` vigente para ese perfil. Ambos pueden dictar en modo libre y registrar o consultar observaciones. Solo el docente tiene acceso al dictado ABC y al chat. La familia puede retirar los permisos en `POST /consentimientos`. Se revalidan al entregar el dictado o el chat y en cada operación de lectura o escritura.
+
+**Chat.** Reconoce llanto, frustración, bloqueo, ruido, cambios, esperas y pausas. Si la intención es desconocida pide precisar la consulta. Solo una solicitud explícita de pauta puede usar las pautas autorizadas por curso y materia. No guarda conversaciones, no accede a notas clínicas y no remite la consulta a Gemini. Al cambiar de perfil, cancelar lo pendiente y descartar las respuestas cuyo `student_id` difiera del activo.
+
+**Dictado opcional del adulto.** En modo ABC, enviar una frase con una opción de cada grupo en orden. Con `?modo=libre`, dictar sin la gramática de crisis. Usar PCM mono firmado de 16 bits little-endian a 16 kHz, sin cabecera WAV, compresión, JSON, base64 ni multipart. El máximo son ocho segundos (256000 bytes). El plazo de lectura y reconocimiento es de diez segundos. El servidor procesa hasta dos dictados simultáneos por instancia y devuelve 503 si está ocupado o falta el motor.
+
+| Antes | Conducta | Después |
+| --- | --- | --- |
+| ruido, cambio, espera, otro | llanto, se cubre los oídos, se aleja, otra | pausa, menos ruido, acompañamiento, otra |
+
+Ejemplo de respuesta a `POST /voz`
+
+```json
+{
+  "student_id": "00000000-0000-4000-8000-000000000001",
+  "abc": { "antecedente": "RUIDO", "conducta": "LLANTO", "consecuencia": "PAUSA" },
+  "requiereValidacionHumana": true,
+  "registrado": false
+}
+```
+
+El proceso local lee el audio por entrada estándar. Devuelve códigos ABC o una transcripción editable según el modo. Los trozos y el búfer se sobrescriben con ceros y una cancelación o un vencimiento detienen el proceso nativo. El endpoint de voz no escribe grabaciones, transcripciones ni mensajes de audio en archivos, PostgreSQL, logs, colas o MinIO. Antes de un despliegue, verificar que proxies, trazas, volcados y configuración del sistema operativo tampoco conserven cuerpos. La prueba cubre el proceso de aplicación y sus adaptadores.
+
+**Continuidad y cierre.** Mantener disponible `GET /api/v1/catalogo` y sus videos locales incluso sin sesión, audio o IA. Ante cancelación, desconexión, 422 o 503, pasar a la selección visual. Generar una clave UUID v4 por intento y conservarla durante los reenvíos. El PUT requiere, por ejemplo, `Idempotency-Key: 00000000-0000-4000-8000-000000000004`. Registrar y cerrar comparte una transacción con bloqueo de perfil. Si ya se abrió con `POST /api/v1/crisis` usando esa clave, se cierra el mismo episodio. El mismo autor, perfil, clave y contenido recuperan el cierre original. Si cambia la observación o la valoración se recibe 409. Omitir `efectividad` equivale a `null` y cierra sin puntuar. Consultar el orden actualizado en `GET /api/v1/ninos/{id}/catalogo`.
+
+**DECE/Inclusión.** El DIAC comprueba la existencia del expediente asociado al estudiante sin leer sus notas. Requiere `HISTORIAL` y el permiso específico del motor de OH-35. Se conserva el umbral de tres coincidencias y mayoría estricta en los últimos 20 antecedentes. Solo sale una categoría. Solo un fallo o timeout del proveedor externo admite respaldo con permiso independiente `ANALISIS_LOCAL` y se indica con `respaldoLocal: true`. Un resultado no permitido se rechaza. Los grados 1, 2 y 3 ofrecen propuestas diferenciadas de acceso, metodología y objetivos individuales. Editar en el cliente `campos.objetivo`, `estrategia`, `evaluacion` y `apoyo`. El servidor devuelve `editable: true`, `aprobado: false`, `requiereValidacionHumana: true` y `exportable: false`. Ese borrador no se guarda al generarlo. La aprobación requiere una acción humana separada en `POST /diac/validar`.
+
+**Migración 008.** Después de compilar, ejecutar `npm run migrate` con la cuenta de migraciones y `OHANA_APP_ROLE` antes de iniciar la API. `008_aula_diac.sql` agrega `observaciones_aula` y `diac_validaciones` con RLS y versiones por expediente. Emplear datos sintéticos en pruebas. Antes de usar datos reales, revisar el alcance de los permisos y avisos, la conservación de textos y el acceso institucional.
+
+Los errores contienen únicamente `code`, `message` y `traceId`. Un cuerpo o UUID inválido devuelve 400, una sesión inválida 401 y la falta de vínculo o permiso 403, incluso para un perfil inexistente. El 404 del DIAC solo se emite dentro de un perfil autorizado si no se encuentra ese expediente. El 413 indica exceso de tamaño, el 422 indica dictado incompleto o contexto insuficiente, el 502 indica una salida no permitida y el 503 indica indisponibilidad.
+
+### Comprobar el reconocedor sin micrófono
+
+El procesamiento de voz necesita una [biblioteca Vosk](https://github.com/alphacep/vosk-api/releases/tag/v0.3.45) local de la arquitectura de Node y el [modelo de español pequeño](https://alphacephei.com/vosk/models) con gramática configurable. La API no los descarga al ejecutarse. Instalar las dependencias de npm antes de preparar los binarios. Mantener los archivos del motor fuera del índice. En Windows se probó la siguiente disposición dentro de `backend/`, con ambos paquetes ya descomprimidos.
+
+```powershell
+$env:VOSK_LIBRARY = (Resolve-Path 'node_modules/.ohana-voz/vosk-win64-0.3.45/libvosk.dll').Path
+$env:VOSK_MODEL = (Resolve-Path 'node_modules/.ohana-voz/vosk-model-small-es-0.42').Path
+npm run lint
+npm run build
+npm run test:contract
+npm test
+```
+
+En otros entornos definir ambas variables con rutas absolutas a la biblioteca y al directorio del modelo. Con ambas variables la prueba HTTP G1 usa meSpeak y Vosk para sintetizar y reconocer en memoria. Sin ellas se sustituye el puerto de reconocimiento con datos ficticios para CI. La API sin motor devuelve 503 en voz. Los ensayos de timeout y desconexión usan un adaptador que ignora la cancelación. El proveedor Gemini se simula con un servidor HTTP local.
+
 ## Contrato de integración
 
-Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, sin campos extra. En las rutas protegidas usa `Authorization: Bearer <token>`. Los identificadores son UUID v4. Las respuestas de error tienen exclusivamente `code`, `message` y `traceId`.
+Todas las rutas parten de `/api/v1`. Envía JSON con las propiedades indicadas, sin campos extra, salvo el PCM binario de voz. En las rutas protegidas usa `Authorization: Bearer <token>`. Los identificadores son UUID v4. Las respuestas de error tienen exclusivamente `code`, `message` y `traceId`.
 
 | Operación | Acceso y resultado |
 | --- | --- |
@@ -209,7 +271,7 @@ Repetir el mismo cierre devuelve el resultado original. Cambiarlo, incluso despu
 
 ## [OH-43](https://arquitectura5.atlassian.net/browse/OH-43) · Resguardo documental en MinIO e importación escolar
 
-Las migraciones `008_documentos_privados.sql` y `009_importaciones_escolares.sql` incorporan `private_documents`, `student_imports` e `imported_students_map` con `FORCE RLS` por institución y permiten `students.familia_id` nulo para estudiantes importados antes de vincular su representante (RLS falla cerrado para `FAMILIA`, `REPRESENTANTE`, `PSICOLOGO` y `consentimientos_lopdp`).
+Las migraciones `009_documentos_privados.sql` y `010_importaciones_escolares.sql` incorporan `private_documents`, `student_imports` e `imported_students_map` con `FORCE RLS` por institución y permiten `students.familia_id` nulo para estudiantes importados antes de vincular su representante (RLS falla cerrado para `FAMILIA`, `REPRESENTANTE`, `PSICOLOGO` y `consentimientos_lopdp`).
 
 - **Documentos privados (`POST /documentos`, `GET /documentos`, `GET /documentos/{id}/contenido`):** `DECE_INCLUSION` gestiona documentos de su institución; `PSICOLOGO` solo accede (listado, carga y descarga) a documentos vinculados a un estudiante con consentimiento `HISTORIAL` vigente (`app_psychologist_consent`), sin acceso a documentos con `studentId: null` ni con solo `INTERVENCION`. Se almacenan en MinIO usando credenciales dedicadas (`MINIO_ACCESS_KEY`/`MINIO_SECRET_KEY`, sin fallback a `MINIO_ROOT_*`), con claves opacas `inst/<institution_id>/<uuid>`, sin URLs públicas ni nombres originales en PostgreSQL. Solo se aceptan PDF, CSV y XLSX (máx. 5 MiB; lectura acotada en streaming y validación anti zip-bomb del directorio central + `zlib` antes de `exceljs`); se rechazan audio de crisis y grabaciones de menores. La descarga se proxifica con `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` y `Content-Disposition: attachment`. Otras instituciones reciben `404` sin exponer contenido ni URL.
 - **Importación escolar (`POST /importaciones/estudiantes/vista-previa`, `POST /importaciones/estudiantes/confirmar`):** exclusiva para `DECE_INCLUSION`. Soporta CSV y XLSX (vía `exceljs` en memoria) con la interfaz `MapeadorColumnas` desacoplada en `src/services/importacion-parser.ts` para ajustar únicamente el mapeo cuando se reciba la plantilla real del colegio. La vista previa informa errores por fila sin escribir datos y valida familias en lote (`app_valid_family_ids`); la confirmación es atómica e idempotente por institución con cabecera `Idempotency-Key` (colisiones concurrentes `23505` responden `409`).
