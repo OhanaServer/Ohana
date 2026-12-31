@@ -18,21 +18,26 @@ export type Perfil = Json<'consultarPerfil', 200>
 export type Historial = Json<'historial', 200>
 export type NuevaCrisis = Cuerpo<'registrarCrisis'>
 export type CrisisRegistrada = Json<'registrarCrisis', 201>
-export type Efectividad = Cuerpo<'valorar'>['efectividad']
+export type Efectividad = NonNullable<Cuerpo<'cerrarCrisis'>['efectividad']>
 export type Catalogo = Json<'catalogo', 200>
 export type Recurso = Catalogo['recursos'][number]
 export type EstudiantesAsignados = Json<'listarEstudiantesAsignados', 200>
-export type Valoracion = Json<'valorar', 200>
+export type Cierre = Json<'cerrarCrisis', 200>
 /** Paginación del historial: el contrato acepta limite (1–100) y desde (posición inicial). */
 export type PaginaHistorial = { limite?: number; desde?: number }
 export type PautasDeAula = Json<'pautasDeAula', 200>
+export type RespuestaChat = Json<'consultarChatPedagogico', 200>
+export type Dictado = Json<'procesarVozDocente', 200>
+export type SeleccionAbc = Extract<Dictado, { abc: unknown }>['abc']
+export type Observaciones = Json<'listarObservacionesAula', 200>
+export type Observacion = Json<'registrarObservacionAula', 201>
 
 /** Estados que puede mostrar la vista. Nunca incluyen el mensaje del servidor ni datos del niño. */
 export type TipoError =
     | 'sin-sesion' // 401
     | 'sin-permiso' // 403
     | 'no-encontrado' // 404
-    | 'datos-invalidos' // 400, 413
+    | 'datos-invalidos' // 400, 413, 422
     | 'conflicto' // 409
     | 'sin-conexion' // fallo de red
     | 'servidor' // 5xx o respuesta inesperada
@@ -40,6 +45,8 @@ export type TipoError =
 export class ErrorApi extends Error {
     readonly tipo: TipoError
     readonly traceId?: string
+    /** Un intento anterior de la misma escritura quedó sin respuesta: el servidor pudo haberla guardado. */
+    intentoPrevioIncierto = false
     constructor(tipo: TipoError, traceId?: string) {
         super(MENSAJES[tipo])
         this.name = 'ErrorApi'
@@ -62,7 +69,7 @@ function tipoPorEstado(estado: number): TipoError {
     if (estado === 401) return 'sin-sesion'
     if (estado === 403) return 'sin-permiso'
     if (estado === 404) return 'no-encontrado'
-    if (estado === 400 || estado === 413) return 'datos-invalidos'
+    if (estado === 400 || estado === 413 || estado === 422) return 'datos-invalidos'
     if (estado === 409) return 'conflicto'
     return 'servidor'
 }
@@ -96,6 +103,8 @@ type Peticion = {
     metodo: 'GET' | 'POST' | 'PUT'
     ruta: string
     cuerpo?: unknown
+    /** Dictado en PCM. Se envía tal cual, sin JSON. */
+    audio?: ArrayBuffer
     cabeceras?: Record<string, string>
     senal?: AbortSignal
     /** Token fijo para esta petición. Si no se da, se lee la sesión actual. */
@@ -119,7 +128,7 @@ function esperarReintento(ms: number, finSesion?: AbortSignal): Promise<void> {
 }
 
 export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesionTerminada, fetch: f = fetch }: OpcionesCliente) {
-    async function pedir<T>({ metodo, ruta, cuerpo, cabeceras, senal, token: fijo }: Peticion): Promise<T> {
+    async function pedir<T>({ metodo, ruta, cuerpo, audio, cabeceras, senal, token: fijo }: Peticion): Promise<T> {
         if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
         const token = fijo === undefined ? obtenerToken() : fijo
         const limite = AbortSignal.timeout(LIMITE_MS)
@@ -137,10 +146,11 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
                 headers: {
                     Accept: 'application/json',
                     ...(cuerpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+                    ...(audio ? { 'Content-Type': 'audio/pcm' } : {}),
                     ...(token ? { Authorization: `Bearer ${token}` } : {}),
                     ...cabeceras,
                 },
-                body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+                body: audio ?? (cuerpo === undefined ? undefined : JSON.stringify(cuerpo)),
             })
         } catch (e) {
             if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
@@ -161,6 +171,18 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
     }
 
     const id = (valor: string) => encodeURIComponent(valor)
+
+    /** Una respuesta de otro estudiante no llega a la vista. */
+    function soloDe<T extends { student_id: string }>(perfilId: string, r: T): T {
+        if (r.student_id !== perfilId) throw new ErrorApi('servidor')
+        return r
+    }
+
+    /** Lo mismo para las observaciones, que identifican al estudiante con ninoId. */
+    function observacionesDe(perfilId: string, lista: Observacion[]): Observacion[] {
+        if (lista.some((o) => o.ninoId !== perfilId)) throw new ErrorApi('servidor')
+        return lista
+    }
 
     /**
      * Lecturas con "la última gana": cada consulta nueva cancela la anterior del mismo canal
@@ -202,6 +224,32 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
     pautasDeAula: (perfilId: string, senal?: AbortSignal) =>
       pedir<PautasDeAula>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/pautas`, senal }),
 
+    /** Sugerencia de aula. El servidor no guarda la conversación. */
+    chat: async (perfilId: string, consulta: string, senal?: AbortSignal) =>
+      soloDe(perfilId, await pedir<RespuestaChat>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/chat`, cuerpo: { consulta }, senal })),
+
+    /** Pasa a texto un dictado de hasta 8 s. El texto vuelve editable y no queda registrado. */
+    dictar: async (perfilId: string, audio: ArrayBuffer, senal?: AbortSignal) => {
+      const r = soloDe(perfilId, await pedir<Dictado>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/voz?modo=libre`, audio, senal }))
+      if (!('texto' in r)) throw new ErrorApi('servidor')
+      return r.texto
+    },
+
+    /** Convierte una frase como «ruido llanto pausa» en las tres respuestas. No registra nada. */
+    dictarAbc: async (perfilId: string, audio: ArrayBuffer, senal?: AbortSignal) => {
+      const r = soloDe(perfilId, await pedir<Dictado>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/voz`, audio, senal }))
+      if (!('abc' in r)) throw new ErrorApi('servidor')
+      return r.abc
+    },
+
+    /** Las 25 más recientes primero. */
+    observaciones: async (perfilId: string, senal?: AbortSignal) =>
+      observacionesDe(perfilId, (await pedir<Observaciones>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/observaciones`, senal })).observaciones),
+
+    /** Sin reintento automático: esta ruta no tiene clave de idempotencia y repetir podría duplicar. */
+    registrarObservacion: async (perfilId: string, texto: string) =>
+      observacionesDe(perfilId, [await pedir<Observacion>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/observaciones`, cuerpo: { texto } })])[0],
+
     listarPerfiles: (senal?: AbortSignal) => pedir<Perfiles>({ metodo: 'GET', ruta: '/ninos', senal }),
 
         consultarPerfil: (perfilId: string, senal?: AbortSignal) =>
@@ -227,6 +275,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
             const token = obtenerToken()
             if (!token) throw new ErrorApi('sin-sesion')
             for (let n = 1; ; n++) {
+                // Solo se repite tras un fallo de red o 5xx, así que desde el segundo intento el anterior es incierto.
                 if (n > 1 && obtenerToken() !== token) throw new ErrorApi('sin-sesion')
                 try {
                     const r = await pedir<CrisisRegistrada>({
@@ -239,16 +288,21 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
                     return r
                 } catch (e) {
                     const reintentable = e instanceof ErrorApi && (e.tipo === 'sin-conexion' || e.tipo === 'servidor')
+                    if (e instanceof ErrorApi) e.intentoPrevioIncierto = n > 1
                     if (!reintentable || n >= intentos) throw e
                     await esperarReintento(400 * 2 ** (n - 1), finSesion)
                 }
             }
         },
 
-        valorar: (perfilId: string, episodioId: string, efectividad: Efectividad) =>
-            pedir<Valoracion>({
+        /**
+         * Cierra el episodio una sola vez, con valoración o sin ella (null).
+         * Repetir el mismo cierre no lo duplica; cambiarlo devuelve un conflicto.
+         */
+        cerrar: (perfilId: string, episodioId: string, efectividad: Efectividad | null) =>
+            pedir<Cierre>({
                 metodo: 'PUT',
-                ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/valoracion`,
+                ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/cierre`,
                 cuerpo: { efectividad },
             }),
     }

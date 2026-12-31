@@ -132,11 +132,11 @@ export function App() {
   }
 
   function docente(pagina: 'lista' | 'ficha') {
-    if (!sesion) return pedirSesion({ elegido: 'DOCENTE' })
+    if (!activa || !sesion) return pedirSesion({ elegido: 'DOCENTE' })
     if (sesion.rol !== 'DOCENTE') return espacio('DOCENTE')
     return pagina === 'lista'
       ? <MisEstudiantes sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
-      : <FichaPautas sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+      : <FichaPautas sesion={sesion} cliente={activa.cliente} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
   function inclusion(pagina: 'directorio' | 'informe') {
@@ -192,7 +192,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Portada onElegir={elegir} />} />
         <Route path="/entrada" element={<Entrada />} />
-        <Route path="/crisis" element={<Crisis cliente={activa?.cliente ?? clientePublico} docente={sesion?.rol === 'DOCENTE'} />} />
+        <Route path="/crisis" element={<Crisis cliente={activa?.cliente ?? clientePublico} docente={sesion?.rol === 'DOCENTE'} vencida={vencida} />} />
         <Route path="/recursos" element={<Recursos />} />
         <Route path="/historial" element={sesion ? <Historial salir={botonSalir} /> : pedirSesion({ destino: '/historial' })} />
         <Route path="/login" element={sesion ? <Navigate to={viaje.destino === '/historial' || viaje.destino === '/consentimiento' ? viaje.destino : RUTAS[sesion.rol]} replace state={{ elegido: viaje.elegido } satisfies Viaje} /> : <Login vencida={vencida} onEntrar={entrar} />} />

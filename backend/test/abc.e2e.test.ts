@@ -286,6 +286,28 @@ void test('OpenAPI v1 expone rutas, cuerpo ABC cerrado y seguridad del historial
   assert.deepEqual(schema.required, ['perfilId', 'antecedente', 'conducta', 'consecuencia']);
 });
 
+void test('OH-35 | psicología requiere dos permisos vigentes y el retiro base impide reutilizarlos', async () => {
+  const id = nuevo.parse(await api('/ninos', 201, familia, perfil(5))).perfil.id;
+  const autorizar = ruta(id) + '/consentimiento-analisis';
+  const analizar = (estado: number) => api(ruta(id) + '/analisis', estado, psicologo, { ambito: 'GENERAL' });
+  const datos = { destinatarioId: psicologo.id, version: '1.0.0', decision: 'ACEPTAR' };
+  const delegar = () => api('/consentimientos', 201, familia, permiso(psicologo, 'HISTORIAL', 'ACEPTAR', id));
+  for (let i = 0; i < 3; i++) await api('/crisis', 201, familia, abc(id));
+  await delegar();
+  await analizar(403);
+  await api(autorizar, 403, psicologo, datos);
+  await api(autorizar, 409, familia, { ...datos, version: '0' });
+  await api(autorizar, 201, familia, datos);
+  await analizar(200);
+  await api('/consentimientos', 201, familia, permiso(familia, 'REGISTRO_ABC', 'RETIRAR', id));
+  await analizar(403);
+  await api('/consentimientos', 201, familia, permiso(familia, 'REGISTRO_ABC', 'ACEPTAR', id));
+  await delegar();
+  await analizar(403);
+  await api(autorizar, 201, familia, datos);
+  await analizar(200);
+});
+
 void test('OH-13 G1–G3 | dos técnicas valoradas sobreviven al reinicio y el otro perfil conserva el orden base', async () => {
   const id = nuevo.parse(await api('/ninos', 201, familia, perfil(5))).perfil.id;
   const otro = nuevo.parse(await api('/ninos', 201, familia, perfil(5))).perfil.id;

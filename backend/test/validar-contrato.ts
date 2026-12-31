@@ -83,7 +83,9 @@ function ejemplos(op: Operacion) {
   for (const cuerpo of cuerpos) {
     const json = cuerpo?.content?.['application/json'];
     if (!json) continue;
-    assert.equal(json.schema.additionalProperties, false, op.operationId);
+    // Una respuesta con variantes (ABC o dictado) debe cerrar cada objeto por separado.
+    const variantes = json.schema.oneOf === undefined ? [json.schema] : z.array(esquema).min(2).parse(json.schema.oneOf);
+    for (const variante of variantes) assert.equal(variante.additionalProperties, false, op.operationId);
     validar(json.schema, json.example, op.operationId);
   }
 }
@@ -112,6 +114,7 @@ export async function comprobarDocumento(app: INestApplication) {
 }
 
 type Peticion = {
+  pcm?: Buffer<ArrayBuffer>;
   token?: string; body?: unknown; raw?: string; path?: Record<string, string>;
   query?: Record<string, string>; headers?: Record<string, string>;
 };
@@ -128,14 +131,21 @@ export class ClienteContrato {
       (_texto, clave: string) => encodeURIComponent(datos.path?.[clave] ?? '')));
     url.search = new URLSearchParams(datos.query).toString();
     if (datos.token) headers.set('Authorization', 'Bearer ' + datos.token);
-    const body = datos.raw ?? JSON.stringify(datos.body);
-    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    const body = datos.pcm ?? datos.raw ?? JSON.stringify(datos.body);
+    if (body !== undefined) headers.set('Content-Type', datos.pcm ? 'audio/pcm' : 'application/json');
     if (estado < 400) {
+      for (const nombre of Object.keys(datos.query ?? {})) {
+        assert.ok(op.parameters.some(p => p.in === 'query' && p.name === nombre),
+          'Parámetro de consulta sin documentar: ' + op.operationId + ' ' + nombre);
+      }
       for (const p of op.parameters) {
         const valor = p.in === 'header' ? headers.get(p.name) : datos[p.in]?.[p.name];
         if (valor != null || p.required) validar(p.schema, valor, p.name);
       }
-      if (op.requestBody) validar(op.requestBody.content['application/json']!.schema, datos.body, op.operationId);
+      if (datos.pcm) {
+        assert.deepEqual(op.requestBody?.content['audio/pcm']?.schema, { type: 'string', format: 'binary' });
+        assert.ok(datos.pcm.length > 0 && datos.pcm.length <= 256000 && datos.pcm.length % 2 === 0);
+      } else if (op.requestBody) validar(op.requestBody.content['application/json']!.schema, datos.body, op.operationId);
     }
     const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(15000) });
     assert.equal(res.status, estado, op.operationId);
@@ -152,6 +162,12 @@ export class ClienteContrato {
       const bytes = await res.arrayBuffer();
       assert.ok(bytes.byteLength > 0);
       return bytes.byteLength;
+    }
+    if (tipo === 'application/pdf' || tipo === 'text/csv'
+      || tipo === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+      const bytes = await res.arrayBuffer();
+      assert.ok(bytes.byteLength > 0);
+      return Buffer.from(bytes);
     }
     const dato: unknown = await res.json();
     validar(doc.content[tipo].schema, dato, op.operationId + ' ' + estado);

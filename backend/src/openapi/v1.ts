@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { errores, type EstadoError } from '../controllers/errores';
 import * as dto from '../dtos/requests';
-import { rolesInstitucionales, rolesV1, tramos, valoraciones } from '../entities/domain';
-import { aviso } from '../services/perfiles.service';
+import { rolesInstitucionales, rolesV1, tiposDocumentoPermitidos, tramos, valoraciones } from '../entities/domain';
+import { aviso, avisoAnalisis, avisoAnalisisExterno } from '../services/perfiles.service';
 import * as ej from './ejemplos';
 
 const fecha = z.iso.datetime();
@@ -33,6 +33,80 @@ const episodio = dto.seleccion.extend({
 const historial = z.strictObject({
   episodios: z.array(episodio), limite: z.int().min(1).max(100), desde: z.int().nonnegative(), aviso: avisos,
 });
+
+const avisoLocal = z.strictObject({
+  version: z.string(), finalidad: z.literal('ANALISIS_LOCAL'), alcance: z.string(), acceso: z.string(), retiro: z.string(),
+});
+const constanciaLocal = dto.permisoAnalisis.extend({
+  perfilId: dto.uuid, autorizanteId: dto.uuid, finalidad: avisoLocal.shape.finalidad, momento: fecha,
+});
+const avisoExterno = z.strictObject({
+  version: z.string(), finalidad: z.literal('ANALISIS_EXTERNO_IA'), alcance: z.string(), acceso: z.string(), retiro: z.string(),
+});
+const constanciaExterna = dto.permisoAnalisis.extend({
+  perfilId: dto.uuid, autorizanteId: dto.uuid, finalidad: avisoExterno.shape.finalidad, momento: fecha,
+});
+const cantidad = z.int().nonnegative();
+const reporte = z.strictObject({ total: cantidad, si: cantidad, parcial: cantidad, no: cantidad, sinValoracion: cantidad });
+const textos = z.array(z.string().min(1)).min(1);
+const borrador = z.strictObject({
+  estado: z.literal('PENDIENTE_VALIDACION_HUMANA'),
+  requiereValidacionHumana: z.literal(true), exportable: z.literal(false),
+  observaciones: textos, sugerencias: textos, limites: textos,
+  referencias: z.array(z.strictObject({
+    tema: z.enum(['LOEI','DIAC','NEE','SALUD_MENTAL']), fuente: z.string(), url: z.url(), revision: z.string(),
+  })).length(4),
+});
+const documentoPrivado = z.strictObject({
+  id: dto.uuid,
+  studentId: dto.uuid.nullable(),
+  contentType: z.enum(tiposDocumentoPermitidos),
+  sizeBytes: z.int().positive().max(5 * 1024 * 1024),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  createdAt: fecha,
+});
+const errorFila = z.strictObject({
+  fila: z.int().positive(),
+  campo: z.string().min(1),
+  codigo: z.string().min(1),
+  mensaje: z.string().min(1),
+});
+const vistaPreviaImportacion = z.strictObject({
+  totalFilas: cantidad,
+  validas: cantidad,
+  invalidas: cantidad,
+  duplicadasEnArchivo: cantidad,
+  yaRegistradas: cantidad,
+  errores: z.array(errorFila),
+});
+const resultadoImportacion = z.strictObject({
+  importId: dto.uuid,
+  reintento: z.boolean(),
+  aceptados: cantidad,
+  yaRegistrados: cantidad,
+});
+const resultadoDiac = borrador.extend({
+  expedienteId: dto.uuid,
+  grado: dto.diac.shape.grado, editable: z.literal(true), aprobado: z.literal(false), respaldoLocal: z.boolean(),
+  campos: dto.validacionDiac.shape.campos,
+});
+const validado = dto.validacionDiac.omit({ aprobado: true }).extend({
+  estado: z.literal('VALIDADO_DECE'), version: z.int().positive(), validadoEn: fecha,
+});
+const observacion = dto.observacion.extend({ id: dto.uuid, ninoId: dto.uuid, autorId: dto.uuid, fecha });
+const resultadoVoz = z.xor([
+  z.strictObject({
+    student_id: dto.uuid, abc: dto.seleccion.omit({ perfilId: true }),
+    requiereValidacionHumana: z.literal(true), registrado: z.literal(false),
+  }).meta({ description: 'Sin parámetro de modo. Selección ABC para revisar.', examples: [ej.voz] }),
+  z.strictObject({
+    student_id: dto.uuid, texto: dto.textoAula, editable: z.literal(true), registrado: z.literal(false),
+  }).meta({ description: 'Solo con modo=libre. Revisar el texto antes de guardarlo.', examples: [ej.vozLibre] }),
+]);
+const cuerpoVoz = {
+  description: 'Dictado del adulto. PCM firmado de 16 bits little-endian, mono, 16000 Hz, de 2 a 256000 bytes pares (8 s), sin contenedor ni base64. Ejemplo ABC «ruido llanto pausa».',
+  content: { 'audio/pcm': { schema: { type: 'string', format: 'binary' } } },
+};
 
 function schema(tipo: z.ZodType) {
   const json = z.toJSONSchema(tipo, { io: 'input' });
@@ -65,7 +139,7 @@ function erroresDe(...estados: EstadoError[]) {
 }
 
 type Opciones = {
-  publico?: boolean; body?: ReturnType<typeof json>; status?: number;
+  publico?: boolean; body?: ReturnType<typeof json> | typeof cuerpoVoz; status?: number;
   parametros?: ReturnType<typeof parametro>[]; errores?: EstadoError[];
 };
 
@@ -103,6 +177,74 @@ export const documento = {
     responses: fallos,
   },
   paths: {
+    '/ninos/{id}/voz': { post: operacion('procesarVozDocente',
+      'ABC por defecto para DOCENTE con INTERVENCION. Con modo=libre admite también DECE_INCLUSION con HISTORIAL. Audio en RAM y texto sin guardar.',
+      json(resultadoVoz, ej.voz), {
+        parametros: [id, parametro('modo', 'query', dto.consultaVoz.shape.modo.unwrap(), 'libre')],
+        body: cuerpoVoz, errores: [422, 503],
+      }) },
+    '/ninos/{id}/observaciones': {
+      post: operacion('registrarObservacionAula',
+        'Guardar texto revisado. DOCENTE asignado con INTERVENCION o DECE_INCLUSION con HISTORIAL. Autor, institución y fecha se determinan en el servidor.',
+        json(observacion, ej.observacion), {
+          parametros: [id], body: json(dto.observacion, { texto: ej.observacion.texto }), status: 201,
+        }),
+      get: operacion('listarObservacionesAula',
+        'DOCENTE asignado con INTERVENCION o DECE_INCLUSION con HISTORIAL. Más recientes primero. Por defecto limite=25 y desde=0.',
+        json(z.strictObject({ observaciones: z.array(observacion) }), { observaciones: [ej.observacion] }),
+        { parametros: [id, parametro('limite', 'query', dto.pagina.shape.limite.unwrap(), '25'),
+          parametro('desde', 'query', dto.pagina.shape.desde.unwrap(), '0')] }),
+    },
+    '/ninos/{id}/expedientes': { get: operacion('listarExpedientes',
+      'DECE_INCLUSION con HISTORIAL. Identificadores para el DIAC del estudiante, sin notas clínicas. Una lista vacía indica que aún no hay expediente.',
+      json(z.strictObject({ expedientes: z.array(z.strictObject({ expedienteId: dto.uuid })) }),
+        { expedientes: [{ expedienteId: ej.expedienteId }] }), { parametros: [id] }) },
+    '/ninos/{id}/chat': { post: operacion('consultarChatPedagogico',
+      'DOCENTE con INTERVENCION. Apoyo local para llanto, frustración, bloqueo, ruido, transiciones, turnos o pausas. Ante una intención desconocida pide aclaración. Sin memoria entre solicitudes.',
+      json(z.strictObject({ student_id: dto.uuid, respuesta: z.string().min(1), requiereValidacionHumana: z.literal(true) }),
+        { student_id: ej.perfilId, respuesta: ej.borrador.sugerencias[0], requiereValidacionHumana: true }),
+      { parametros: [id], body: json(dto.chat, { consulta: '¿Qué puedo probar si hay ruido?' }), errores: [502, 503] }) },
+    '/ninos/{id}/diac': { post: operacion('prepararDiac',
+      'DECE_INCLUSION con HISTORIAL y permiso del motor. Usa expedienteId de GET /ninos/{id}/expedientes y verifica mayoría ABC. Solo ante fallo externo hay respaldo con ANALISIS_LOCAL vigente. Editar antes de validar.',
+      json(resultadoDiac, ej.diac), { parametros: [id], body: json(dto.diac, { expedienteId: ej.expedienteId, grado: 2 }),
+        errores: [404, 422, 502, 503] }) },
+    '/ninos/{id}/diac/validar': { post: operacion('validarDiac',
+      'Solo DECE_INCLUSION con HISTORIAL y permiso de análisis vigente. Confirmación humana explícita. Cada envío crea una versión nueva del expediente y conserva las anteriores.',
+      json(validado, ej.diacValidado),
+      { parametros: [id], body: json(dto.validacionDiac, ej.validacionDiac), status: 201, errores: [404] }) },
+    '/ninos/{id}/crisis/tres-toques': { put: operacion('cerrarTresToques',
+      'Registrar y cerrar una vez con INTERVENCION, sin voz ni IA. Reusar la clave del intento incluso tras POST /crisis. Cambios en ABC o cierre producen 409.',
+      json(z.strictObject({ episodio: episodio.extend({ cerradoEn: fecha }), aviso: avisos }),
+        { episodio: ej.sinValoracion, aviso }),
+      { parametros: [id, parametro('Idempotency-Key', 'header', dto.uuid, ej.claveReenvio, true)],
+        body: json(dto.tresToques, { ...ej.voz.abc, efectividad: null }), errores: [404, 409] }) },
+    '/ninos/{id}/consentimiento-analisis': {
+      get: operacion('consultarPermisoAnalisis', 'El titular consulta el aviso y las decisiones de análisis local.',
+        json(z.strictObject({ aviso: avisoLocal, decisiones: z.array(constanciaLocal) }),
+          { aviso: avisoAnalisis, decisiones: [ej.constanciaAnalisis] }), { parametros: [id] }),
+      post: operacion('decidirPermisoAnalisis', 'El titular autoriza, rechaza o retira el análisis local. Aceptar requiere HISTORIAL vigente.',
+        json(z.strictObject({ aviso: avisoLocal, constancia: constanciaLocal }),
+          { aviso: avisoAnalisis, constancia: ej.constanciaAnalisis }),
+        { parametros: [id], body: json(dto.permisoAnalisis, ej.decisionAnalisis), status: 201, errores: [409] }),
+    },
+    '/ninos/{id}/consentimiento-analisis-externo': {
+      get: operacion('consultarPermisoAnalisisExterno',
+        'El titular consulta el aviso y las decisiones opcionales de envío externo anonimizado.',
+        json(z.strictObject({ aviso: avisoExterno, decisiones: z.array(constanciaExterna) }),
+          { aviso: avisoAnalisisExterno, decisiones: [ej.constanciaAnalisisExterno] }), { parametros: [id] }),
+      post: operacion('decidirPermisoAnalisisExterno',
+        'El titular autoriza, rechaza o retira el envío externo anonimizado (ANALISIS_EXTERNO_IA). Aceptar requiere HISTORIAL vigente y es independiente de ANALISIS_LOCAL.',
+        json(z.strictObject({ aviso: avisoExterno, constancia: constanciaExterna }),
+          { aviso: avisoAnalisisExterno, constancia: ej.constanciaAnalisisExterno }),
+        { parametros: [id], body: json(dto.permisoAnalisis, ej.decisionAnalisisExterno), status: 201, errores: [409] }),
+    },
+    '/ninos/{id}/analisis': { post: operacion('prepararBorrador',
+      'Psicología o DECE con HISTORIAL y ANALISIS_LOCAL (motor local) o ANALISIS_EXTERNO_IA (IA_PROVIDER=gemini). Solo admite el ámbito del borrador. Sin texto libre ni adjuntos.',
+      json(borrador, ej.borrador),
+      { parametros: [id], body: json(dto.analisis, { ambito: 'AULA' }), errores: [422, 502, 503] }) },
+    '/ninos/{id}/reporte-basico': { get: operacion('reporteBasico',
+      'Conteos de episodios y valoraciones con permiso HISTORIAL, independientes del análisis.',
+      json(reporte, { total: 5, si: 2, parcial: 1, no: 1, sinValoracion: 1 }), { parametros: [id] }) },
     '/auth/registro': { post: operacion('registrar', 'Registrar adulto', json(adulto, ej.adulto), {
       publico: true, body: json(dto.registro, { ...ej.login, rol: 'FAMILIA' }), status: 201, errores: [409],
     }) },
@@ -181,6 +323,54 @@ export const documento = {
       json(catalogo, { recursos: [ej.horizonte, ej.recurso], aviso }), { parametros: [id] }) },
     '/catalogo': { get: operacion('catalogo', 'Técnicas de calma en orden base, sin registro',
       json(catalogo, { recursos: [ej.recurso, ej.horizonte], aviso }), { publico: true }) },
+    '/documentos': {
+      get: operacion('listarDocumentos',
+        'DECE_INCLUSION · Lista referencias mínimas de documentos privados de la institución sin exponer objectKey ni URL pública.',
+        json(z.strictObject({ documentos: z.array(documentoPrivado) }), { documentos: [ej.documentoPrivado] }),
+        { parametros: [parametro('studentId', 'query', dto.consultaDocumentos.shape.studentId.unwrap(), ej.perfilId)] }),
+      post: operacion('subirDocumento',
+        'DECE_INCLUSION · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible.',
+        json(z.strictObject({ documento: documentoPrivado }), { documento: ej.documentoPrivado }),
+        { body: json(dto.subirDocumento, ej.subirDocumento), status: 201, errores: [503] }),
+    },
+    '/documentos/{id}/contenido': {
+      get: {
+        operationId: 'descargarDocumento',
+        summary: 'DECE_INCLUSION · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404.',
+        security: [{ bearer: [] }],
+        parameters: [id],
+        responses: {
+          200: {
+            description: 'Contenido binario del documento privado',
+            content: {
+              'application/pdf': { schema: { type: 'string', format: 'binary' } },
+              'text/csv': { schema: { type: 'string', format: 'binary' } },
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
+                schema: { type: 'string', format: 'binary' },
+              },
+            },
+          },
+          ...erroresDe(400, 401, 403, 404, 500, 503),
+        },
+      },
+    },
+    '/importaciones/estudiantes/vista-previa': {
+      post: operacion('previsualizarImportacion',
+        'DECE_INCLUSION · Valida un lote CSV o XLSX usando mapeador desacoplado e informa errores por fila sin escribir datos.',
+        json(vistaPreviaImportacion, ej.vistaPreviaImportacion),
+        { body: json(dto.importacionEstudiantes, ej.importacionCsv) }),
+    },
+    '/importaciones/estudiantes/confirmar': {
+      post: operacion('confirmarImportacion',
+        'DECE_INCLUSION · Confirma de forma atómica e idempotente un lote CSV o XLSX válido en la institución. Reintentar con la misma Idempotency-Key y archivo no duplica registros.',
+        json(resultadoImportacion, ej.resultadoImportacion),
+        {
+          body: json(dto.importacionEstudiantes, ej.importacionCsv),
+          status: 201,
+          errores: [409, 422],
+          parametros: [parametro('Idempotency-Key', 'header', dto.claveImportacion, ej.claveReenvio, true)],
+        }),
+    },
     '/videos/{clave}': { get: {
       operationId: 'videoLocal', summary: 'Reproducir video local', security: [],
       parameters: [parametro('clave', 'path', z.string(), 'circulo.mp4', true),

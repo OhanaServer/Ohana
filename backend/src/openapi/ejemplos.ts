@@ -1,4 +1,5 @@
-import { aviso } from '../services/perfiles.service';
+import { aviso, avisoAnalisis, avisoAnalisisExterno } from '../services/perfiles.service';
+import { prepararBorrador, prepararDiac } from '../services/borrador';
 
 // Solo valores sintéticos y constantes. El documento se genera también sin base de datos.
 export const perfilId = '00000000-0000-4000-8000-000000000001';
@@ -19,6 +20,35 @@ export const permiso = {
   finalidad: 'HISTORIAL', ...decision,
 };
 export const constancia = { ...permiso, autorizanteId: adulto.id, momento: '2026-01-10T10:02:00.000Z' };
+export const decisionAnalisis = {
+  destinatarioId: permiso.destinatarioId, decision: 'ACEPTAR', version: avisoAnalisis.version,
+};
+export const constanciaAnalisis = {
+  ...constancia, ...decisionAnalisis, finalidad: avisoAnalisis.finalidad, momento: '2026-01-10T10:04:00.000Z',
+};
+export const decisionAnalisisExterno = {
+  destinatarioId: permiso.destinatarioId, decision: 'ACEPTAR', version: avisoAnalisisExterno.version,
+};
+export const constanciaAnalisisExterno = {
+  ...constancia, ...decisionAnalisisExterno, finalidad: avisoAnalisisExterno.finalidad, momento: '2026-01-10T10:04:30.000Z',
+};
+export const borrador = prepararBorrador('AMBIENTE', 'AULA', { ajuste: 'ESPACIO_TRANQUILO' });
+export const expedienteId = '00000000-0000-4000-8000-000000000009';
+export const diac = { ...prepararDiac(2, borrador, false), expedienteId };
+export const validacionDiac = { expedienteId, grado: 2, campos: diac.campos, aprobado: true };
+export const diacValidado = {
+  expedienteId, grado: 2, campos: diac.campos, estado: 'VALIDADO_DECE', version: 1,
+  validadoEn: '2026-01-10T10:30:00.000Z',
+};
+export const observacion = {
+  id: '00000000-0000-4000-8000-000000000010', ninoId: perfilId, autorId: docente.id,
+  texto: 'Pidió una pausa y luego retomó la actividad.', fecha: '2026-01-10T10:20:00.000Z',
+};
+export const vozLibre = { student_id: perfilId, texto: observacion.texto, editable: true, registrado: false };
+export const voz = {
+  student_id: perfilId, abc: { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' },
+  requiereValidacionHumana: true, registrado: false,
+};
 export const seleccion = { perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
 export const recurso = {
   tecnica: 'CIRCULO', video: '/api/v1/videos/circulo.mp4',
@@ -34,4 +64,41 @@ export const episodio = {
 };
 export const sinValoracion = {
   ...episodio, efectividad: null, valoradaEn: null, cerradoEn: '2026-01-10T10:08:00.000Z',
+};
+export const documentoId = '00000000-0000-4000-8000-000000000009';
+export const documentoPrivado = {
+  id: documentoId,
+  studentId: perfilId,
+  contentType: 'application/pdf',
+  sizeBytes: 12,
+  sha256: 'a'.repeat(64),
+  createdAt: '2026-01-10T11:00:00.000Z',
+};
+export const subirDocumento = {
+  studentId: perfilId,
+  contentType: 'application/pdf',
+  contenidoBase64: 'JVBERi0xLjQK',
+};
+export const importacionCsv = {
+  formato: 'CSV',
+  contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre\nEST-001,Sol,5,Inicial 2\n', 'utf8').toString('base64'),
+};
+export const vistaPreviaImportacion = {
+  totalFilas: 2,
+  validas: 1,
+  invalidas: 1,
+  duplicadasEnArchivo: 0,
+  yaRegistradas: 0,
+  errores: [{
+    fila: 3,
+    campo: 'cursoNombre',
+    codigo: 'CURSO_INVALIDO',
+    mensaje: 'El curso o grado no existe en la institución.',
+  }],
+};
+export const resultadoImportacion = {
+  importId: '00000000-0000-4000-8000-000000000010',
+  reintento: false,
+  aceptados: 1,
+  yaRegistrados: 0,
 };
