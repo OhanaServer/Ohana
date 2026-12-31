@@ -163,6 +163,12 @@ export class ClienteContrato {
       assert.ok(bytes.byteLength > 0);
       return bytes.byteLength;
     }
+    if (tipo === 'application/pdf' || tipo === 'text/csv'
+      || tipo === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+      const bytes = await res.arrayBuffer();
+      assert.ok(bytes.byteLength > 0);
+      return Buffer.from(bytes);
+    }
     const dato: unknown = await res.json();
     validar(doc.content[tipo].schema, dato, op.operationId + ' ' + estado);
     return dato;

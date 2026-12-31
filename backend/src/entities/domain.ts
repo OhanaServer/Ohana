@@ -18,11 +18,65 @@ export interface Adulto { id: string; rol: Rol }
 export interface ContextoAutenticado { readonly userId: string; readonly institutionId: string; readonly role: Rol }
 export interface Pauta { materia: string | null; pauta: string }
 export interface Cuenta extends Adulto { clave: string }
-export interface Perfil { id: string; familiaId: string; alias: string; edad: number }
+// familiaId es nulo en estudiantes importados antes de vincular una cuenta titular; RLS falla cerrado en ese caso.
+export interface Perfil { id: string; familiaId: string | null; alias: string; edad: number }
 export const tramos = ['INFANTIL', 'ADOLESCENTE'] as const;
 export interface Curso { id: string; nombre: string; age_segment: typeof tramos[number] }
 export interface Docente { id: string; nombre: string | null }
 export interface Estudiante { id: string; alias: string; cursoId: string; cursoNombre: string }
+// Lista blanca cerrada para OH-43: excluye audio de crisis y grabaciones de menores.
+export const tiposDocumentoPermitidos = [
+  'application/pdf',
+  'text/csv',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+] as const;
+export type TipoDocumento = typeof tiposDocumentoPermitidos[number];
+// Tope binario por documento (5 MiB) antes de codificar en base64; coincide con el CHECK de PostgreSQL.
+export const TAMANO_MAXIMO_DOCUMENTO = 5 * 1024 * 1024;
+// Proyección segura hacia la API: omite objectKey y nunca expone URLs públicas de MinIO.
+export interface DocumentoPrivado {
+  id: string;
+  studentId: string | null;
+  contentType: TipoDocumento;
+  sizeBytes: number;
+  sha256: string;
+  createdAt: Date;
+}
+// Uso interno entre repositorio y servicio de descarga proxificada.
+export interface DocumentoAlmacenado extends DocumentoPrivado {
+  objectKey: string;
+}
+export const tiposImportacion = ['CSV', 'XLSX'] as const;
+export type TipoImportacion = typeof tiposImportacion[number];
+// Representación normalizada e independiente de las columnas reales del colegio.
+export interface FilaEstudianteCanonica {
+  fila: number;
+  claveExterna: string;
+  alias: string;
+  edad: number;
+  cursoNombre: string;
+  familiaId: string | null;
+}
+export interface ErrorFilaImportacion {
+  fila: number;
+  campo: string;
+  codigo: string;
+  mensaje: string;
+}
+export interface VistaPreviaImportacion {
+  totalFilas: number;
+  validas: number;
+  invalidas: number;
+  duplicadasEnArchivo: number;
+  yaRegistradas: number;
+  errores: ErrorFilaImportacion[];
+}
+export interface ResultadoImportacion {
+  importId: string;
+  reintento: boolean;
+  aceptados: number;
+  yaRegistrados: number;
+}
 export interface Consentimiento {
   perfilId: string;
   autorizanteId: string;

@@ -46,7 +46,7 @@ function representa(adulto: Adulto) {
 }
 
 function titular(adulto: Adulto, perfil: Perfil) {
-  return representa(adulto) && adulto.id === perfil.familiaId;
+  return perfil.familiaId !== null && representa(adulto) && adulto.id === perfil.familiaId;
 }
 
 function admite(adulto: Adulto, uso: Uso) {
@@ -61,6 +61,7 @@ function registroVigente(c: Pick<Consentimiento, 'version' | 'decision'>) {
 
 // El repositorio devuelve la última decisión por destinatario y finalidad, de reciente a antigua.
 export function permite(adulto: Adulto, perfil: Perfil, uso: Uso, ultimas: Consentimiento[]) {
+  if (!perfil.familiaId) return false;
   const base = ultimas.findIndex(c => c.finalidad === 'REGISTRO_ABC' && c.destinatarioId === perfil.familiaId
     && c.autorizanteId === perfil.familiaId && c.perfilId === perfil.id);
   if (base < 0 || !registroVigente(ultimas[base]!)) return false;
@@ -77,7 +78,7 @@ export function permiteAnalisis(
   ultimas: Consentimiento[],
   finalidad: FinalidadAnalisis = 'ANALISIS_LOCAL',
 ) {
-  if (!admite(adulto, 'HISTORIAL') || !permite(adulto, perfil, 'HISTORIAL', ultimas)) return false;
+  if (!perfil.familiaId || !admite(adulto, 'HISTORIAL') || !permite(adulto, perfil, 'HISTORIAL', ultimas)) return false;
   // La última delegación de historial debe ser anterior al permiso específico.
   const propias = ultimas.filter(c => c.destinatarioId === adulto.id && c.perfilId === perfil.id
     && c.autorizanteId === perfil.familiaId && (c.finalidad === 'HISTORIAL' || c.finalidad === finalidad));
@@ -161,6 +162,7 @@ export class PerfilesService {
       const destino = await repo.adulto(datos.destinatarioId);
       if (!destino || !admite(destino, 'HISTORIAL')) throw new ErrorDominio('datos');
       if (datos.decision === 'ACEPTAR') {
+        if (!perfil.familiaId) throw new ErrorDominio('permiso');
         const ultimas = await repo.decisiones(id, [perfil.familiaId, destino.id]);
         if (!permite(destino, perfil, 'HISTORIAL', ultimas)) throw new ErrorDominio('permiso');
       }
@@ -178,7 +180,7 @@ export class PerfilesService {
   ) {
     return this.db.ejecutar(async ({ perfiles, crisis }) => {
       const perfil = await perfiles.bloquear(id);
-      if (!perfil) throw new ErrorDominio('permiso');
+      if (!perfil?.familiaId) throw new ErrorDominio('permiso');
       const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
       if (!permiteAnalisis(adulto, perfil, ultimas, finalidad)) throw new ErrorDominio('permiso');
       return fn(crisis, perfiles);
@@ -203,7 +205,7 @@ export class PerfilesService {
 
   private async permisos(repo: PerfilesRepository, adulto: Adulto, id: string) {
     const perfil = await repo.bloquear(id);
-    if (!perfil) throw new ErrorDominio('permiso');
+    if (!perfil?.familiaId) throw new ErrorDominio('permiso');
     const ultimas = await repo.decisiones(id, [perfil.familiaId, adulto.id]);
     return {
       intervencion: permite(adulto, perfil, 'INTERVENCION', ultimas),
@@ -256,7 +258,7 @@ export class PerfilesService {
     // Serializar la versión por perfil y revisar los permisos dentro de la misma transacción.
     return this.db.ejecutar(async ({ perfiles }) => {
       const perfil = await perfiles.bloquear(id);
-      if (!perfil) throw new ErrorDominio('permiso');
+      if (!perfil?.familiaId) throw new ErrorDominio('permiso');
       const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
       if (!permiteAnalisis(adulto, perfil, ultimas, 'ANALISIS_LOCAL')
         && !permiteAnalisis(adulto, perfil, ultimas, 'ANALISIS_EXTERNO_IA')) throw new ErrorDominio('permiso');

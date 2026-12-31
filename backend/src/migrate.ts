@@ -12,6 +12,8 @@ const migraciones = [
   { archivo: '006_analisis_local.sql', revision: 1 },
   { archivo: '007_analisis_externo.sql', revision: 1 },
   { archivo: '008_aula_diac.sql', revision: 1 },
+  { archivo: '009_documentos_privados.sql', revision: 4 },
+  { archivo: '010_importaciones_escolares.sql', revision: 2 },
 ];
 
 async function otorgarAcceso(client: PoolClient, rol: string) {
@@ -27,6 +29,7 @@ async function otorgarAcceso(client: PoolClient, rol: string) {
     ALTER POLICY consent_tenant ON consentimientos_lopdp TO ${app.nombre};
     GRANT EXECUTE ON FUNCTION app_psychologist_consent(uuid, uuid, text) TO ${app.nombre};
     GRANT EXECUTE ON FUNCTION app_permiso_aula(uuid, boolean) TO ${app.nombre};
+    GRANT EXECUTE ON FUNCTION app_valid_family_ids(uuid[]) TO ${app.nombre};
     GRANT SELECT ON institutions, courses, teacher_assignments, directory_teachers TO ${app.nombre};
     GRANT SELECT, INSERT ON users, consentimientos_lopdp TO ${app.nombre};
     GRANT SELECT, INSERT, DELETE ON sesiones TO ${app.nombre};
@@ -36,6 +39,7 @@ async function otorgarAcceso(client: PoolClient, rol: string) {
     GRANT SELECT, INSERT (nino_id, texto) ON observaciones_aula TO ${app.nombre};
     GRANT SELECT, INSERT (nino_id, expediente_id, version, grado, objetivo, estrategia, evaluacion, apoyo)
       ON diac_validaciones TO ${app.nombre};
+    GRANT SELECT, INSERT ON private_documents, student_imports, imported_students_map TO ${app.nombre};
   `);
 }
 

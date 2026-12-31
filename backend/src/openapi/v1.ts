@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { errores, type EstadoError } from '../controllers/errores';
 import * as dto from '../dtos/requests';
-import { rolesInstitucionales, rolesV1, tramos, valoraciones } from '../entities/domain';
+import { rolesInstitucionales, rolesV1, tiposDocumentoPermitidos, tramos, valoraciones } from '../entities/domain';
 import { aviso, avisoAnalisis, avisoAnalisisExterno } from '../services/perfiles.service';
 import * as ej from './ejemplos';
 
@@ -56,6 +56,34 @@ const borrador = z.strictObject({
   referencias: z.array(z.strictObject({
     tema: z.enum(['LOEI','DIAC','NEE','SALUD_MENTAL']), fuente: z.string(), url: z.url(), revision: z.string(),
   })).length(4),
+});
+const documentoPrivado = z.strictObject({
+  id: dto.uuid,
+  studentId: dto.uuid.nullable(),
+  contentType: z.enum(tiposDocumentoPermitidos),
+  sizeBytes: z.int().positive().max(5 * 1024 * 1024),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  createdAt: fecha,
+});
+const errorFila = z.strictObject({
+  fila: z.int().positive(),
+  campo: z.string().min(1),
+  codigo: z.string().min(1),
+  mensaje: z.string().min(1),
+});
+const vistaPreviaImportacion = z.strictObject({
+  totalFilas: cantidad,
+  validas: cantidad,
+  invalidas: cantidad,
+  duplicadasEnArchivo: cantidad,
+  yaRegistradas: cantidad,
+  errores: z.array(errorFila),
+});
+const resultadoImportacion = z.strictObject({
+  importId: dto.uuid,
+  reintento: z.boolean(),
+  aceptados: cantidad,
+  yaRegistrados: cantidad,
 });
 const resultadoDiac = borrador.extend({
   expedienteId: dto.uuid,
@@ -295,6 +323,54 @@ export const documento = {
       json(catalogo, { recursos: [ej.horizonte, ej.recurso], aviso }), { parametros: [id] }) },
     '/catalogo': { get: operacion('catalogo', 'Técnicas de calma en orden base, sin registro',
       json(catalogo, { recursos: [ej.recurso, ej.horizonte], aviso }), { publico: true }) },
+    '/documentos': {
+      get: operacion('listarDocumentos',
+        'DECE_INCLUSION · Lista referencias mínimas de documentos privados de la institución sin exponer objectKey ni URL pública.',
+        json(z.strictObject({ documentos: z.array(documentoPrivado) }), { documentos: [ej.documentoPrivado] }),
+        { parametros: [parametro('studentId', 'query', dto.consultaDocumentos.shape.studentId.unwrap(), ej.perfilId)] }),
+      post: operacion('subirDocumento',
+        'DECE_INCLUSION · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible.',
+        json(z.strictObject({ documento: documentoPrivado }), { documento: ej.documentoPrivado }),
+        { body: json(dto.subirDocumento, ej.subirDocumento), status: 201, errores: [503] }),
+    },
+    '/documentos/{id}/contenido': {
+      get: {
+        operationId: 'descargarDocumento',
+        summary: 'DECE_INCLUSION · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404.',
+        security: [{ bearer: [] }],
+        parameters: [id],
+        responses: {
+          200: {
+            description: 'Contenido binario del documento privado',
+            content: {
+              'application/pdf': { schema: { type: 'string', format: 'binary' } },
+              'text/csv': { schema: { type: 'string', format: 'binary' } },
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
+                schema: { type: 'string', format: 'binary' },
+              },
+            },
+          },
+          ...erroresDe(400, 401, 403, 404, 500, 503),
+        },
+      },
+    },
+    '/importaciones/estudiantes/vista-previa': {
+      post: operacion('previsualizarImportacion',
+        'DECE_INCLUSION · Valida un lote CSV o XLSX usando mapeador desacoplado e informa errores por fila sin escribir datos.',
+        json(vistaPreviaImportacion, ej.vistaPreviaImportacion),
+        { body: json(dto.importacionEstudiantes, ej.importacionCsv) }),
+    },
+    '/importaciones/estudiantes/confirmar': {
+      post: operacion('confirmarImportacion',
+        'DECE_INCLUSION · Confirma de forma atómica e idempotente un lote CSV o XLSX válido en la institución. Reintentar con la misma Idempotency-Key y archivo no duplica registros.',
+        json(resultadoImportacion, ej.resultadoImportacion),
+        {
+          body: json(dto.importacionEstudiantes, ej.importacionCsv),
+          status: 201,
+          errores: [409, 422],
+          parametros: [parametro('Idempotency-Key', 'header', dto.claveImportacion, ej.claveReenvio, true)],
+        }),
+    },
     '/videos/{clave}': { get: {
       operationId: 'videoLocal', summary: 'Reproducir video local', security: [],
       parameters: [parametro('clave', 'path', z.string(), 'circulo.mp4', true),

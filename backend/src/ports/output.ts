@@ -1,6 +1,7 @@
 import type {
   ABC, Adulto, Categoria, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Curso, Docente,
-  CamposDiac, DiacValidado, Efectividad, Episodio, Estudiante, Grado, Observacion, Pauta, Perfil, Recurso, ReporteBasico, Rol,
+  CamposDiac, DiacValidado, DocumentoAlmacenado, DocumentoPrivado, Efectividad, Episodio, Estudiante,
+  Grado, Observacion, Pauta, Perfil, Recurso, ReporteBasico, Rol, TipoDocumento,
 } from '../entities/domain';
 
 export const IDENTIDAD = Symbol('IdentidadRepository');
@@ -8,6 +9,7 @@ export const TRANSACCIONES = Symbol('Transacciones');
 export const VIDEOS = Symbol('AlmacenamientoVideoPort');
 export const TOKENS = Symbol('Tokens');
 export const MOTOR_ANALISIS = Symbol('MotorAnalisisIAPort');
+export const DOCUMENTOS_STORAGE = Symbol('AlmacenamientoDocumentoPort');
 export const VOZ_LOCAL = Symbol('VozLocalPort');
 
 export interface VozLocalPort {
@@ -67,10 +69,53 @@ export interface DirectorioRepository {
   asignados(): Promise<Estudiante[]>;
 }
 
+export interface DocumentosRepository {
+  estudianteVisible(id: string): Promise<boolean>;
+  registrar(datos: {
+    objectKey: string;
+    studentId: string | null;
+    contentType: TipoDocumento;
+    sizeBytes: number;
+    sha256: string;
+    uploadedBy: string;
+  }): Promise<DocumentoPrivado>;
+  listar(studentId?: string): Promise<DocumentoPrivado[]>;
+  buscar(id: string): Promise<DocumentoAlmacenado | undefined>;
+}
+
+export interface LoteImportacion {
+  id: string;
+  contentSha256: string;
+  acceptedCount: number;
+}
+
+export interface ImportacionesRepository {
+  cursosPorNombre(): Promise<Map<string, string | null>>;
+  clavesExistentes(claves: string[]): Promise<Set<string>>;
+  familiasExistentes(ids: string[]): Promise<Set<string>>;
+  buscarLote(idempotencyKey: string): Promise<LoteImportacion | undefined>;
+  crearLote(
+    idempotencyKey: string,
+    contentSha256: string,
+    createdBy: string,
+    acceptedCount: number,
+  ): Promise<LoteImportacion | undefined>;
+  insertarEstudianteImportado(datos: {
+    importId: string;
+    claveExterna: string;
+    alias: string;
+    edad: number;
+    courseId: string;
+    familiaId: string | null;
+  }): Promise<string>;
+}
+
 export interface Repositorios {
   perfiles: PerfilesRepository;
   crisis: CrisisRepository;
   directorio: DirectorioRepository;
+  documentos: DocumentosRepository;
+  importaciones: ImportacionesRepository;
 }
 export interface Transacciones {
   ejecutar<T>(operacion: (repos: Repositorios) => Promise<T>): Promise<T>;
@@ -79,4 +124,10 @@ export interface Transacciones {
 export interface AlmacenamientoVideoPort {
   catalogo(): readonly Recurso[];
   contenido(clave: string): Buffer | undefined;
+}
+
+export interface AlmacenamientoDocumentoPort {
+  guardar(clave: string, contenido: Buffer, contentType: TipoDocumento): Promise<void>;
+  leer(clave: string): Promise<Buffer | undefined>;
+  eliminar(clave: string): Promise<void>;
 }

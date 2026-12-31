@@ -7,6 +7,8 @@ import { VIDEOS, type AlmacenamientoVideoPort, type Repositorios, type Transacci
 import { PgPerfiles } from './perfiles.repository';
 import { PgCrisis } from './crisis.repository';
 import { PgDirectorio } from './directorio.repository';
+import { PgDocumentos } from './documentos.repository';
+import { PgImportaciones } from './importaciones.repository';
 
 export function conexion(connectionString = process.env.DATABASE_URL) {
   if (!connectionString) throw new Error('Configura DATABASE_URL');
@@ -80,6 +82,8 @@ export class PgTransacciones implements Transacciones {
         perfiles: new PgPerfiles(client),
         crisis: new PgCrisis(client, this.videos),
         directorio: new PgDirectorio(client),
+        documentos: new PgDocumentos(client),
+        importaciones: new PgImportaciones(client),
       }));
   }
 }
