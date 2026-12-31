@@ -37,7 +37,7 @@
 .diac-pregunta { padding: min(var(--e4), 4vw); border: 2px solid var(--atencion); border-radius: var(--radio); }
 .diac-borrador ul { display: grid; gap: var(--e2); margin: 0; padding-left: 1.25rem; }
 .diac-borrador summary { min-height: var(--toque); color: var(--marca); font-weight: 700; cursor: pointer; }
-.diac-borrador a { color: var(--marca); }
+.diac-borrador a { display: inline-block; min-height: var(--toque); padding-block: var(--e3); color: var(--marca); }
 .diac-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--e4); }
 .diac-borrador > :is([role='status'], [role='alert']):empty { display: none; }
 .diac-borrador > .boton { justify-self: start; }
