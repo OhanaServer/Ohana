@@ -106,7 +106,7 @@ cleanup_remote() {
 }
 trap cleanup_remote EXIT
 
-psql -X -v ON_ERROR_STOP=1 -At \
+psql -X -q -v ON_ERROR_STOP=1 -At \
   --username="$OHANA_BACKUP_USER" \
   --dbname="$POSTGRES_DB" \
   < "$FIFO_IN" > "$FIFO_OUT" &
