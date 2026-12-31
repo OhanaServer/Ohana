@@ -167,16 +167,108 @@ test('si se pierde la respuesta pero sí se guardó, se reconoce y no se envía 
   assert.equal(document.querySelectorAll('.observaciones li').length, 2)
 })
 
-test('una observación igual de antes o de otra persona no cuenta como guardada', async t => {
-  await abrir(t, {
-    ['GET ' + API + 'observaciones']: n => Response.json({ observaciones: n === 1 ? [nota('o0', 'Igual')] : [nota('o9', 'Igual', 'otra'), nota('o0', 'Igual')] }),
-    ['POST ' + API + 'observaciones']: fallo(500),
+test('si la escritura termina después de comprobar, no se reenvía y queda una sola', async t => {
+  const guardadas = [nota('o0', 'Igual')]
+  const { cuantas } = await abrir(t, {
+    // Una observación igual de antes o de otra persona no cuenta como la enviada.
+    ['GET ' + API + 'observaciones']: n => Response.json({ observaciones: n === 2 ? [nota('o9', 'Igual', 'otra'), ...guardadas] : [...guardadas] }),
+    ['POST ' + API + 'observaciones']: sinRed,
   })
   await escribir('observacion', 'Igual')
   await pulsar('Confirmar y guardar')
-  assert.match(pagina(), /La observación no se guardó\. Tu texto sigue aquí/)
-  assert.equal(campo('observacion').value, 'Igual')
+  assert.match(pagina(), /todavía no aparece, pero podría llegar/)
+  assert.doesNotMatch(pagina(), /no se guardó/)
+  assert.equal(boton('Confirmar y guardar'), undefined)
+  assert.equal(campo('observacion').readOnly, true)
+  guardadas.unshift(nota('o1', 'Igual')) // la primera escritura llega tarde
+  await pulsar('Comprobar si se guardó')
+  assert.match(pagina(), /quedó guardada/)
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 1)
+  assert.equal(boton('Guardar otra vez'), undefined)
+})
+
+test('guardar otra vez comprueba primero: si ya llegó, no envía otra', async t => {
+  const guardadas: ReturnType<typeof nota>[] = []
+  const { cuantas } = await abrir(t, {
+    ['GET ' + API + 'observaciones']: () => Response.json({ observaciones: [...guardadas] }),
+    ['POST ' + API + 'observaciones']: sinRed,
+  })
+  await escribir('observacion', 'Pidió ayuda')
+  await pulsar('Confirmar y guardar')
+  guardadas.push(nota('o1', 'Pidió ayuda'))
+  await pulsar('Guardar otra vez')
+  assert.match(pagina(), /quedó guardada/)
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 1)
+})
+
+test('si nunca llegó, el docente puede guardarla otra vez después del aviso', async t => {
+  const { cuantas } = await abrir(t, {
+    ['POST ' + API + 'observaciones']: n => n === 1 ? fallo(500)() : Response.json(nota('o1', 'Pidió ayuda'), { status: 201 }),
+  })
+  await escribir('observacion', 'Pidió ayuda')
+  await pulsar('Confirmar y guardar')
+  assert.match(pagina(), /podría quedar repetida/)
+  const b = boton('Guardar otra vez')!
+  await act(async () => { b.click(); b.click() })
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 2)
+  assert.match(pagina(), /quedó guardada/)
+})
+
+test('un rechazo del segundo envío no afirma que el primero no se guardó', async t => {
+  await abrir(t, { ['POST ' + API + 'observaciones']: n => n === 1 ? sinRed() : fallo(403)() })
+  await escribir('observacion', 'Pidió ayuda')
+  await pulsar('Confirmar y guardar')
+  await pulsar('Guardar otra vez')
+  assert.match(pagina(), /No pudimos confirmar si la observación se guardó\. Ya no tienes acceso/)
+})
+
+test('sin conexión no se envía, así que se dice que no se guardó', async t => {
+  const { cuantas } = await abrir(t)
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+  t.after(() => Reflect.deleteProperty(navigator, 'onLine'))
+  await escribir('observacion', 'Pidió ayuda')
+  await pulsar('Confirmar y guardar')
+  assert.match(pagina(), /La observación no se guardó\. No hay conexión/)
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 0)
   assert.equal(campo('observacion').readOnly, false)
+  assert.equal(campo('observacion').value, 'Pidió ayuda')
+})
+
+const ajena = { ...nota('x1', 'Contenido ajeno'), ninoId: 'p6' }
+test('observaciones de otro estudiante no se muestran, ni al leer ni al guardar', async t => {
+  await abrir(t, {
+    ['GET ' + API + 'observaciones']: n => Response.json({ observaciones: n === 2 ? [] : [nota('o0', 'Propia'), ajena] }),
+    ['POST ' + API + 'observaciones']: () => Response.json(ajena, { status: 201 }),
+  })
+  assert.match(pagina(), /No pudimos cargar las observaciones anteriores/)
+  assert.doesNotMatch(pagina(), /ajeno/)
+  await escribir('observacion', 'Mi nota')
+  await pulsar('Confirmar y guardar')
+  assert.doesNotMatch(pagina(), /ajeno|quedó guardada/)
+  assert.match(pagina(), /No pudimos confirmar/)
+})
+
+test('una lectura inicial tardía no reemplaza lo recién guardado', async t => {
+  const inicial = Promise.withResolvers<Response>()
+  await abrir(t, {
+    ['GET ' + API + 'observaciones']: n => n === 1 ? inicial.promise : Response.json({ observaciones: [] }),
+    ['POST ' + API + 'observaciones']: () => Response.json(nota('o1', 'Recién guardada'), { status: 201 }),
+  })
+  await escribir('observacion', 'Recién guardada')
+  await pulsar('Confirmar y guardar')
+  await act(async () => inicial.resolve(Response.json({ observaciones: [] })))
+  assert.equal(document.querySelectorAll('.observaciones li').length, 1)
+})
+
+test('lo que se escribe mientras llega la respuesta del chat se conserva', async t => {
+  const espera = Promise.withResolvers<Response>()
+  await abrir(t, { ['POST ' + API + 'chat']: () => espera.promise })
+  await escribir('consulta', 'Primera')
+  await pulsar('Preguntar')
+  await escribir('consulta', 'Segunda')
+  await act(async () => espera.resolve(Response.json({ student_id: 'p5', respuesta: 'Haz una pausa.', requiereValidacionHumana: true })))
+  assert.match(pagina(), /Haz una pausa/)
+  assert.equal(campo('consulta').value, 'Segunda')
 })
 
 test('sin poder confirmar, el botón solo comprueba: nunca reenvía a ciegas', async t => {
@@ -215,25 +307,26 @@ test('un texto demasiado largo no se envía', async t => {
 // --- Dictado ---
 type Pista = { stop: () => void; onended: null | (() => void); detenida: boolean }
 
-function microfono(t: TestContext, permiso: () => Promise<void> = async () => {}) {
+function microfono(t: TestContext, permiso: () => Promise<void> = async () => {}, preparar: () => Promise<void> = async () => {}) {
   const pista: Pista = { onended: null, detenida: false, stop() { this.detenida = true } }
+  const orden: string[] = []
   const nodos: { port: { onmessage: null | ((e: { data: Float32Array }) => void) } }[] = []
   class Contexto {
-    state = 'running'; sampleRate = 48000; audioWorklet = { addModule: async () => {} }
+    state = 'running'; sampleRate = 48000; audioWorklet = { addModule: async () => { orden.push('procesador'); await preparar() } }
     createMediaStreamSource() { return { connect() {} } }
     async close() { this.state = 'closed' }
   }
   class Nodo { port = { onmessage: null }; constructor() { nodos.push(this) } disconnect() {} }
   Object.assign(globalThis, { AudioContext: Contexto, AudioWorkletNode: Nodo })
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
-    getUserMedia: async () => { await permiso(); return { getTracks: () => [pista], getAudioTracks: () => [pista] } },
+    getUserMedia: async () => { orden.push('microfono'); await permiso(); return { getTracks: () => [pista], getAudioTracks: () => [pista] } },
   } })
   t.after(() => {
     Reflect.deleteProperty(navigator, 'mediaDevices')
     Reflect.deleteProperty(globalThis, 'AudioContext')
     Reflect.deleteProperty(globalThis, 'AudioWorkletNode')
   })
-  return { pista, hablar: (n = 4800) => nodos.at(-1)!.port.onmessage!({ data: new Float32Array(n).fill(0.5) }) }
+  return { pista, orden, hablar: (n = 4800) => nodos.at(-1)!.port.onmessage!({ data: new Float32Array(n).fill(0.5) }) }
 }
 const dictarEn = async (nombre: string) => act(async () => campo(nombre).closest('.campo')!.querySelector('button')!.click())
 const VOZ = 'POST ' + API + 'voz?modo=libre'
@@ -275,6 +368,33 @@ for (const [estado, aviso] of [[422, /No se entendió/], [503, /El dictado no es
     assert.ok(boton('Dictar'))
   })
 }
+
+test('el micrófono se abre solo cuando el procesador está listo, y se suelta a los 8 segundos', async t => {
+  const listo = Promise.withResolvers<void>()
+  const { pista, orden, hablar } = microfono(t, undefined, () => listo.promise)
+  const { cuantas } = await abrir(t, { [VOZ]: () => dictado('texto') })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const real = ventana.setTimeout
+  ventana.setTimeout = setTimeout as never
+  t.after(() => { ventana.setTimeout = real })
+  await dictarEn('consulta')
+  t.mock.timers.tick(60_000) // una preparación lenta no abre el micrófono
+  assert.deepEqual(orden, ['procesador'])
+  await act(async () => listo.resolve())
+  assert.deepEqual(orden, ['procesador', 'microfono'])
+  hablar()
+  t.mock.timers.tick(7_999)
+  assert.equal(pista.detenida, false)
+  await act(async () => t.mock.timers.tick(1))
+  assert.equal(pista.detenida, true)
+  assert.equal(cuantas(VOZ), 1)
+})
+
+test('los dos botones de dictado tienen nombres distintos', async t => {
+  await abrir(t)
+  const nombres = Array.from(document.querySelectorAll('.dictar')).map(b => b.getAttribute('aria-label'))
+  assert.deepEqual(nombres, ['Dictar: Tu pregunta', 'Dictar: Observación sobre Nico'])
+})
 
 test('sin permiso del micrófono se avisa y no se envía nada', async t => {
   microfono(t, async () => { throw new DOMException('no', 'NotAllowedError') })

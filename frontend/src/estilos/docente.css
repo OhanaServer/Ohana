@@ -20,6 +20,7 @@
 .acompanar .campo textarea { width: 100%; min-height: 7rem; padding: var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; resize: vertical; scroll-margin-block: var(--e4); }
 .acompanar .campo textarea[aria-invalid='true'] { border-color: var(--alerta); }
 .acompanar .boton { justify-self: start; }
+.acompanar-acciones { display: flex; flex-wrap: wrap; gap: var(--e3); }
 .acompanar :is([role='status'], [role='alert']):empty { margin-top: calc(-1 * var(--e4)); } /* sin mensaje no ocupa espacio */
 .acompanar .campo [role='status']:empty { margin-top: calc(-1 * var(--e2)); }
 .acompanar [role='status'] { font-weight: 700; }

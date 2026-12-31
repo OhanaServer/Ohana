@@ -104,6 +104,16 @@ export function useDictado<T>(opciones: Opciones<T>) {
     try {
       // Se crea dentro del clic: si se crea después de pedir permiso, el navegador lo deja en pausa.
       c.contexto = new AudioContext()
+      // Todo lo que puede tardar se prepara antes de abrir el micrófono, para que nunca pase del límite.
+      await c.contexto.audioWorklet.addModule('/captura-pcm.js')
+      if (c.contexto.state === 'suspended') await c.contexto.resume()
+      if (!vigente()) return soltar(c)
+    } catch {
+      if (vigente()) fallar('no-disponible')
+      else soltar(c)
+      return
+    }
+    try {
       c.flujo = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false })
     } catch (e) {
       const nombre = e instanceof Error ? e.name : ''
@@ -111,19 +121,16 @@ export function useDictado<T>(opciones: Opciones<T>) {
     }
     // Si se salió de la pantalla mientras se pedía permiso, se suelta de inmediato.
     if (!vigente()) return soltar(c)
+    // El límite empieza apenas se obtiene el micrófono.
+    c.limite = window.setTimeout(enviar, SEGUNDOS_VOZ * 1000)
     try {
       for (const pista of c.flujo.getAudioTracks()) pista.onended = () => fallar('sin-microfono')
-      await c.contexto.audioWorklet.addModule('/captura-pcm.js')
-      if (c.contexto.state === 'suspended') await c.contexto.resume()
-      if (!vigente()) return soltar(c)
       c.nodo = new AudioWorkletNode(c.contexto, 'captura-pcm', { numberOfOutputs: 0 })
       c.nodo.port.onmessage = ({ data }: MessageEvent<Float32Array>) => { c.trozos.push(data) }
       c.contexto.createMediaStreamSource(c.flujo).connect(c.nodo)
-      c.limite = window.setTimeout(enviar, SEGUNDOS_VOZ * 1000)
       setEstado('escuchando')
     } catch {
-      if (vigente()) fallar('no-disponible')
-      else soltar(c)
+      fallar('no-disponible')
     }
   }, [descartar])
 
