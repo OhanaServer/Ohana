@@ -124,9 +124,6 @@ export class DocumentosService {
     validarContenidoDocumento(contenido, input.contentType);
     const studentId = input.studentId ?? null;
 
-    // Coherente con RLS (008): PSICOLOGO solo puede subir documentos asociados a un estudiante con consentimiento.
-    if (adulto.rol === 'PSICOLOGO' && !studentId) throw new ErrorDominio('permiso');
-
     // Verifica visibilidad bajo RLS antes de escribir en MinIO para no dejar objetos huérfanos ante 403.
     if (studentId) {
       const visible = await this.db.ejecutar(({ documentos }) => documentos.estudianteVisible(studentId));
