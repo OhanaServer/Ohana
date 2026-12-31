@@ -112,12 +112,13 @@ export async function evaluarImportacion(
 
     const edadEsEntero = /^[0-9]+$/.test(edadTexto);
     const edad = edadEsEntero ? Number(edadTexto) : Number.NaN;
-    if (!edadEsEntero || !Number.isInteger(edad) || edad < 1 || edad > 18) {
+    // Alineado con el contrato v1 de perfiles (/ninos y /ninos/{id}: entero de 3 a 8 años).
+    if (!edadEsEntero || !Number.isInteger(edad) || edad < 3 || edad > 8) {
       erroresFila.push({
         fila: fila.fila,
         campo: 'edad',
         codigo: 'EDAD_INVALIDA',
-        mensaje: 'La edad debe ser un entero entre 1 y 18 años.',
+        mensaje: 'La edad debe ser un entero entre 3 y 8 años.',
       });
     }
 

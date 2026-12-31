@@ -110,7 +110,7 @@ void test('OH-10 G1 | migraciones repetibles, RLS, claves compuestas y asignacio
     ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql',
       '006_analisis_local.sql','007_analisis_externo.sql','008_aula_diac.sql',
       '009_documentos_privados.sql','010_importaciones_escolares.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 1, 3, 2]);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 1, 4, 2]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -627,7 +627,7 @@ void test('API v1 | dos instituciones en la misma base aíslan cuentas, sesiones
   }
 });
 
-void test('OH-43 RLS | private_documents aísla instituciones, exige consentimiento a PSICOLOGO y bloquea DOCENTE/FAMILIA', async () => {
+void test('OH-43 RLS | private_documents aísla instituciones y restringe lectura/escritura solo a DECE_INCLUSION', async () => {
   const hash = 'b'.repeat(64);
   const claveInstA = `inst/${a.id}/${randomUUID().toLowerCase()}`;
   const claveEstA = `inst/${a.id}/${randomUUID().toLowerCase()}`;
@@ -672,17 +672,20 @@ void test('OH-43 RLS | private_documents aísla instituciones, exige consentimie
     assert.deepEqual(rows, [{ object_key: claveB }]);
   });
 
-  // Sin consentimiento, PSICOLOGO no ve ningún documento (ni con student_id NULL ni vinculado) y no puede insertar.
+  // Incluso con INTERVENCION e HISTORIAL (aviso 1.1.0), PSICOLOGO no lee ni inserta documentos privados.
+  await sesion(a, a.familia, async sql => {
+    await sql.query(
+      `INSERT INTO consentimientos_lopdp (perfil_id, autorizante_id, destinatario_id, finalidad, decision, version)
+       VALUES ($1, $2, $3, 'INTERVENCION', 'ACEPTAR', $4),
+              ($1, $2, $3, 'HISTORIAL', 'ACEPTAR', $4)`,
+      [a.estudiante, a.familia.id, a.externo.id, aviso.version],
+    );
+  });
   for (const denegado of [a.externo, a.docente, a.familia, b.dece, b.externo]) {
     await sesion(a, denegado, async sql => {
       assert.equal((await sql.query('SELECT id FROM private_documents')).rowCount, 0);
     });
   }
-  await assert.rejects(sesion(a, a.externo, sql => sql.query(
-    `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
-     VALUES (NULL, $1, 'application/pdf', 100, $2, $3)`,
-    [`inst/${a.id}/${randomUUID().toLowerCase()}`, hash, a.externo.id],
-  )), { code: '42501' });
   await assert.rejects(sesion(a, a.externo, sql => sql.query(
     `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
      VALUES ($1, $2, 'application/pdf', 100, $3, $4)`,
@@ -693,36 +696,6 @@ void test('OH-43 RLS | private_documents aísla instituciones, exige consentimie
      VALUES ($1, 'application/pdf', 100, $2, $3)`,
     [`inst/${a.id}/${randomUUID().toLowerCase()}`, hash, a.docente.id],
   )), { code: '42501' });
-
-  // Solo INTERVENCION no habilita acceso a documentos privados (se exige HISTORIAL).
-  await sesion(a, a.familia, sql => sql.query(
-    `INSERT INTO consentimientos_lopdp (perfil_id, autorizante_id, destinatario_id, finalidad, decision, version)
-     VALUES ($1, $2, $3, 'INTERVENCION', 'ACEPTAR', $4)`,
-    [a.estudiante, a.familia.id, a.externo.id, aviso.version],
-  ));
-  await sesion(a, a.externo, async sql => {
-    assert.equal((await sql.query('SELECT id FROM private_documents')).rowCount, 0);
-  });
-
-  // Con consentimiento vigente HISTORIAL v1.1.0, PSICOLOGO ve solo el documento del estudiante autorizado
-  // (no el documento institucional con student_id NULL) y pierde acceso inmediatamente al retirarse.
-  await sesion(a, a.familia, sql => sql.query(
-    `INSERT INTO consentimientos_lopdp (perfil_id, autorizante_id, destinatario_id, finalidad, decision, version)
-     VALUES ($1, $2, $3, 'HISTORIAL', 'ACEPTAR', $4)`,
-    [a.estudiante, a.familia.id, a.externo.id, aviso.version],
-  ));
-  await sesion(a, a.externo, async sql => {
-    const { rows } = await sql.query<{ object_key: string }>('SELECT object_key FROM private_documents');
-    assert.deepEqual(rows, [{ object_key: claveEstA }]);
-  });
-  await sesion(a, a.familia, sql => sql.query(
-    `INSERT INTO consentimientos_lopdp (perfil_id, autorizante_id, destinatario_id, finalidad, decision, version)
-     VALUES ($1, $2, $3, 'HISTORIAL', 'RETIRAR', $4)`,
-    [a.estudiante, a.familia.id, a.externo.id, aviso.version],
-  ));
-  await sesion(a, a.externo, async sql => {
-    assert.equal((await sql.query('SELECT id FROM private_documents')).rowCount, 0);
-  });
   assert.equal((await app.query('SELECT id FROM private_documents')).rowCount, 0);
 });
 

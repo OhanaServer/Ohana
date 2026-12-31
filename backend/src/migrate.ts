@@ -12,7 +12,7 @@ const migraciones = [
   { archivo: '006_analisis_local.sql', revision: 1 },
   { archivo: '007_analisis_externo.sql', revision: 1 },
   { archivo: '008_aula_diac.sql', revision: 1 },
-  { archivo: '009_documentos_privados.sql', revision: 3 },
+  { archivo: '009_documentos_privados.sql', revision: 4 },
   { archivo: '010_importaciones_escolares.sql', revision: 2 },
 ];
 

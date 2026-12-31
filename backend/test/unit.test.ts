@@ -451,7 +451,7 @@ void test('OH-43 | perfiles importados con familiaId null fallan cerrado en cons
 });
 
 void test('OH-43 | validacion de documentos permite PDF/CSV/XLSX y bloquea audio, video y exceso de tamano', async () => {
-  const pdf = Buffer.from('%PDF-1.4\n%ohana\n', 'ascii');
+  const pdf = Buffer.from('%PDF-1.4\n%ohana\n%%EOF\n', 'ascii');
   const csv = Buffer.from('claveExterna,alias,edad,cursoNombre\nEST-1,Sol,5,Inicial 2\n', 'utf8');
   const wb = new ExcelJS.Workbook();
   const hoja = wb.addWorksheet('Estudiantes');
@@ -460,6 +460,9 @@ void test('OH-43 | validacion de documentos permite PDF/CSV/XLSX y bloquea audio
   const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
 
   assert.doesNotThrow(() => validarContenidoDocumento(pdf, 'application/pdf'));
+  assert.throws(() => validarContenidoDocumento(Buffer.from('%PDF-', 'ascii'), 'application/pdf'), { motivo: 'datos' });
+  assert.throws(() => validarContenidoDocumento(Buffer.from('%PDF-1.4\ntruncado', 'ascii'), 'application/pdf'),
+    { motivo: 'datos' });
   assert.doesNotThrow(() => validarContenidoDocumento(csv, 'text/csv'));
   assert.doesNotThrow(() => validarContenidoDocumento(xlsx,
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));

@@ -6163,7 +6163,7 @@
     "/documentos": {
       "get": {
         "operationId": "listarDocumentos",
-        "summary": "DECE_INCLUSION (institución) o PSICOLOGO (solo estudiantes con consentimiento HISTORIAL vigente) · Lista referencias mínimas de documentos privados sin exponer objectKey ni URL pública.",
+        "summary": "DECE_INCLUSION · Lista referencias mínimas de documentos privados de la institución sin exponer objectKey ni URL pública.",
         "security": [
           {
             "bearer": []
@@ -6283,7 +6283,7 @@
       },
       "post": {
         "operationId": "subirDocumento",
-        "summary": "DECE_INCLUSION o PSICOLOGO (solo con studentId y consentimiento HISTORIAL vigente) · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible.",
+        "summary": "DECE_INCLUSION · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible.",
         "security": [
           {
             "bearer": []
@@ -6433,7 +6433,7 @@
     "/documentos/{id}/contenido": {
       "get": {
         "operationId": "descargarDocumento",
-        "summary": "DECE_INCLUSION o PSICOLOGO (solo estudiante con consentimiento HISTORIAL vigente) · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404.",
+        "summary": "DECE_INCLUSION · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404.",
         "security": [
           {
             "bearer": []

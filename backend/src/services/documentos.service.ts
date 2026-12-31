@@ -29,9 +29,9 @@ const extensiones: Record<TipoDocumento, string> = {
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
 };
 
-// OH-43: ambos roles institucionales pueden gestionar documentos privados dentro de su propia institución.
+// OH-43: exclusivo para DECE_INCLUSION (no amplía el alcance de HISTORIAL del aviso 1.1.0 para PSICOLOGO).
 function puedeAccederDocumentos(adulto: Adulto): boolean {
-  return adulto.rol === 'DECE_INCLUSION' || adulto.rol === 'PSICOLOGO';
+  return adulto.rol === 'DECE_INCLUSION';
 }
 
 // Detecta firmas binarias comunes de audio/video (MP3 ID3/MPEG, WAV/RIFF, FLAC, OGG, WebM/MKV, MP4/M4A)
@@ -70,7 +70,10 @@ export function validarContenidoDocumento(contenido: Buffer, contentType: TipoDo
   if (esFirmaAudioOVideo(contenido)) throw new ErrorDominio('datos');
 
   if (contentType === 'application/pdf') {
-    if (contenido.length < 5 || contenido.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    // Exige cabecera %PDF-x.y y marcador %%EOF al final para rechazar archivos truncados (p. ej. solo "%PDF-").
+    const cabecera = contenido.subarray(0, 8).toString('ascii');
+    const cola = contenido.subarray(Math.max(0, contenido.length - 1024)).toString('ascii');
+    if (contenido.length < 16 || !/^%PDF-[12]\.\d/.test(cabecera) || !cola.includes('%%EOF')) {
       throw new ErrorDominio('datos');
     }
     return;
