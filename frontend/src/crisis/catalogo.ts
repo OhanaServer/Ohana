@@ -17,7 +17,8 @@ export const NOMBRES_TECNICA: Record<string, string> = {
 
 export const nombreTecnica = (tecnica: string) => NOMBRES_TECNICA[tecnica] ?? tecnica
 
-type Opcion<T extends string> = { valor: T; texto: string }
+/** `voz` es la palabra que reconoce el servidor. Debe coincidir con backend/src/repositories/vosk.ts. */
+type Opcion<T extends string> = { valor: T; texto: string; voz: string }
 
 /** Las tres preguntas del registro ABC, con las opciones del contrato v1. */
 export const TOQUES = [
@@ -25,30 +26,30 @@ export const TOQUES = [
     campo: 'antecedente',
     pregunta: '¿Qué pasó antes?',
     opciones: [
-      { valor: 'RUIDO', texto: 'Mucho ruido' },
-      { valor: 'CAMBIO', texto: 'Cambio de actividad' },
-      { valor: 'ESPERA', texto: 'Tuvo que esperar' },
-      { valor: 'OTRO', texto: 'Otra cosa' },
+      { valor: 'RUIDO', texto: 'Mucho ruido', voz: 'ruido' },
+      { valor: 'CAMBIO', texto: 'Cambio de actividad', voz: 'cambio' },
+      { valor: 'ESPERA', texto: 'Tuvo que esperar', voz: 'espera' },
+      { valor: 'OTRO', texto: 'Otra cosa', voz: 'otro' },
     ] satisfies Opcion<NuevaCrisis['antecedente']>[],
   },
   {
     campo: 'conducta',
     pregunta: '¿Qué hizo?',
     opciones: [
-      { valor: 'LLANTO', texto: 'Lloró' },
-      { valor: 'SE_CUBRE_LOS_OIDOS', texto: 'Se cubrió los oídos' },
-      { valor: 'SE_ALEJA', texto: 'Se alejó' },
-      { valor: 'OTRA', texto: 'Otra cosa' },
+      { valor: 'LLANTO', texto: 'Lloró', voz: 'llanto' },
+      { valor: 'SE_CUBRE_LOS_OIDOS', texto: 'Se cubrió los oídos', voz: 'se cubre los oídos' },
+      { valor: 'SE_ALEJA', texto: 'Se alejó', voz: 'se aleja' },
+      { valor: 'OTRA', texto: 'Otra cosa', voz: 'otra' },
     ] satisfies Opcion<NuevaCrisis['conducta']>[],
   },
   {
     campo: 'consecuencia',
     pregunta: '¿Qué pasó después?',
     opciones: [
-      { valor: 'PAUSA', texto: 'Hicimos una pausa' },
-      { valor: 'MENOS_RUIDO', texto: 'Bajamos el ruido' },
-      { valor: 'ACOMPANAMIENTO', texto: 'Lo acompañamos' },
-      { valor: 'OTRA', texto: 'Otra cosa' },
+      { valor: 'PAUSA', texto: 'Hicimos una pausa', voz: 'pausa' },
+      { valor: 'MENOS_RUIDO', texto: 'Bajamos el ruido', voz: 'menos ruido' },
+      { valor: 'ACOMPANAMIENTO', texto: 'Lo acompañamos', voz: 'acompañamiento' },
+      { valor: 'OTRA', texto: 'Otra cosa', voz: 'otra' },
     ] satisfies Opcion<NuevaCrisis['consecuencia']>[],
   },
 ] as const
