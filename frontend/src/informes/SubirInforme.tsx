@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router'
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
 import type { ClienteOhana } from '../api/cliente'
 import { leerCursos, leerEstudiantes, type Estudiante, type FalloDirectorio } from '../api/directorio'
 import type { Sesion } from '../api/sesion'
@@ -16,6 +16,8 @@ import { Foto, TomarFoto } from './TomarFoto'
 import { useEnvio, type Archivo, type Via as ViaArchivo } from './useEnvio'
 
 type FalloVisible = Exclude<FalloDirectorio, 'sesion'> | 'ajeno' | 'historial'
+/** Qué se perdería al salir. vacio: nada. */
+type Borrador = 'vacio' | 'abierto' | 'enviando' | 'incierto'
 /** Lo que pasó con los archivos hasta que se perdió el permiso. */
 type Cierre = { guardados: ViaArchivo[]; inciertos: ViaArchivo[] }
 type Props = { sesion: Sesion; cliente: ClienteOhana; salir: ReactNode; onSesionTerminada: () => void }
@@ -26,6 +28,11 @@ const FALLOS: Record<FalloVisible, string> = {
   permiso: 'Tu cuenta no puede ver a este estudiante.',
   ajeno: 'Este estudiante no está en tu directorio. Vuelve y elige otro.',
   historial: 'Tu cuenta no tiene permiso para el historial de este estudiante, así que no puedes agregar un informe. La familia puede no haberlo dado o haberlo retirado.',
+}
+const AL_SALIR: Record<Exclude<Borrador, 'vacio'>, string> = {
+  abierto: '',
+  enviando: 'Hay un envío en curso. Aunque salgas, el archivo podría guardarse igual.',
+  incierto: 'Un archivo quedó sin confirmar y podría estar guardado.',
 }
 // Sin el nombre del archivo: puede tener datos del estudiante.
 const ARCHIVOS: Record<ViaArchivo, string> = { pdf: 'el PDF que elegiste', propio: 'el PDF con las fotos y el resumen' }
@@ -45,7 +52,12 @@ function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id
   const [estudiante, setEstudiante] = useState<Estudiante | null>(null)
   const [fallo, setFallo] = useState<FalloVisible | null>(null)
   const [cierre, setCierre] = useState<Cierre | null>(null)
+  const [borrador, setBorrador] = useState<Borrador>('vacio')
+  const [saliendo, setSaliendo] = useState(false)
   const [intento, setIntento] = useState(0)
+  const navegar = useNavigate()
+  const volver = useRef<HTMLAnchorElement>(null)
+  const pregunta = useRef<HTMLHeadingElement>(null)
   const titulo = useRef<HTMLHeadingElement>(null)
   const terminar = useRef(onSesionTerminada)
 
@@ -69,6 +81,25 @@ function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id
     return () => control.abort()
   }, [token, id, cliente, intento])
 
+  useEffect(() => { if (saliendo) pregunta.current?.focus() }, [saliendo])
+  const anotarBorrador = useCallback((nuevo: Borrador) => {
+    setBorrador(nuevo)
+    if (nuevo === 'vacio') setSaliendo(false)
+  }, [])
+
+  function preguntarAlSalir(e: MouseEvent) {
+    // Abrir el enlace en otra pestaña no borra nada.
+    if (borrador === 'vacio' || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    setSaliendo(true)
+    pregunta.current?.focus()
+  }
+
+  function quedarse() {
+    setSaliendo(false)
+    volver.current?.focus()
+  }
+
   function reintentar() {
     titulo.current?.focus()
     setFallo(null)
@@ -83,9 +114,19 @@ function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id
   }
 
   return (
-    <MarcoEntrada institucion accion={<><Link className="enlace" to="/inclusion"><Icono nombre="volver" />Volver al directorio</Link>{salir}</>}>
+    <MarcoEntrada institucion accion={<><Link ref={volver} className="enlace" to="/inclusion" onClick={preguntarAlSalir}><Icono nombre="volver" />Volver al directorio</Link>{salir}</>}>
       <h1 ref={titulo} tabIndex={-1}>{estudiante ? `Informe externo de ${estudiante.alias}` : 'Informe externo'}</h1>
       {estudiante && <p className="entrada-texto">{estudiante.cursoNombre}</p>}
+      {saliendo && borrador !== 'vacio' && (
+        <section className="permiso informe-salir" aria-labelledby="salir">
+          <h2 id="salir" ref={pregunta} tabIndex={-1}>¿Salir y borrar este informe?</h2>
+          <p>{AL_SALIR[borrador]} Lo que tienes en esta página se borrará.</p>
+          <div className="decisiones">
+            <button type="button" className="boton secundario" onClick={quedarse}>Seguir aquí</button>
+            <button type="button" className="boton secundario" onClick={() => void navegar('/inclusion')}>Salir y borrar</button>
+          </div>
+        </section>
+      )}
       <p role="status">{!estudiante && !fallo && !cierre ? 'Buscando al estudiante…' : ''}</p>
       {fallo && (
         <div role="alert" className="login-error">
@@ -104,19 +145,19 @@ function Informe({ id, sesion, cliente, salir, onSesionTerminada }: Props & { id
           </span>
         </div>
       )}
-      {estudiante && <Formulario estudiante={estudiante} cliente={cliente} onSinPermiso={cerrar} />}
+      {estudiante && <Formulario estudiante={estudiante} cliente={cliente} onSinPermiso={cerrar} onBorrador={anotarBorrador} />}
     </MarcoEntrada>
   )
 }
 
 type Via = 'pdf' | 'foto' | 'resumen'
 type Paso = 'editar' | 'preparando' | 'revisar'
-type PropsFormulario = { estudiante: Estudiante; cliente: ClienteOhana; onSinPermiso: (cierre: Cierre) => void }
+type PropsFormulario = { estudiante: Estudiante; cliente: ClienteOhana; onSinPermiso: (cierre: Cierre) => void; onBorrador: (borrador: Borrador) => void }
 
 const VIAS: Record<Via, string> = { pdf: '"Archivo PDF"', foto: '"Foto del informe"', resumen: '"Resumen" (el dictado)' }
 
 /** El borrador vive solo en este estado: al salir o cerrar sesión desaparece con la pantalla. */
-function Formulario({ estudiante, cliente, onSinPermiso }: PropsFormulario) {
+function Formulario({ estudiante, cliente, onSinPermiso, onBorrador }: PropsFormulario) {
   const [pdf, setPdf] = useState<File | null>(null)
   const [fotos, setFotos] = useState<{ id: number; imagen: Blob }[]>([])
   const [resumen, setResumen] = useState('')
@@ -146,6 +187,11 @@ function Formulario({ estudiante, cliente, onSinPermiso }: PropsFormulario) {
   const hayBorrador = hayContenido || pendientes.length > 0
   const terminado = paso === 'revisar' && envio.archivos.length > 0 && envio.archivos.every((a) => a.estado === 'guardado')
 
+  const borrador: Borrador = !hayBorrador ? 'vacio' : envio.ocupado === 'enviando' ? 'enviando'
+    : envio.archivos.some((a) => a.estado === 'incierto' || a.estado === 'ausente') ? 'incierto' : 'abierto'
+
+  useEffect(() => onBorrador(borrador), [borrador, onBorrador])
+  useEffect(() => () => onBorrador('vacio'), [onBorrador])
   useEffect(() => {
     if (!hayBorrador) return
     // Al recargar o cerrar la pestaña, el navegador pregunta antes de perder el borrador.

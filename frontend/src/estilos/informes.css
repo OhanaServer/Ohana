@@ -19,7 +19,7 @@
 .informe-fotos li { display: grid; gap: var(--e2); align-content: start; }
 .informe textarea { width: 100%; min-height: 8rem; padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; resize: vertical; scroll-margin-block: var(--e4); }
 .informe-resumen { white-space: pre-wrap; }
-.informe-fin { max-width: 40rem; margin: var(--e5) auto 0; text-align: left; }
+.informe-fin, .informe-salir { max-width: 40rem; margin: var(--e5) auto 0; text-align: left; }
 /* Al confirmar se apagan las vías y los botones, pero lo que se va a adjuntar se sigue leyendo bien. */
 .informe-vias[inert], .informe-revision [inert] .boton { opacity: 0.6; }
 .informe-casilla { display: flex; align-items: center; gap: var(--e3); min-height: var(--toque); }

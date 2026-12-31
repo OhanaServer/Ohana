@@ -1156,6 +1156,64 @@ test('permiso: si no se puede comprobar no se envía, se conserva el borrador y 
   })
 })
 
+// --- Salir ---
+const volver = () => act(async () => Array.from(document.querySelectorAll('a')).find((a) => a.textContent === 'Volver al directorio')!.click())
+
+test('salir: sin borrador vuelve directo y con borrador pregunta antes de borrarlo', async (t) => {
+  const { router, ir } = await abrirNormal(t)
+  const ruta = () => router.state.location.pathname
+  await volver()
+  assert.equal(ruta(), '/inclusion')
+  await ir(SOL)
+  await cuando(/Para qué se usa/)
+  await conPdf()
+  await escribir('Mi resumen')
+  await volver()
+  assert.equal(ruta(), SOL)
+  assert.match(texto(), /¿Salir y borrar este informe\?/)
+  assert.doesNotMatch(texto(), /podría guardarse igual/)
+  assert.equal(document.activeElement?.textContent, '¿Salir y borrar este informe?')
+  await pulsar('Seguir aquí')
+  assert.doesNotMatch(texto(), /¿Salir/)
+  assert.equal(document.activeElement?.textContent, 'Volver al directorio')
+  assert.equal(resumenEscrito(), 'Mi resumen')
+  assert.match(revision(), /informe\.pdf/)
+  await volver()
+  await pulsar('Salir y borrar')
+  assert.equal(ruta(), '/inclusion')
+  await ir(SOL)
+  await cuando(/Todavía no hay nada/)
+  assert.equal(resumenEscrito(), '')
+})
+
+test('salir: lo que está abierto sin usar también es un borrador, y cerrar sesión es inmediato', async (t) => {
+  const { router } = await abrirNormal(t)
+  await verPdf()
+  await volver()
+  assert.match(texto(), /¿Salir y borrar/)
+  await pulsar('Cerrar sesión')
+  assert.equal(router.state.location.pathname, '/login')
+})
+
+test('salir: durante un envío avisa que el archivo podría guardarse igual', async (t) => {
+  const { guardar } = almacen()
+  const pausa = Promise.withResolvers<void>()
+  const { router, llamadas } = await abrirNormal(t, { [SUBIR]: async (_n, init) => { await pausa.promise; return guardar(init) } })
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/Enviando/)
+  await volver()
+  assert.equal(router.state.location.pathname, SOL)
+  assert.match(texto(), /Hay un envío en curso.*podría guardarse igual/)
+  // Si termina bien mientras se decide, ya no hay nada que borrar.
+  await act(async () => pausa.resolve())
+  await cuando(/El servidor confirmó/)
+  assert.doesNotMatch(texto(), /¿Salir/)
+  await volver()
+  assert.equal(router.state.location.pathname, '/inclusion')
+  assert.equal(llamadas.filter((l) => l.que === SUBIR).length, 1)
+})
+
 /** Abre un estudiante del modo de prueba, escribe un resumen y lo adjunta. */
 async function simular(t: TestContext, final: string, alias: string) {
   const sesion = await entrar(t, 'inclusion@example.test')
