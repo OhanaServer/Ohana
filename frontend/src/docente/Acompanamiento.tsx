@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { ErrorApi, type ClienteOhana, type Observacion } from '../api/cliente'
 import { Icono } from '../componentes/Icono'
 import { SEGUNDOS_VOZ } from './pcm'
@@ -55,7 +55,7 @@ type Comun = Pick<Props, 'cliente' | 'estudiante'> & {
   atender: (e: unknown) => boolean
   dictado: Dictado
   texto: string
-  onTexto: (texto: string) => void
+  onTexto: Dispatch<SetStateAction<string>>
 }
 
 const AVISOS: Partial<Record<EstadoDictado, string>> = {
@@ -88,6 +88,7 @@ function CampoDictado({ nombre, etiqueta, ayuda, maximo, texto, onTexto, dictado
   const ocupado = !escuchando && ['pidiendo', 'escuchando', 'procesando'].includes(dictado.estado)
   const largo = texto.trim().length
   const excede = largo > maximo
+  const accion = escuchando ? 'Terminar dictado' : 'Dictar'
   return (
     <div className="campo">
       <label htmlFor={id}>{etiqueta}</label>
@@ -97,9 +98,9 @@ function CampoDictado({ nombre, etiqueta, ayuda, maximo, texto, onTexto, dictado
       <p id={`${id}-largo`} className={excede ? 'campo-error' : undefined}>
         {excede && <Icono nombre="alerta" />}<span>{largo} de {maximo} letras{excede && '. Acorta el texto para continuar.'}</span>
       </p>
-      <button type="button" className="boton secundario dictar" aria-disabled={ocupado || fijo}
+      <button type="button" className="boton secundario dictar" aria-label={`${accion}: ${etiqueta}`} aria-disabled={ocupado || fijo}
         onClick={() => { if (escuchando) dictado.terminar(); else if (!ocupado && !fijo) void dictado.iniciar(nombre) }}>
-        {escuchando ? 'Terminar dictado' : 'Dictar'}
+        {accion}
       </button>
       <p role="status">{propio && AVISOS[dictado.estado]}</p>
     </div>
@@ -129,7 +130,8 @@ function Chat({ cliente, estudiante, atender, dictado, texto, onTexto }: Comun) 
       if (control.signal.aborted) return
       setTurnos((t) => [...t, { pregunta, respuesta }])
       setAviso(`Sugerencia: ${respuesta}`)
-      onTexto('')
+      // Si mientras tanto se escribió otra cosa, se conserva.
+      onTexto((actual) => (actual.trim() === pregunta ? '' : actual))
     } catch (fallo) {
       if (control.signal.aborted) return
       setAviso('')
@@ -170,7 +172,7 @@ function Chat({ cliente, estudiante, atender, dictado, texto, onTexto }: Comun) 
 
 const FECHA = new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
 
-type Guardado = 'editando' | 'guardando' | 'guardada' | 'incierta'
+type Guardado = 'editando' | 'guardando' | 'guardada' | 'incierta' | 'comprobando'
 
 type ObservacionesProps = Comun & Pick<Props, 'docenteId' | 'onSinPermiso'> & {
   bloqueada: boolean
@@ -182,32 +184,46 @@ function Observaciones({ cliente, estudiante, docenteId, onSinPermiso, atender, 
   const [fallaLista, setFallaLista] = useState(false)
   const [estado, setEstado] = useState<Guardado>('editando')
   const [error, setError] = useState('')
+  // Se comprobó al menos una vez y no está: recién entonces se ofrece guardarla otra vez.
+  const [ausente, setAusente] = useState(false)
   const [intento, setIntento] = useState(0)
   const ocupado = useRef(false)
   /** Envío sin confirmar: el texto y las observaciones que ya existían antes de enviarlo. */
   const pendiente = useRef<{ texto: string; previas: Set<string> } | null>(null)
   const vista = useRef<AbortController | null>(null)
+  /** Cambia cada vez que se muestra una lista más nueva: una lectura anterior que llega tarde no la reemplaza. */
+  const version = useRef(0)
   const alFallar = useRef(atender)
   useEffect(() => { alFallar.current = atender })
 
   useEffect(() => {
     const control = new AbortController()
     vista.current = control
+    const turno = version.current
+    const vigente = () => !control.signal.aborted && turno === version.current
     cliente.observaciones(estudiante.id, control.signal)
-      .then((o) => { if (!control.signal.aborted) { setLista(o); setFallaLista(false) } })
-      .catch((e) => { if (!control.signal.aborted && !alFallar.current(e)) setFallaLista(true) })
+      .then((o) => { if (vigente()) { setLista(o); setFallaLista(false) } })
+      .catch((e) => { if (!control.signal.aborted && !alFallar.current(e) && vigente()) setFallaLista(true) })
     return () => control.abort()
   }, [cliente, estudiante.id, intento])
 
-  function confirmada(nuevas: Observacion[]) {
-    pendiente.current = null
+  function mostrar(nuevas: Observacion[]) {
+    version.current += 1
     setLista(nuevas)
     setFallaLista(false)
+  }
+
+  function confirmada(nuevas: Observacion[]) {
+    pendiente.current = null
+    mostrar(nuevas)
+    setError('')
+    setAusente(false)
     onTexto('')
     onBloquear(false)
     setEstado('guardada')
   }
 
+  /** Solo cuando consta que el servidor no la guardó: no se llegó a enviar o la rechazó. */
   function noGuardada(motivo: string) {
     pendiente.current = null
     onBloquear(false)
@@ -215,48 +231,82 @@ function Observaciones({ cliente, estudiante, docenteId, onSinPermiso, atender, 
     setError(`La observación no se guardó. ${motivo}`)
   }
 
+  function sinConfirmar(texto: string) {
+    setEstado('incierta')
+    setError(texto)
+  }
+
   /**
    * La API no tiene clave de idempotencia en esta ruta, así que un reenvío a ciegas podría duplicar.
-   * Si se pierde la respuesta, primero se busca la observación en la lista del servidor.
+   * Si se pierde la respuesta, se busca la observación en la lista del servidor. Que no aparezca no
+   * prueba que no se guardó: el envío puede terminar después. Por eso el estado sigue incierto.
+   * Devuelve la lista solo si se pudo leer y la observación no está.
    */
-  async function comprobar() {
+  async function comprobar(): Promise<Observacion[] | null> {
     const p = pendiente.current
-    if (!p) return
+    if (!p) return null
     try {
       const actuales = await cliente.observaciones(estudiante.id)
-      if (vista.current?.signal.aborted) return
-      if (actuales.some((o) => !p.previas.has(o.id) && o.autorId === docenteId && o.texto === p.texto)) return confirmada(actuales)
-      setLista(actuales)
-      noGuardada('Tu texto sigue aquí: puedes guardarlo otra vez.')
+      if (vista.current?.signal.aborted) return null
+      if (actuales.some((o) => !p.previas.has(o.id) && o.autorId === docenteId && o.texto === p.texto)) {
+        confirmada(actuales)
+        return null
+      }
+      mostrar(actuales)
+      setAusente(true)
+      sinConfirmar('La observación todavía no aparece, pero podría llegar en un momento. Vuelve a comprobar. Si la guardas otra vez, podría quedar repetida.')
+      return actuales
     } catch (e) {
-      if (vista.current?.signal.aborted) return
-      if (e instanceof ErrorApi && e.tipo === 'sin-permiso') return onSinPermiso('No pudimos confirmar si la observación se guardó. Ya no tienes acceso a este estudiante.')
-      if (atender(e)) return
-      setEstado('incierta')
-      setError('No pudimos confirmar si la observación se guardó. Compruébalo antes de volver a guardarla.')
+      if (vista.current?.signal.aborted) return null
+      if (e instanceof ErrorApi && e.tipo === 'sin-permiso') onSinPermiso('No pudimos confirmar si la observación se guardó. Ya no tienes acceso a este estudiante.')
+      else if (!atender(e)) sinConfirmar('No pudimos confirmar si la observación se guardó. Compruébalo antes de volver a guardarla.')
+      return null
     }
   }
 
-  async function enviar() {
+  async function enviar(previas: Observacion[] | null) {
+    // Otro envío de esta misma observación quedó sin respuesta: un rechazo ahora no prueba que no se guardó.
+    const incierto = pendiente.current !== null
     const limpio = texto.trim()
-    let previas = lista
     try {
       previas ??= await cliente.observaciones(estudiante.id)
       if (vista.current?.signal.aborted) return
-      pendiente.current = { texto: limpio, previas: new Set(previas.map((o) => o.id)) }
+      // Sin red no se llega a enviar, así que se puede afirmar que no se guardó.
+      if (!incierto && navigator.onLine === false) return noGuardada('No hay conexión. Tu texto sigue aquí.')
+      pendiente.current ??= { texto: limpio, previas: new Set(previas.map((o) => o.id)) }
       const nueva = await cliente.registrarObservacion(estudiante.id, limpio)
       if (vista.current?.signal.aborted) return
       confirmada([nueva, ...previas])
     } catch (e) {
       if (vista.current?.signal.aborted) return
       const tipo = e instanceof ErrorApi ? e.tipo : 'servidor'
-      if (tipo === 'sin-permiso') return onSinPermiso('La observación no se guardó. Ya no tienes acceso a este estudiante.')
+      if (tipo === 'sin-permiso') {
+        return onSinPermiso(`${incierto ? 'No pudimos confirmar si la observación se guardó' : 'La observación no se guardó'}. Ya no tienes acceso a este estudiante.`)
+      }
       if (atender(e)) return
       if (!pendiente.current) return noGuardada('No hay conexión con Ohana. Tu texto sigue aquí.')
-      if (tipo === 'sin-conexion' || tipo === 'servidor') return comprobar()
+      if (incierto || tipo === 'sin-conexion' || tipo === 'servidor') { await comprobar(); return }
       noGuardada('Revisa el texto e inténtalo de nuevo.')
     }
   }
+
+  /** Una sola operación a la vez, aunque se pulse varias veces. */
+  async function ocupar(en: 'guardando' | 'comprobando', operacion: () => Promise<unknown>) {
+    if (ocupado.current) return
+    ocupado.current = true
+    setEstado(en)
+    onBloquear(true)
+    await operacion()
+    ocupado.current = false
+  }
+
+  /** El docente ya leyó que podría repetirse. Aun así, primero se busca por si llegó mientras tanto. */
+  const guardarOtraVez = () => ocupar('comprobando', async () => {
+    const actuales = await comprobar()
+    if (!actuales) return
+    setEstado('guardando')
+    await enviar(actuales)
+  })
 
   async function guardar(e: FormEvent) {
     e.preventDefault()
@@ -266,13 +316,12 @@ function Observaciones({ cliente, estudiante, docenteId, onSinPermiso, atender, 
     if (!largo) return setError('Escribe o dicta la observación.')
     // Mientras el dictado agrega texto no se guarda: podría quedar incompleto.
     if (dictado.campo === 'observacion' && ['escuchando', 'procesando'].includes(dictado.estado)) return
-    ocupado.current = true
-    setError('')
-    setEstado('guardando')
-    onBloquear(true)
-    await (pendiente.current ? comprobar() : enviar())
-    ocupado.current = false
+    // Al comprobar, el aviso sigue a la vista hasta saber el resultado.
+    if (!pendiente.current) { setError(''); setAusente(false) }
+    await (pendiente.current ? ocupar('comprobando', comprobar) : ocupar('guardando', () => enviar(lista)))
   }
+
+  const enCurso = estado === 'guardando' || estado === 'comprobando'
 
   return (
     <section className="acompanar" aria-labelledby="observaciones-titulo">
@@ -281,12 +330,16 @@ function Observaciones({ cliente, estudiante, docenteId, onSinPermiso, atender, 
       <form onSubmit={guardar}>
         <CampoDictado nombre="observacion" etiqueta={`Observación sobre ${estudiante.alias}`} ayuda="Por ejemplo: pidió una pausa y luego volvió a la actividad."
           maximo={MAX_OBSERVACION} texto={texto} onTexto={(t) => { onTexto(t); if (estado === 'guardada') setEstado('editando') }} dictado={dictado} fijo={bloqueada} />
-        <button className="boton" aria-disabled={estado === 'guardando'}>
-          {estado === 'incierta' ? 'Comprobar si se guardó' : 'Confirmar y guardar'}
-        </button>
+        <div className="acompanar-acciones">
+          <button className="boton" aria-disabled={enCurso}>
+            {estado === 'incierta' || estado === 'comprobando' ? 'Comprobar si se guardó' : 'Confirmar y guardar'}
+          </button>
+          {ausente && <button type="button" className="boton secundario" aria-disabled={enCurso} onClick={guardarOtraVez}>Guardar otra vez</button>}
+        </div>
       </form>
       <p role="status">
         {estado === 'guardando' && 'Guardando…'}
+        {estado === 'comprobando' && 'Comprobando…'}
         {estado === 'guardada' && `La observación de ${estudiante.alias} quedó guardada.`}
       </p>
       <div role="alert">{error && <p className="login-error"><span>{error}</span></p>}</div>

@@ -177,6 +177,12 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
         return r
     }
 
+    /** Lo mismo para las observaciones, que identifican al estudiante con ninoId. */
+    function observacionesDe(perfilId: string, lista: Observacion[]): Observacion[] {
+        if (lista.some((o) => o.ninoId !== perfilId)) throw new ErrorApi('servidor')
+        return lista
+    }
+
     /**
      * Lecturas con "la última gana": cada consulta nueva cancela la anterior del mismo canal
      * y descarta su resultado si llegara igual. Devuelve null cuando la respuesta quedó vieja.
@@ -230,11 +236,11 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
 
     /** Las 25 más recientes primero. */
     observaciones: async (perfilId: string, senal?: AbortSignal) =>
-      (await pedir<Observaciones>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/observaciones`, senal })).observaciones,
+      observacionesDe(perfilId, (await pedir<Observaciones>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/observaciones`, senal })).observaciones),
 
     /** Sin reintento automático: esta ruta no tiene clave de idempotencia y repetir podría duplicar. */
-    registrarObservacion: (perfilId: string, texto: string) =>
-      pedir<Observacion>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/observaciones`, cuerpo: { texto } }),
+    registrarObservacion: async (perfilId: string, texto: string) =>
+      observacionesDe(perfilId, [await pedir<Observacion>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/observaciones`, cuerpo: { texto } })])[0],
 
     listarPerfiles: (senal?: AbortSignal) => pedir<Perfiles>({ metodo: 'GET', ruta: '/ninos', senal }),
 
