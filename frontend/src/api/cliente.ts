@@ -31,6 +31,7 @@ export type Dictado = Json<'procesarVozDocente', 200>
 export type SeleccionAbc = Extract<Dictado, { abc: unknown }>['abc']
 export type Observaciones = Json<'listarObservacionesAula', 200>
 export type Observacion = Json<'registrarObservacionAula', 201>
+export type Documento = Json<'subirDocumento', 201>['documento']
 
 /** Estados que puede mostrar la vista. Nunca incluyen el mensaje del servidor ni datos del niño. */
 export type TipoError =
@@ -45,13 +46,16 @@ export type TipoError =
 export class ErrorApi extends Error {
     readonly tipo: TipoError
     readonly traceId?: string
+    /** Código HTTP, si hubo respuesta: distingue errores del mismo tipo, como 502 y 503. */
+    readonly estado?: number
     /** Un intento anterior de la misma escritura quedó sin respuesta: el servidor pudo haberla guardado. */
     intentoPrevioIncierto = false
-    constructor(tipo: TipoError, traceId?: string) {
+    constructor(tipo: TipoError, traceId?: string, estado?: number) {
         super(MENSAJES[tipo])
         this.name = 'ErrorApi'
         this.tipo = tipo
         this.traceId = traceId
+        this.estado = estado
     }
 }
 
@@ -90,6 +94,8 @@ export const nuevaClave = () => crypto.randomUUID()
 
 /** Igual que el resto del frontend (sesion.ts, consentimiento.ts). */
 export const LIMITE_MS = 15_000
+/** Solo para subir documentos: 5 MiB ocupan casi 7 MB en base64 y con datos móviles tardan cerca de un minuto. */
+export const LIMITE_SUBIDA_MS = 120_000
 
 export type OpcionesCliente = {
     base?: string
@@ -107,6 +113,7 @@ type Peticion = {
     audio?: ArrayBuffer
     cabeceras?: Record<string, string>
     senal?: AbortSignal
+    limiteMs?: number
     /** Token fijo para esta petición. Si no se da, se lee la sesión actual. */
     token?: string | null
 }
@@ -128,10 +135,10 @@ function esperarReintento(ms: number, finSesion?: AbortSignal): Promise<void> {
 }
 
 export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesionTerminada, fetch: f = fetch }: OpcionesCliente) {
-    async function pedir<T>({ metodo, ruta, cuerpo, audio, cabeceras, senal, token: fijo }: Peticion): Promise<T> {
+    async function pedir<T>({ metodo, ruta, cuerpo, audio, cabeceras, senal, limiteMs = LIMITE_MS, token: fijo }: Peticion): Promise<T> {
         if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
         const token = fijo === undefined ? obtenerToken() : fijo
-        const limite = AbortSignal.timeout(LIMITE_MS)
+        const limite = AbortSignal.timeout(limiteMs)
         const senales = [limite]
         if (senal) senales.push(senal)
         if (finSesion) senales.push(finSesion)
@@ -161,7 +168,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
         // Un 401 tardío de otra sesión no puede cerrar la actual.
         if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
         if (r.status === 401 && token && token === obtenerToken()) onSesionTerminada?.()
-        if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r))
+        if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r), r.status)
         if (r.status === 204) return undefined as T
         try {
             return (await r.json()) as T
@@ -305,6 +312,29 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
                 ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/cierre`,
                 cuerpo: { efectividad },
             }),
+
+        /** DECE_INCLUSION: documentos de un estudiante, sin su contenido. El sha256 permite reconocer uno ya guardado. */
+        documentos: async (perfilId: string, senal?: AbortSignal): Promise<Documento[]> => {
+            const { documentos } = await pedir<Json<'listarDocumentos', 200>>({ metodo: 'GET', ruta: `/documentos?studentId=${id(perfilId)}`, senal })
+            if (!Array.isArray(documentos) || documentos.some((d) => d.studentId !== perfilId)) throw new ErrorApi('servidor')
+            return documentos
+        },
+
+        /**
+         * Guarda un PDF. Se envía una sola vez, sin reintento automático: la ruta no tiene clave de
+         * idempotencia y repetir podría duplicarlo.
+         */
+        subirDocumento: async (perfilId: string, contenidoBase64: string, senal?: AbortSignal): Promise<Documento> => {
+            const r = await pedir<Json<'subirDocumento', 201>>({
+                metodo: 'POST',
+                ruta: '/documentos',
+                cuerpo: { studentId: perfilId, contentType: 'application/pdf', contenidoBase64 },
+                senal,
+                limiteMs: LIMITE_SUBIDA_MS,
+            })
+            if (r?.documento?.studentId !== perfilId) throw new ErrorApi('servidor')
+            return r.documento
+        },
     }
 }
 
