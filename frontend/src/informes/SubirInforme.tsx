@@ -10,7 +10,7 @@ import '../estilos/informes.css'
 import { ElegirPdf } from './ElegirPdf'
 import { ResumenVoz } from './ResumenVoz'
 import { RevisionEnvio } from './RevisionEnvio'
-import { huella, LIMITES, noAdmitidas, ordenar, SIMULACION, tamano } from './servicio'
+import { huella, LIMITES, noAdmitidas, ordenar, SIMULACION, SIN_VER, sumarVista, tamano } from './servicio'
 import { Foto, TomarFoto } from './TomarFoto'
 import { useEnvio, type Archivo } from './useEnvio'
 
@@ -95,6 +95,8 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
   const [paso, setPaso] = useState<Paso>('editar')
   const [fallo, setFallo] = useState('')
   const [reducidas, setReducidas] = useState(false)
+  // Páginas vistas de cada archivo. Las del PDF elegido cuentan desde que se elige.
+  const [vistas, setVistas] = useState({ pdf: SIN_VER, propio: SIN_VER })
   // Lo que el servidor confirma sale del borrador: al seguir editando queda solo lo que falta.
   const envio = useEnvio(cliente, estudiante.id, (via) => {
     if (via === 'pdf') return setPdf(null)
@@ -152,6 +154,7 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
       }
       if (!vigente.current) return
       setReducidas(menores)
+      setVistas((antes) => ({ ...antes, propio: SIN_VER }))
       envio.preparar(nuevos)
       setPaso('revisar')
     } catch {
@@ -209,7 +212,7 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
         <p><strong>Usa solo datos ficticios.</strong></p>
       </div>
       <div className="informe-vias" inert={fijo}>
-        <ElegirPdf hayPdf={pdf !== null} onPendiente={marcar('pdf')} onUsar={(nuevo) => { setPdf(nuevo); setAviso('El PDF está en la revisión.') }} />
+        <ElegirPdf hayPdf={pdf !== null} onPendiente={marcar('pdf')} onUsar={(nuevo, vistasAlElegir) => { setPdf(nuevo); setVistas((antes) => ({ ...antes, pdf: vistasAlElegir })); setAviso('El PDF está en la revisión.') }} />
         <TomarFoto cuantas={fotos.length} onPendiente={marcar('foto')} onUsar={(imagen) => {
           const id = siguiente.current++
           setFotos((antes) => [...antes, { id, imagen }])
@@ -220,7 +223,8 @@ function Formulario({ estudiante, cliente }: PropsFormulario) {
       <section className="permiso informe-revision" aria-labelledby="revision" {...zona}>
         <h2 id="revision" ref={revision} tabIndex={-1}>Revisión</h2>
         <p role="status">{aviso}</p>
-        {paso === 'revisar' ? <RevisionEnvio estudiante={estudiante} envio={envio} reducidas={reducidas} onEditar={editar} /> : (
+        {paso === 'revisar' ? <RevisionEnvio estudiante={estudiante} envio={envio} reducidas={reducidas} vistas={vistas}
+          onVista={(via, pagina, total) => setVistas((antes) => ({ ...antes, [via]: sumarVista(antes[via], pagina, total) }))} onEditar={editar} /> : (
           <>
             {!hayContenido && <p>Todavía no hay nada para el perfil de {estudiante.alias}.</p>}
             {pdf && (

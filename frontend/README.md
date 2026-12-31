@@ -68,7 +68,7 @@ Para probar sin conexión, entra con `inclusion@example.test`, elige "Offline" e
 
 En `/inclusion`, elige "Agregar informe" en la tarjeta de un estudiante. Se puede agregar un PDF, fotos y un resumen escrito o dictado. Usa solo datos ficticios.
 
-- **Guardado:** `POST /documentos`, un archivo a la vez. El PDF elegido va sin cambios. Las fotos y el resumen se unen en otro PDF, creado en el navegador. Antes de enviar se ven los dos y se confirma el estudiante.
+- **Guardado:** `POST /documentos`, un archivo a la vez. El PDF elegido va sin cambios. Las fotos y el resumen se unen en otro PDF, creado en el navegador. Antes de enviar hay que ver todas las páginas y confirmar el estudiante. Si una página no se puede mostrar, no se puede adjuntar.
 - **Sin respuesta:** nada se reenvía solo. "Comprobar" busca el archivo por su sha256 en `GET /documentos`. Solo si no aparece se puede enviar otra vez.
 - **Límites del servidor:** no evita duplicados, no permite borrar y no guarda el nombre ni el tipo de informe.
 - **Tamaño:** 5 MB por archivo y 5 fotos (`LIMITES`, en `src/informes/servicio.ts`). Si las fotos no caben, se reducen y se avisa. Subir un archivo espera hasta 120 segundos.

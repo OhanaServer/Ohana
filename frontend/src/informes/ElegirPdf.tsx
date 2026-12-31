@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { Icono } from '../componentes/Icono'
-import { LIMITES, tamano } from './servicio'
+import { LIMITES, SIN_VER, sumarVista, tamano, type Vistas } from './servicio'
 import type { FalloVista, VistaPdf } from './VistaPdf'
 
 type Fallo = 'noEsPdf' | 'formato' | 'incompleto' | 'vacio' | 'grande' | 'ilegible' | FalloVista
-type Elegido = { archivo: File; Vista: ComponentType<Parameters<typeof VistaPdf>[0]>; lista: boolean; turno: number }
-type Props = { hayPdf: boolean; onUsar: (pdf: File) => void; onPendiente: (pendiente: boolean) => void }
+type Elegido = { archivo: File; Vista: ComponentType<Parameters<typeof VistaPdf>[0]>; vistas: Vistas; turno: number }
+type Props = { hayPdf: boolean; onUsar: (pdf: File, vistas: Vistas) => void; onPendiente: (pendiente: boolean) => void }
 
 const FALLOS: Record<Fallo, string> = {
   noEsPdf: 'Este archivo no es un PDF. Elige otro.',
@@ -57,7 +57,7 @@ export function ElegirPdf({ hayPdf, onUsar, onPendiente }: Props) {
     const modulo = motivo ? null : await import('./VistaPdf').catch(() => null)
     if (mio !== turno.current) return
     setFallo(motivo ?? (modulo ? null : 'visor'))
-    setElegido(modulo && { archivo, Vista: modulo.VistaPdf, lista: false, turno: mio })
+    setElegido(modulo && { archivo, Vista: modulo.VistaPdf, vistas: SIN_VER, turno: mio })
     onPendiente(modulo !== null)
   }
 
@@ -84,9 +84,9 @@ export function ElegirPdf({ hayPdf, onUsar, onPendiente }: Props) {
         <div className="confirmar">
           <h3 ref={titulo} tabIndex={-1}>{elegido.archivo.name}</h3>
           <p>{tamano(elegido.archivo.size)}</p>
-          <elegido.Vista key={elegido.turno} pdf={elegido.archivo} onFallo={rechazar} onLista={() => setElegido((e) => e && { ...e, lista: true })} />
+          <elegido.Vista key={elegido.turno} pdf={elegido.archivo} onFallo={rechazar} onVista={(pagina, total) => setElegido((e) => e && { ...e, vistas: sumarVista(e.vistas, pagina, total) })} />
           <div className="decisiones">
-            <button type="button" className="boton secundario" aria-disabled={!elegido.lista} onClick={() => { if (elegido.lista) { onUsar(elegido.archivo); soltar() } }}>Usar este PDF</button>
+            <button type="button" className="boton secundario" aria-disabled={elegido.vistas.total === 0} onClick={() => { if (elegido.vistas.total > 0) { onUsar(elegido.archivo, elegido.vistas); soltar() } }}>Usar este PDF</button>
             <button type="button" className="boton secundario" onClick={soltar}>Descartar</button>
           </div>
         </div>

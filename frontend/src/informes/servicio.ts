@@ -25,6 +25,12 @@ export function tamano(bytes: number): string {
   return `${(bytes / (enMb ? MB : 1024)).toLocaleString('es-EC', { maximumFractionDigits: 1 })} ${enMb ? 'MB' : 'KB'}`
 }
 
+/** Páginas de un PDF que ya se mostraron completas. total 0: todavía no se sabe cuántas tiene. */
+export type Vistas = { paginas: number[]; total: number }
+export const SIN_VER: Vistas = { paginas: [], total: 0 }
+export const sumarVista = ({ paginas }: Vistas, pagina: number, total: number): Vistas =>
+  ({ paginas: paginas.includes(pagina) ? paginas : [...paginas, pagina], total })
+
 /** Huella con la que el servidor identifica cada archivo. */
 export async function huella(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const resumen = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))

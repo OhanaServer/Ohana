@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { getDocument, GlobalWorkerOptions, OPS, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 
 // Este archivo se carga solo al elegir un PDF. Todo sale de nuestra propia app, sin CDN.
@@ -20,22 +20,32 @@ class RecursosPropios {
   }
 }
 
+/** Si una imagen no se puede leer, la librería deja su lugar en blanco y no avisa. En un informe escaneado sería toda la página. */
+async function imagenesCompletas(pagina: PDFPageProxy): Promise<boolean> {
+  const { fnArray, argsArray } = await pagina.getOperatorList()
+  const imagenes = fnArray.flatMap((orden, i) => orden === OPS.paintImageXObject || orden === OPS.paintImageXObjectRepeat ? [String(argsArray[i][0])] : [])
+  // Con una función, get espera a que la imagen llegue. Una dañada llega vacía.
+  const leidas = await Promise.all(imagenes.map((id) => new Promise((listo) => (id.startsWith('g_') ? pagina.commonObjs : pagina.objs).get(id, listo))))
+  return leidas.every(Boolean)
+}
+
 const ANCHO = 1200 // píxeles: se lee bien al ampliar
 const AREA_MAXIMA = 5_000_000 // los celulares fallan con imágenes enormes
 
 export type FalloVista = 'danado' | 'clave' | 'visor'
-type Props = { pdf: Blob; onLista: () => void; onFallo: (motivo: FalloVista) => void }
+/** onVista avisa de cada página que se mostró completa y de cuántas hay. */
+type Props = { pdf: Blob; onVista: (pagina: number, total: number) => void; onFallo: (motivo: FalloVista) => void }
 
 /** Dibuja cada página como imagen. No crea enlaces ni campos y no ejecuta scripts del archivo. */
-export function VistaPdf({ pdf, onLista, onFallo }: Props) {
+export function VistaPdf({ pdf, onVista, onFallo }: Props) {
   const [documento, setDocumento] = useState<PDFDocumentProxy | null>(null)
   const [numero, setNumero] = useState(1)
   const [dibujada, setDibujada] = useState(0) // última página lista; 0: ninguna
   const [ilegible, setIlegible] = useState(0) // página que no se pudo dibujar
   const lienzo = useRef<HTMLCanvasElement>(null)
-  const avisar = useRef({ onLista, onFallo })
+  const avisar = useRef({ onVista, onFallo })
 
-  useEffect(() => { avisar.current = { onLista, onFallo } })
+  useEffect(() => { avisar.current = { onVista, onFallo } })
   useEffect(() => {
     let vigente = true
     let cerrar = () => {}
@@ -71,9 +81,11 @@ export function VistaPdf({ pdf, onLista, onFallo }: Props) {
       destino.height = Math.max(1, Math.floor(viewport.height))
       tarea = pagina.render({ canvas: destino, viewport })
       await tarea.promise
+      const completa = await imagenesCompletas(pagina)
       if (!vigente) return
+      if (!completa) throw new Error('Página incompleta')
       setDibujada(numero)
-      avisar.current.onLista()
+      avisar.current.onVista(numero, documento.numPages)
     })().catch(() => {
       if (!vigente) return
       if (numero === 1) avisar.current.onFallo('danado')
@@ -100,7 +112,7 @@ export function VistaPdf({ pdf, onLista, onFallo }: Props) {
 
   return (
     <div className="vista-pdf">
-      <p role="status">{ilegible ? `No pudimos mostrar la página ${ilegible}.` : lista ? `Página ${numero} de ${total}` : 'Preparando la vista previa…'}</p>
+      <p role="status">{ilegible ? `No pudimos mostrar la página ${ilegible}: está dañada o le falta algo. Así este PDF no se puede adjuntar. Usa otra copia.` : lista ? `Página ${numero} de ${total}` : 'Preparando la vista previa…'}</p>
       <canvas ref={lienzo} role="img" aria-label={`Vista previa de la página ${numero}`} hidden={!lista} />
       {total > 1 && (
         <div className="decisiones">

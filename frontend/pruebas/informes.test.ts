@@ -144,13 +144,19 @@ async function elegirPdf(contenido: BlobPart[], nombre = 'informe.pdf') {
   Object.defineProperty(entrada, 'files', { value: [new File(contenido, nombre, { type: 'application/pdf' })], configurable: true })
   await act(async () => { entrada.dispatchEvent(new window.Event('change', { bubbles: true })) })
 }
-/** PDF ficticio con un cuadro por página. "extra" agrega entradas al documento. */
-function crearPdf({ paginas = 1, extra = '', cola = '', anotaciones = '' } = {}): string {
+/** PDF ficticio con un cuadro por página. "extra" agrega entradas al documento y "mala" es el objeto de la página 2. */
+function crearPdf({ paginas = 1, extra = '', cola = '', anotaciones = '', mala = 0 } = {}): string {
   const objetos = [
     `<</Type/Catalog/Pages 2 0 R${extra}>>`,
-    `<</Type/Pages/Count ${paginas}/Kids[${Array.from({ length: paginas }, () => '4 0 R').join(' ')}]>>`,
+    `<</Type/Pages/Count ${paginas}/Kids[${Array.from({ length: paginas }, (_, i) => `${i === 1 && mala || 4} 0 R`).join(' ')}]>>`,
     '<</Length 17>>\nstream\n10 10 50 50 re f\n\nendstream',
     `<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]/Contents 3 0 R${anotaciones}>>`,
+    // Página con una imagen dañada: se dibujaría en blanco.
+    ...(mala ? [
+      '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]/Contents 6 0 R/Resources<</XObject<</Foto 7 0 R>>>>>>',
+      '<</Length 28>>\nstream\n200 0 0 300 0 0 cm /Foto Do\nendstream',
+      '<</Type/XObject/Subtype/Image/Width 64/Height 64/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/DCTDecode/Length 6>>\nstream\nbasura\nendstream',
+    ] : []),
   ]
   let pdf = '%PDF-1.7\n'
   const lugares = objetos.map((o, i) => {
@@ -158,7 +164,7 @@ function crearPdf({ paginas = 1, extra = '', cola = '', anotaciones = '' } = {})
     pdf += `${i + 1} 0 obj\n${o}\nendobj\n`
     return `${String(lugar).padStart(10, '0')} 00000 n \n`
   })
-  return `${pdf}xref\n0 5\n0000000000 65535 f \n${lugares.join('')}trailer\n<</Size 5/Root 1 0 R${cola}>>\nstartxref\n${pdf.length}\n%%EOF`
+  return `${pdf}xref\n0 ${objetos.length + 1}\n0000000000 65535 f \n${lugares.join('')}trailer\n<</Size ${objetos.length + 1}/Root 1 0 R${cola}>>\nstartxref\n${pdf.length}\n%%EOF`
 }
 
 /** Elige un PDF válido y espera su vista previa. */
@@ -651,7 +657,23 @@ function almacen() {
 async function revisar() {
   await pulsar('Adjuntar al perfil de Sol')
   await esperar('revisar lo que se envía', () => /¿Adjuntar al perfil de Sol, Inicial 2\?/.test(texto()))
-  await esperar('ver los archivos', () => boton('Sí, adjuntar').getAttribute('aria-disabled') === 'false')
+  await verTodo()
+}
+const listoParaEnviar = () => boton('Sí, adjuntar').getAttribute('aria-disabled') === 'false'
+/** Pasa todas las páginas de los archivos que se van a enviar. */
+async function verTodo() {
+  await esperar('ver los archivos', () => {
+    const vistas = Array.from(document.querySelectorAll('.informe-revision .vista-pdf'))
+    return vistas.length > 0 && vistas.length === document.querySelectorAll('.informe-revision .ficha').length && vistas.every((v) => /Página \d+ de/.test(v.textContent!))
+  })
+  for (const vista of document.querySelectorAll('.informe-revision .vista-pdf')) {
+    const siguiente = Array.from(vista.querySelectorAll('button')).find((b) => b.textContent === 'Siguiente')
+    for (let n = 2; siguiente && siguiente.getAttribute('aria-disabled') === 'false'; n++) {
+      await act(async () => siguiente.click())
+      await esperar(`ver la página ${n}`, () => vista.textContent!.includes(`Página ${n} de`))
+    }
+  }
+  await esperar('poder adjuntar', listoParaEnviar)
 }
 async function adjuntar() {
   await revisar()
@@ -712,6 +734,66 @@ test('guardar: el PDF va sin cambios, las fotos y el resumen en otro, y solo se 
   assert.match(revision(), /Todavía no hay nada/)
   assert.equal(resumenEscrito(), '')
 })
+
+test('revisión: no se puede adjuntar un PDF de 3 páginas sin verlas todas', async (t) => {
+  const { cuantas } = await abrirNormal(t)
+  const siguiente = async (zona: string, pagina: number) => {
+    const b = Array.from(document.querySelectorAll(`${zona} button`)).find((x) => x.textContent === 'Siguiente') as HTMLButtonElement
+    await act(async () => b.click())
+    await esperar(`ver la página ${pagina}`, () => document.querySelector(zona)!.textContent!.includes(`Página ${pagina} de 3`))
+  }
+  const abrirRevision = async () => {
+    await pulsar('Adjuntar al perfil de Sol')
+    await esperar('ver el archivo', () => /Página 1 de 3/.test(revision()))
+  }
+  await verPdf(crearPdf({ paginas: 3 }))
+  await pulsar('Usar este PDF')
+  await abrirRevision()
+  assert.ok(!listoParaEnviar(), 'se pudo adjuntar viendo solo la página 1')
+  await pulsar('Sí, adjuntar')
+  assert.equal(cuantas(SUBIR), 0)
+  assert.match(revision(), /Faltan 2 páginas por ver/)
+  await siguiente('.informe-revision', 2)
+  assert.match(revision(), /Falta 1 página por ver/)
+  assert.ok(!listoParaEnviar())
+  await siguiente('.informe-revision', 3)
+  assert.match(revision(), /Viste todas las páginas/)
+  assert.ok(listoParaEnviar())
+  // Las que se ven al elegir el PDF también cuentan, pero solo para ese archivo.
+  await pulsar('Seguir editando')
+  await verPdf(crearPdf({ paginas: 3 }))
+  await siguiente('.vista-pdf', 2)
+  await siguiente('.vista-pdf', 3)
+  await pulsar('Usar este PDF')
+  await abrirRevision()
+  await esperar('poder adjuntar', listoParaEnviar)
+  await pulsar('Seguir editando')
+  await verPdf(crearPdf({ paginas: 3 }))
+  await pulsar('Usar este PDF')
+  await abrirRevision()
+  assert.match(revision(), /Faltan 2 páginas por ver/)
+  assert.ok(!listoParaEnviar())
+})
+
+for (const [caso, mala, total] of [['no se puede abrir', 9, 2], ['tiene una imagen dañada', 5, 3]] as const) {
+  test(`revisión: si una página ${caso}, no se puede adjuntar y se explica`, async (t) => {
+    const { cuantas } = await abrirNormal(t)
+    await verPdf(crearPdf({ paginas: 3, mala }))
+    await pulsar('Usar este PDF')
+    await pulsar('Adjuntar al perfil de Sol')
+    await esperar('ver el archivo', () => revision().includes(`Página 1 de ${total}`))
+    await pulsar('Siguiente')
+    await esperar('ver el motivo', () => /No pudimos mostrar la página 2.*no se puede adjuntar/.test(revision()))
+    if (total === 3) {
+      await pulsar('Siguiente')
+      await esperar('ver la página 3', () => /Página 3 de 3/.test(revision()))
+    }
+    assert.match(revision(), /Falta 1 página por ver/)
+    await pulsar('Sí, adjuntar')
+    assert.ok(!listoParaEnviar())
+    assert.equal(cuantas(SUBIR), 0)
+  })
+}
 
 test('guardar: si uno falla se dice cuál y se completa solo ese', async (t) => {
   const { lista, guardar, listar } = almacen()
@@ -888,7 +970,8 @@ async function simular(t: TestContext, final: string, alias: string) {
   await conPdf()
   await escribir('Resumen')
   await pulsar(`Adjuntar al perfil de ${alias}`)
-  await esperar('ver los archivos', () => hayBoton('Sí, adjuntar') && boton('Sí, adjuntar').getAttribute('aria-disabled') === 'false')
+  await esperar('revisar lo que se envía', () => hayBoton('Sí, adjuntar'))
+  await verTodo()
   await pulsar('Sí, adjuntar')
 }
 
