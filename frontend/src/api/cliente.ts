@@ -26,13 +26,17 @@ export type Valoracion = Json<'valorar', 200>
 /** Paginación del historial: el contrato acepta limite (1–100) y desde (posición inicial). */
 export type PaginaHistorial = { limite?: number; desde?: number }
 export type PautasDeAula = Json<'pautasDeAula', 200>
+export type RespuestaChat = Json<'consultarChatPedagogico', 200>
+export type Dictado = Json<'procesarVozDocente', 200>
+export type Observaciones = Json<'listarObservacionesAula', 200>
+export type Observacion = Json<'registrarObservacionAula', 201>
 
 /** Estados que puede mostrar la vista. Nunca incluyen el mensaje del servidor ni datos del niño. */
 export type TipoError =
     | 'sin-sesion' // 401
     | 'sin-permiso' // 403
     | 'no-encontrado' // 404
-    | 'datos-invalidos' // 400, 413
+    | 'datos-invalidos' // 400, 413, 422
     | 'conflicto' // 409
     | 'sin-conexion' // fallo de red
     | 'servidor' // 5xx o respuesta inesperada
@@ -64,7 +68,7 @@ function tipoPorEstado(estado: number): TipoError {
     if (estado === 401) return 'sin-sesion'
     if (estado === 403) return 'sin-permiso'
     if (estado === 404) return 'no-encontrado'
-    if (estado === 400 || estado === 413) return 'datos-invalidos'
+    if (estado === 400 || estado === 413 || estado === 422) return 'datos-invalidos'
     if (estado === 409) return 'conflicto'
     return 'servidor'
 }
@@ -98,6 +102,8 @@ type Peticion = {
     metodo: 'GET' | 'POST' | 'PUT'
     ruta: string
     cuerpo?: unknown
+    /** Dictado en PCM. Se envía tal cual, sin JSON. */
+    audio?: ArrayBuffer
     cabeceras?: Record<string, string>
     senal?: AbortSignal
     /** Token fijo para esta petición. Si no se da, se lee la sesión actual. */
@@ -121,7 +127,7 @@ function esperarReintento(ms: number, finSesion?: AbortSignal): Promise<void> {
 }
 
 export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesionTerminada, fetch: f = fetch }: OpcionesCliente) {
-    async function pedir<T>({ metodo, ruta, cuerpo, cabeceras, senal, token: fijo }: Peticion): Promise<T> {
+    async function pedir<T>({ metodo, ruta, cuerpo, audio, cabeceras, senal, token: fijo }: Peticion): Promise<T> {
         if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
         const token = fijo === undefined ? obtenerToken() : fijo
         const limite = AbortSignal.timeout(LIMITE_MS)
@@ -139,10 +145,11 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
                 headers: {
                     Accept: 'application/json',
                     ...(cuerpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+                    ...(audio ? { 'Content-Type': 'audio/pcm' } : {}),
                     ...(token ? { Authorization: `Bearer ${token}` } : {}),
                     ...cabeceras,
                 },
-                body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+                body: audio ?? (cuerpo === undefined ? undefined : JSON.stringify(cuerpo)),
             })
         } catch (e) {
             if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
@@ -163,6 +170,12 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
     }
 
     const id = (valor: string) => encodeURIComponent(valor)
+
+    /** Una respuesta de otro estudiante no llega a la vista. */
+    function soloDe<T extends { student_id: string }>(perfilId: string, r: T): T {
+        if (r.student_id !== perfilId) throw new ErrorApi('servidor')
+        return r
+    }
 
     /**
      * Lecturas con "la última gana": cada consulta nueva cancela la anterior del mismo canal
@@ -203,6 +216,25 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
     /** Solo pautas de aula autorizadas para el docente: sin historia clínica, informes ni clips. */
     pautasDeAula: (perfilId: string, senal?: AbortSignal) =>
       pedir<PautasDeAula>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/pautas`, senal }),
+
+    /** Sugerencia de aula. El servidor no guarda la conversación. */
+    chat: async (perfilId: string, consulta: string, senal?: AbortSignal) =>
+      soloDe(perfilId, await pedir<RespuestaChat>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/chat`, cuerpo: { consulta }, senal })),
+
+    /** Pasa a texto un dictado de hasta 8 s. El texto vuelve editable y no queda registrado. */
+    dictar: async (perfilId: string, audio: ArrayBuffer, senal?: AbortSignal) => {
+      const r = soloDe(perfilId, await pedir<Dictado>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/voz?modo=libre`, audio, senal }))
+      if (!('texto' in r)) throw new ErrorApi('servidor')
+      return r.texto
+    },
+
+    /** Las 25 más recientes primero. */
+    observaciones: async (perfilId: string, senal?: AbortSignal) =>
+      (await pedir<Observaciones>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/observaciones`, senal })).observaciones,
+
+    /** Sin reintento automático: esta ruta no tiene clave de idempotencia y repetir podría duplicar. */
+    registrarObservacion: (perfilId: string, texto: string) =>
+      pedir<Observacion>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/observaciones`, cuerpo: { texto } }),
 
     listarPerfiles: (senal?: AbortSignal) => pedir<Perfiles>({ metodo: 'GET', ruta: '/ninos', senal }),
 

@@ -131,11 +131,11 @@ export function App() {
   }
 
   function docente(pagina: 'lista' | 'ficha') {
-    if (!sesion) return pedirSesion({ elegido: 'DOCENTE' })
+    if (!activa || !sesion) return pedirSesion({ elegido: 'DOCENTE' })
     if (sesion.rol !== 'DOCENTE') return espacio('DOCENTE')
     return pagina === 'lista'
       ? <MisEstudiantes sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
-      : <FichaPautas sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+      : <FichaPautas sesion={sesion} cliente={activa.cliente} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
   function inclusion() {

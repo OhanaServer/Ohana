@@ -1,0 +1,325 @@
+// OH-42: chat pedagógico y observaciones de aula. Se corren con: npm test
+import assert from 'node:assert/strict'
+import { after, test, type TestContext } from 'node:test'
+import { Window } from 'happy-dom'
+import { act, createElement } from 'react'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { createServer } from 'vite'
+import { aPcm16 } from '../src/docente/pcm.ts'
+
+const ventana = new Window({ url: 'http://localhost/' })
+Object.assign(globalThis, {
+  window: ventana, document: ventana.document, history: ventana.history, FormData: ventana.FormData, HTMLElement: ventana.HTMLElement,
+  requestAnimationFrame: ventana.requestAnimationFrame.bind(ventana),
+  cancelAnimationFrame: ventana.cancelAnimationFrame.bind(ventana),
+  IS_REACT_ACT_ENVIRONMENT: true,
+})
+ventana.setTimeout = setTimeout as never
+after(() => ventana.happyDOM.close())
+const { createRoot } = await import('react-dom/client')
+const vite = await createServer({
+  configFile: false, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true },
+})
+const { App } = await vite.ssrLoadModule('/src/App.tsx').finally(() => vite.close())
+
+const DOCENTE = 'a1'
+const NICO = { id: 'p5', alias: 'Nico', cursoId: 'c1', cursoNombre: 'Inicial 2' }
+const LUNA = { ...NICO, id: 'p6', alias: 'Luna' }
+const nota = (id: string, texto: string, autorId = DOCENTE) => ({ id, ninoId: 'p5', autorId, texto, fecha: '2026-12-30T15:00:00.000Z' })
+const API = '/api/v1/ninos/p5/'
+const fallo = (status: number) => () => Response.json({ code: 'X' }, { status })
+const sinRed = () => Promise.reject(new TypeError('Sin red'))
+type Llamada = { que: string; init: RequestInit }
+type AMedida = Record<string, (n: number, init: RequestInit) => Response | Promise<Response>>
+
+async function abrir(t: TestContext, aMedida: AMedida = {}) {
+  const llamadas: Llamada[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const que = init.method + ' ' + url
+    llamadas.push({ que, init })
+    if (aMedida[que]) return aMedida[que](llamadas.filter(l => l.que === que).length, init)
+    if (url.endsWith('/auth/institucional')) {
+      return Response.json({ id: DOCENTE, rol: 'DOCENTE', token: 'ficticio', vence: new Date(Date.now() + 60000).toISOString() })
+    }
+    if (url.endsWith('/docentes/me/estudiantes')) return Response.json({ estudiantes: [NICO, LUNA] })
+    if (url.endsWith('/pautas')) return Response.json({ pautas: [{ materia: null, pauta: 'Avisar antes de cambiar' }] })
+    if (que.startsWith('GET ') && url.endsWith('/observaciones')) return Response.json({ observaciones: [] })
+    throw new Error('Petición inesperada ' + que)
+  })
+  const router = createMemoryRouter([{ path: '*', Component: App }], { initialEntries: ['/login'] })
+  const contenedor = document.body.appendChild(document.createElement('div'))
+  const raiz = createRoot(contenedor)
+  t.after(async () => {
+    await act(async () => raiz.unmount())
+    router.dispose()
+    contenedor.remove()
+  })
+  await act(async () => raiz.render(createElement(RouterProvider, { router })))
+  document.querySelector<HTMLInputElement>('[name=correo]')!.value = 'docente@example.test'
+  document.querySelector<HTMLInputElement>('[name=clave]')!.value = 'clave-ficticia-123'
+  await pulsar('Entrar')
+  const ir = async (id: string) => act(async () => router.navigate('/docente/estudiantes/' + id))
+  await ir('p5')
+  return { llamadas, ir, router, cuantas: (que: string) => llamadas.filter(l => l.que === que).length }
+}
+
+const boton = (texto: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.startsWith(texto))
+async function pulsar(texto: string) {
+  const b = boton(texto)
+  assert.ok(b, 'Falta el botón ' + texto)
+  await act(async () => b.click())
+}
+const campo = (nombre: string) => document.querySelector<HTMLTextAreaElement>(`textarea[name=${nombre}]`)!
+async function escribir(nombre: string, texto: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(campo(nombre)), 'value')!.set!.call(campo(nombre), texto)
+    campo(nombre).dispatchEvent(new ventana.Event('input', { bubbles: true }) as never)
+  })
+}
+const pagina = () => document.body.textContent!
+
+test('el chat muestra la sugerencia como sugerencia y no registra nada', async t => {
+  const { cuantas, llamadas } = await abrir(t, {
+    ['POST ' + API + 'chat']: () => Response.json({ student_id: 'p5', respuesta: 'Haz una pausa.', requiereValidacionHumana: true }),
+  })
+  await escribir('consulta', '  ¿Qué hago si llora?  ')
+  await pulsar('Preguntar')
+  assert.match(pagina(), /Tú: ¿Qué hago si llora\?Sugerencia: Haz una pausa\./)
+  assert.equal(campo('consulta').value, '')
+  assert.equal(llamadas.find(l => l.que.endsWith('/chat'))!.init.body, JSON.stringify({ consulta: '¿Qué hago si llora?' }))
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 0)
+})
+
+test('al cambiar de estudiante se descarta la respuesta tardía y no queda nada del anterior', async t => {
+  const tarde = Promise.withResolvers<Response>()
+  const { ir, llamadas } = await abrir(t, { ['POST ' + API + 'chat']: () => tarde.promise })
+  await escribir('consulta', 'Pregunta de Nico')
+  await escribir('observacion', 'Borrador de Nico')
+  await pulsar('Preguntar')
+  await ir('p6')
+  assert.equal(llamadas.find(l => l.que.endsWith('/chat'))!.init.signal!.aborted, true)
+  await act(async () => tarde.resolve(Response.json({ student_id: 'p5', respuesta: 'Respuesta de Nico', requiereValidacionHumana: true })))
+  assert.match(pagina(), /Pautas de Luna/)
+  assert.doesNotMatch(pagina(), /Nico/)
+  assert.equal(campo('consulta').value + campo('observacion').value, '')
+})
+
+test('una respuesta con el identificador de otro estudiante no se muestra', async t => {
+  await abrir(t, { ['POST ' + API + 'chat']: () => Response.json({ student_id: 'p6', respuesta: 'De otra ficha', requiereValidacionHumana: true }) })
+  await escribir('consulta', 'Hola')
+  await pulsar('Preguntar')
+  assert.doesNotMatch(pagina(), /De otra ficha/)
+  assert.match(pagina(), /El chat no está disponible/)
+})
+
+test('con el chat caído se conservan la pregunta, las pautas y las observaciones por texto', async t => {
+  const { cuantas } = await abrir(t, {
+    ['POST ' + API + 'chat']: fallo(503),
+    ['POST ' + API + 'observaciones']: () => Response.json(nota('o1', 'Volvió a la actividad'), { status: 201 }),
+  })
+  await escribir('consulta', '¿Qué hago?')
+  await pulsar('Preguntar')
+  assert.match(pagina(), /El chat no está disponible ahora/)
+  assert.match(pagina(), /Avisar antes de cambiar/)
+  assert.equal(campo('consulta').value, '¿Qué hago?')
+  await escribir('observacion', 'Volvió a la actividad')
+  await pulsar('Confirmar y guardar')
+  assert.match(pagina(), /La observación de Nico quedó guardada/)
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 1)
+})
+
+test('si el servidor niega el acceso, se retiran todos los datos del estudiante', async t => {
+  await abrir(t, { ['POST ' + API + 'chat']: fallo(403) })
+  await escribir('consulta', '¿Qué hago?')
+  campo('consulta').focus()
+  await pulsar('Preguntar')
+  assert.match(pagina(), /No tienes acceso a la ficha/)
+  assert.doesNotMatch(pagina(), /Nico|Avisar antes/)
+  assert.equal(document.querySelector('textarea'), null)
+  assert.equal(document.activeElement?.tagName, 'H1')
+})
+
+test('pulsar dos veces guarda una sola observación, con su fecha', async t => {
+  const espera = Promise.withResolvers<Response>()
+  const { cuantas } = await abrir(t, { ['POST ' + API + 'observaciones']: () => espera.promise })
+  await escribir('observacion', 'Pidió una pausa')
+  const b = boton('Confirmar y guardar')!
+  await act(async () => { b.click(); b.click() })
+  await act(async () => b.click())
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 1)
+  assert.equal(campo('observacion').readOnly, true)
+  await act(async () => espera.resolve(Response.json(nota('o1', 'Pidió una pausa'), { status: 201 })))
+  assert.equal(document.querySelectorAll('.observaciones li').length, 1)
+  assert.ok(document.querySelector('.observaciones time[datetime="2026-12-30T15:00:00.000Z"]'))
+  assert.equal(campo('observacion').value, '')
+  assert.equal(campo('observacion').readOnly, false)
+})
+
+test('si se pierde la respuesta pero sí se guardó, se reconoce y no se envía otra vez', async t => {
+  const { cuantas } = await abrir(t, {
+    ['GET ' + API + 'observaciones']: n => Response.json({ observaciones: n === 1 ? [nota('o0', 'Pidió una pausa')] : [nota('o1', 'Pidió una pausa'), nota('o0', 'Pidió una pausa')] }),
+    ['POST ' + API + 'observaciones']: sinRed,
+  })
+  await escribir('observacion', 'Pidió una pausa')
+  await pulsar('Confirmar y guardar')
+  assert.match(pagina(), /quedó guardada/)
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 1)
+  assert.equal(document.querySelectorAll('.observaciones li').length, 2)
+})
+
+test('una observación igual de antes o de otra persona no cuenta como guardada', async t => {
+  await abrir(t, {
+    ['GET ' + API + 'observaciones']: n => Response.json({ observaciones: n === 1 ? [nota('o0', 'Igual')] : [nota('o9', 'Igual', 'otra'), nota('o0', 'Igual')] }),
+    ['POST ' + API + 'observaciones']: fallo(500),
+  })
+  await escribir('observacion', 'Igual')
+  await pulsar('Confirmar y guardar')
+  assert.match(pagina(), /La observación no se guardó\. Tu texto sigue aquí/)
+  assert.equal(campo('observacion').value, 'Igual')
+  assert.equal(campo('observacion').readOnly, false)
+})
+
+test('sin poder confirmar, el botón solo comprueba: nunca reenvía a ciegas', async t => {
+  const { cuantas } = await abrir(t, {
+    ['GET ' + API + 'observaciones']: n => n === 2 ? sinRed() : Response.json({ observaciones: n === 1 ? [] : [nota('o1', 'Pidió ayuda')] }),
+    ['POST ' + API + 'observaciones']: sinRed,
+  })
+  await escribir('observacion', 'Pidió ayuda')
+  await pulsar('Confirmar y guardar')
+  assert.match(pagina(), /No pudimos confirmar si la observación se guardó/)
+  assert.equal(campo('observacion').readOnly, true)
+  await pulsar('Comprobar si se guardó')
+  assert.match(pagina(), /quedó guardada/)
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 1)
+})
+
+test('si se pierde la respuesta y luego se retira el permiso, no se afirma que no se guardó', async t => {
+  await abrir(t, {
+    ['GET ' + API + 'observaciones']: n => n === 1 ? Response.json({ observaciones: [] }) : fallo(403)(),
+    ['POST ' + API + 'observaciones']: sinRed,
+  })
+  await escribir('observacion', 'Pidió ayuda')
+  await pulsar('Confirmar y guardar')
+  assert.match(pagina(), /No pudimos confirmar si la observación se guardó\. Ya no tienes acceso/)
+  assert.doesNotMatch(pagina(), /Nico/)
+})
+
+test('un texto demasiado largo no se envía', async t => {
+  const { cuantas } = await abrir(t)
+  await escribir('consulta', 'a'.repeat(501))
+  await pulsar('Preguntar')
+  assert.match(pagina(), /501 de 500 letras\. Acorta el texto/)
+  assert.equal(cuantas('POST ' + API + 'chat'), 0)
+})
+
+// --- Dictado ---
+type Pista = { stop: () => void; onended: null | (() => void); detenida: boolean }
+
+function microfono(t: TestContext, permiso: () => Promise<void> = async () => {}) {
+  const pista: Pista = { onended: null, detenida: false, stop() { this.detenida = true } }
+  const nodos: { port: { onmessage: null | ((e: { data: Float32Array }) => void) } }[] = []
+  class Contexto {
+    state = 'running'; sampleRate = 48000; audioWorklet = { addModule: async () => {} }
+    createMediaStreamSource() { return { connect() {} } }
+    async close() { this.state = 'closed' }
+  }
+  class Nodo { port = { onmessage: null }; constructor() { nodos.push(this) } disconnect() {} }
+  Object.assign(globalThis, { AudioContext: Contexto, AudioWorkletNode: Nodo })
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    getUserMedia: async () => { await permiso(); return { getTracks: () => [pista], getAudioTracks: () => [pista] } },
+  } })
+  t.after(() => {
+    Reflect.deleteProperty(navigator, 'mediaDevices')
+    Reflect.deleteProperty(globalThis, 'AudioContext')
+    Reflect.deleteProperty(globalThis, 'AudioWorkletNode')
+  })
+  return { pista, hablar: (n = 4800) => nodos.at(-1)!.port.onmessage!({ data: new Float32Array(n).fill(0.5) }) }
+}
+const dictarEn = async (nombre: string) => act(async () => campo(nombre).closest('.campo')!.querySelector('button')!.click())
+const VOZ = 'POST ' + API + 'voz?modo=libre'
+const dictado = (texto: string) => Response.json({ student_id: 'p5', texto, editable: true, registrado: false })
+
+test('el dictado llega al campo para corregirlo, suelta el micrófono y no registra nada', async t => {
+  const { pista, hablar } = microfono(t)
+  let bytes = 0
+  const { cuantas, llamadas } = await abrir(t, { [VOZ]: (_n, init) => { bytes = (init.body as ArrayBuffer).byteLength; return dictado('volvió a la actividad') } })
+  await escribir('observacion', 'Pidió una pausa y')
+  const b = campo('observacion').closest('.campo')!.querySelector('button')!
+  b.focus()
+  await dictarEn('observacion')
+  assert.match(pagina(), /Escuchando/)
+  hablar()
+  await pulsar('Terminar dictado')
+  assert.equal(pista.detenida, true)
+  assert.equal(bytes, 3200) // 0,1 s a 48 kHz pasan a 1600 muestras de 2 bytes
+  const { init } = llamadas.find(l => l.que === VOZ)!
+  assert.equal(new Headers(init.headers).get('Content-Type'), 'audio/pcm')
+  assert.ok(new Uint8Array(init.body as ArrayBuffer).every(x => x === 0), 'El audio se borra de la memoria')
+  assert.equal(campo('observacion').value, 'Pidió una pausa y volvió a la actividad')
+  assert.equal(campo('consulta').value, '')
+  assert.match(pagina(), /Revisa y corrige el texto/)
+  assert.equal(document.activeElement, b)
+  assert.equal(cuantas('POST ' + API + 'observaciones'), 0)
+})
+
+for (const [estado, aviso] of [[422, /No se entendió/], [503, /El dictado no está disponible/]] as const) {
+  test(`dictado con ${estado}: se avisa y se puede escribir`, async t => {
+    const { hablar } = microfono(t)
+    await abrir(t, { [VOZ]: fallo(estado) })
+    await dictarEn('consulta')
+    hablar()
+    await pulsar('Terminar dictado')
+    assert.match(pagina(), aviso)
+    await escribir('consulta', 'Escrito a mano')
+    assert.equal(campo('consulta').value, 'Escrito a mano')
+    assert.ok(boton('Dictar'))
+  })
+}
+
+test('sin permiso del micrófono se avisa y no se envía nada', async t => {
+  microfono(t, async () => { throw new DOMException('no', 'NotAllowedError') })
+  const { cuantas } = await abrir(t)
+  await dictarEn('consulta')
+  assert.match(pagina(), /No se dio permiso al micrófono/)
+  assert.equal(cuantas(VOZ), 0)
+})
+
+test('al cambiar de estudiante mientras se dicta, se suelta el micrófono y no se envía el audio', async t => {
+  const { pista, hablar } = microfono(t)
+  const { ir, cuantas } = await abrir(t)
+  await dictarEn('observacion')
+  hablar()
+  await ir('p6')
+  assert.equal(pista.detenida, true)
+  assert.equal(cuantas(VOZ), 0)
+})
+
+test('si se cambia de estudiante mientras se pide permiso, el micrófono se suelta al llegar', async t => {
+  const permiso = Promise.withResolvers<void>()
+  const { pista } = microfono(t, () => permiso.promise)
+  const { ir } = await abrir(t)
+  await dictarEn('observacion')
+  await ir('p6')
+  await act(async () => permiso.resolve())
+  assert.equal(pista.detenida, true)
+})
+
+test('un texto dictado para un estudiante no aparece en otro', async t => {
+  const { hablar } = microfono(t)
+  const tarde = Promise.withResolvers<Response>()
+  const { ir } = await abrir(t, { [VOZ]: () => tarde.promise })
+  await dictarEn('observacion')
+  hablar()
+  await pulsar('Terminar dictado')
+  await ir('p6')
+  await act(async () => tarde.resolve(dictado('Texto de Nico')))
+  assert.equal(campo('observacion').value, '')
+})
+
+test('el audio se convierte a PCM de 16 bits little-endian y nunca pasa de 8 segundos', () => {
+  const v = new DataView(aPcm16([Float32Array.of(1, 1, 1, -1, -1, -1)], 48000))
+  assert.deepEqual([v.byteLength, v.getInt16(0, true), v.getInt16(2, true)], [4, 32767, -32767])
+  assert.equal(aPcm16([new Float32Array(44100 * 9)], 44100).byteLength, 256000)
+  assert.equal(aPcm16([new Float32Array(8000)], 8000).byteLength, 32000)
+  assert.equal(aPcm16([], 48000).byteLength, 0)
+})
