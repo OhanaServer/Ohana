@@ -5,7 +5,8 @@ import { Window } from 'happy-dom'
 import { act, createElement } from 'react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { createServer } from 'vite'
-import { aPcm16 } from '../src/docente/pcm.ts'
+import { readFileSync } from 'node:fs'
+import { aPcm16, SEGUNDOS_VOZ } from '../src/docente/pcm.ts'
 
 const ventana = new Window({ url: 'http://localhost/' })
 Object.assign(globalThis, {
@@ -388,6 +389,91 @@ test('el micrófono se abre solo cuando el procesador está listo, y se suelta a
   await act(async () => t.mock.timers.tick(1))
   assert.equal(pista.detenida, true)
   assert.equal(cuantas(VOZ), 1)
+})
+
+type Puerto = { onmessage: null | ((e: { data: unknown }) => void); postMessage: (data: unknown) => void }
+type Procesador = { port: Puerto; process: (entradas: Float32Array[][]) => boolean }
+const CAPTURA = readFileSync(new URL('../public/captura-pcm.js', import.meta.url), 'utf8')
+
+/** Ejecuta el archivo real captura-pcm.js como lo hace el navegador, con `tasa` como frecuencia del contexto. */
+function procesadorReal(tasa: number, opciones: unknown, port: Puerto): Procesador {
+  let Clase!: new (o: unknown) => Procesador
+  new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', CAPTURA)(
+    class { port = port }, (_nombre: string, c: typeof Clase) => { Clase = c }, tasa)
+  return new Clase(opciones)
+}
+/** Habla `segundos` en bloques de 128 muestras numeradas. Devuelve lo que respondió el último bloque. */
+function hablarReal(p: Procesador, tasa: number, segundos: number) {
+  let sigue = true
+  for (let n = 0; n < tasa * segundos; n += 128) sigue = p.process([[Float32Array.from({ length: 128 }, (_, i) => n + i)]])
+  return sigue
+}
+
+for (const tasa of [44100, 48000]) {
+  test(`captura-pcm.js: a ${tasa} Hz entrega 8 segundos exactos, avisa una vez y se calla`, () => {
+    const mensajes: unknown[] = []
+    const p = procesadorReal(tasa, { processorOptions: { segundos: SEGUNDOS_VOZ } }, { onmessage: null, postMessage: (m) => mensajes.push(m) })
+    assert.equal(p.process([[]]), true) // sin sonido todavía: no gasta el límite
+    assert.equal(hablarReal(p, tasa, 7.9), true)
+    assert.ok(mensajes.every((m) => m instanceof Float32Array))
+    assert.equal(hablarReal(p, tasa, 2), false)
+    const trozos = mensajes.filter((m) => m instanceof Float32Array)
+    assert.equal(trozos.reduce((n, t) => n + t.length, 0), tasa * 8)
+    assert.ok(trozos.every((t) => t.length > 0))
+    assert.deepEqual(mensajes.filter((m) => !(m instanceof Float32Array)), ['fin'])
+    assert.equal(mensajes.at(-1), 'fin')
+  })
+}
+
+/** Micrófono falso con el procesador real. Las pruebas controlan el temporizador de la página. */
+async function dictarReal(t: TestContext) {
+  const { pista } = microfono(t)
+  let procesador!: Procesador
+  const nodos: { port: Puerto }[] = []
+  Object.assign(globalThis, { AudioWorkletNode: class {
+    port: Puerto = { onmessage: null, postMessage() {} }
+    constructor(contexto: { sampleRate: number }, _nombre: string, opciones: unknown) {
+      nodos.push(this)
+      procesador = procesadorReal(contexto.sampleRate, opciones, { onmessage: null, postMessage: (data) => this.port.onmessage?.({ data }) })
+    }
+    disconnect() {}
+  } })
+  const tamanos: number[] = []
+  const { cuantas } = await abrir(t, { [VOZ]: (_n, init) => { tamanos.push((init.body as ArrayBuffer).byteLength); return dictado('texto') } })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const real = ventana.setTimeout
+  ventana.setTimeout = setTimeout as never
+  t.after(() => { ventana.setTimeout = real })
+  await dictarEn('consulta')
+  return { pista, tamanos, enviados: () => cuantas(VOZ), puerto: nodos[0].port, hablar: (segundos: number) => act(async () => { hablarReal(procesador, 48000, segundos) }) }
+}
+
+test('dictado: con la página ocupada y el temporizador retrasado, se corta a los 8 segundos y se envía una vez', async t => {
+  const { pista, tamanos, enviados, puerto, hablar } = await dictarReal(t)
+  const alLlegar = puerto.onmessage!
+  await hablar(7.9)
+  assert.equal(pista.detenida, false)
+  await hablar(4) // pasan casi 12 segundos y el temporizador todavía no se ejecuta
+  assert.equal(pista.detenida, true)
+  assert.deepEqual(tamanos, [8 * 16000 * 2])
+  // Después llega el temporizador, y el aviso se repite: no se envía otra vez.
+  await act(async () => t.mock.timers.tick(60_000))
+  await act(async () => alLlegar({ data: 'fin' }))
+  assert.equal(enviados(), 1)
+  assert.equal(campo('consulta').value, 'texto')
+})
+
+test('dictado: si el temporizador llega primero, el aviso posterior no envía otra vez', async t => {
+  const { pista, tamanos, enviados, puerto, hablar } = await dictarReal(t)
+  const alLlegar = puerto.onmessage!
+  await hablar(7)
+  await act(async () => t.mock.timers.tick(8000))
+  assert.equal(pista.detenida, true)
+  await hablar(3)
+  await act(async () => alLlegar({ data: 'fin' }))
+  assert.equal(enviados(), 1)
+  assert.equal(tamanos.length, 1)
+  assert.ok(Math.abs(tamanos[0] - 7 * 32000) < 200, String(tamanos[0]))
 })
 
 /** Demora la preparación y confirma antes de que se abra el micrófono. */
