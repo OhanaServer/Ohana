@@ -1000,7 +1000,7 @@ test('guardar: con emojis en el resumen se avisa antes y no se quitan solos', as
 // --- Permiso del historial ---
 const EXPEDIENTES = `GET /api/v1/ninos/${ID_SOL}/expedientes`
 const conPermiso = () => Response.json({ expedientes: [] })
-/** Permite las primeras `veces` consultas y después responde 403. */
+/** Permite las primeras `veces` consultas y después responde 403. Se consulta al abrir, antes de la lista y antes de cada archivo. */
 const retirarTras = (veces: number) => (n: number) => n <= veces ? conPermiso() : fallo(403)()
 /** El formulario se cerró y no queda nada del borrador. */
 function sinBorrador() {
@@ -1043,7 +1043,7 @@ test('permiso: retirado antes de enviar, no se envía nada y se borra el borrado
 
 test('permiso: retirado entre el primer y el segundo archivo, se dice cuál se guardó', async (t) => {
   const { guardar } = almacen()
-  const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => guardar(init), [EXPEDIENTES]: retirarTras(2) })
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => guardar(init), [EXPEDIENTES]: retirarTras(3) })
   await conPdf()
   await escribir('Texto privado')
   await adjuntar()
@@ -1052,7 +1052,73 @@ test('permiso: retirado entre el primer y el segundo archivo, se dice cuál se g
   sinBorrador()
 })
 
-for (const [caso, permitidas, envios] of [['al comprobar', 2, 1], ['al guardar', 9, 2]]) test(`permiso: retirado ${caso} con un archivo sin confirmar, se dice`, async (t) => {
+test('permiso: retirado antes de confirmar un PDF que ya estaba guardado, no se pide la lista ni se dice guardado', async (t) => {
+  const { lista, guardar, listar } = almacen()
+  lista.push(documento(Buffer.from(crearPdf(), 'latin1')))
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => guardar(init), [LISTAR]: listar, [EXPEDIENTES]: retirarTras(1) })
+  await conPdf()
+  await adjuntar()
+  await cuando(/Cerramos el informe|Informe guardado/)
+  assert.match(texto(), /Cerramos el informe/)
+  assert.equal(cuantas(LISTAR), 0)
+  assert.equal(cuantas(SUBIR), 0)
+  sinBorrador()
+  assert.doesNotMatch(texto(), /[Gg]uardado|se guardó/)
+})
+
+test('permiso: retirado antes de "Comprobar", no se pide la lista y el archivo queda sin confirmar', async (t) => {
+  const { guardar, listar } = almacen()
+  let retirado = false
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (_n, init) => { guardar(init); return sinRed() }, [LISTAR]: listar, [EXPEDIENTES]: () => retirado ? fallo(403)() : conPermiso() })
+  await escribir('Texto privado')
+  await adjuntar()
+  await cuando(/No sabemos si se guardó/)
+  const antes = cuantas(LISTAR)
+  retirado = true
+  await pulsar('Comprobar')
+  await cuando(/Cerramos el informe|Informe guardado/)
+  assert.match(texto(), /Cerramos el informe.*sin confirmar y podría estar guardado: el PDF con las fotos y el resumen\./)
+  assert.doesNotMatch(texto(), /se guardó en el servidor/)
+  assert.equal(cuantas(LISTAR), antes)
+  sinBorrador()
+})
+
+test('permiso: si no se puede comprobar, un archivo incierto sigue incierto y no se habla de la lista', async (t) => {
+  const { guardar } = almacen()
+  let falla: null | (() => Response | Promise<Response>) = null
+  const { cuantas } = await abrirNormal(t, { [SUBIR]: (n, init) => n === 1 ? sinRed() : guardar(init), [EXPEDIENTES]: () => falla?.() ?? conPermiso() })
+  await escribir('Resumen')
+  await adjuntar()
+  await cuando(/No sabemos si se guardó/)
+  const incierto = (motivo: RegExp) => {
+    assert.match(revision(), motivo)
+    assert.match(revision(), /Sin confirmar\..*No sabemos si se guardó/)
+    assert.doesNotMatch(revision(), /[Nn]o aparece/)
+    assert.ok(!hayBoton('Enviar otra vez'))
+  }
+  falla = sinRed
+  await pulsar('Comprobar')
+  await cuando(/para comprobar el permiso|podría quedar duplicado/)
+  incierto(/No hay conexión para comprobar el permiso/)
+  assert.equal(cuantas(LISTAR), 1)
+  // Lo mismo si una lista anterior no lo tenía: al reenviar, la lista no se volvió a consultar.
+  falla = null
+  await pulsar('Comprobar')
+  await cuando(/podría quedar duplicado/)
+  falla = fallo(500)
+  await pulsar('Enviar otra vez')
+  await cuando(/No pudimos comprobar el permiso/)
+  incierto(/No pudimos comprobar el permiso/)
+  assert.equal(cuantas(LISTAR), 2)
+  assert.equal(cuantas(SUBIR), 1)
+  falla = null
+  await pulsar('Comprobar')
+  await cuando(/podría quedar duplicado/)
+  await pulsar('Enviar otra vez')
+  await cuando(/El servidor confirmó/)
+})
+
+for (const [caso, permitidas, envios] of [['al reenviar', 4, 1], ['al guardar', 9, 2]]) test(`permiso: retirado ${caso} con un archivo sin confirmar, se dice`, async (t) => {
   const { cuantas } = await abrirNormal(t, { [SUBIR]: (n) => n === 1 ? sinRed() : fallo(403)(), [EXPEDIENTES]: retirarTras(Number(permitidas)) })
   await escribir('Texto privado')
   await adjuntar()
@@ -1108,7 +1174,7 @@ test('permiso: un 403 al dictar con el permiso retirado cierra todo y apaga la c
   const voz = navigator.mediaDevices.getUserMedia
   Object.assign(navigator.mediaDevices, { getUserMedia: (pide: MediaStreamConstraints) => pide.video ? camara(pide) : voz(pide) })
   const { guardar } = almacen()
-  await abrirNormal(t, { [VOZ]: fallo(403), [EXPEDIENTES]: retirarTras(3), [SUBIR]: (n, init) => n === 1 ? guardar(init) : fallo(503)() })
+  await abrirNormal(t, { [VOZ]: fallo(403), [EXPEDIENTES]: retirarTras(4), [SUBIR]: (n, init) => n === 1 ? guardar(init) : fallo(503)() })
   // Un archivo ya guardado antes de seguir editando también se menciona al final.
   await conPdf()
   await escribir('Texto privado')
@@ -1132,6 +1198,7 @@ test('permiso: si no se puede comprobar no se envía, se conserva el borrador y 
     await escribir('Resumen')
     await adjuntar()
     await cuando(/No hay conexión para comprobar el permiso/)
+    assert.equal(cuantas(LISTAR), 0)
     await pulsar('Reintentar')
     await cuando(/No pudimos comprobar el permiso/)
     assert.equal(cuantas(SUBIR), 0)

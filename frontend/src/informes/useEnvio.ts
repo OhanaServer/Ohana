@@ -43,7 +43,7 @@ function falloLista(e: unknown, enviado: boolean) {
 /**
  * Envío de los archivos confirmados (OH-41). La ruta no tiene borrado ni clave contra duplicados: nada se
  * reintenta solo, y antes de cada envío o reintento se busca el sha256 en la lista del servidor.
- * Antes de cada archivo también se comprueba el permiso. onSinPermiso recibe los que quedaron sin confirmar.
+ * El permiso se comprueba antes de pedir esa lista y antes de cada archivo. onSinPermiso recibe los que quedaron sin confirmar.
  */
 export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado: (via: Via) => void, onSinPermiso: (inciertos: Via[]) => void) {
   const [archivos, setArchivos] = useState<Archivo[]>([])
@@ -81,14 +81,21 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
   const sinPermiso = () => avisar.current.onSinPermiso(sinGuardar().filter(dudoso).map((a) => a.via))
   const esSinPermiso = (e: unknown) => e instanceof ErrorApi && e.tipo === 'sin-permiso'
 
-  /** Justo antes de enviar. Si no se puede comprobar, no se envía. */
-  async function autorizado(senal: AbortSignal): Promise<boolean> {
+  /**
+   * Justo antes de pedir la lista y de enviar cada archivo. Si no se puede comprobar, no se sigue.
+   * Sin la lista recién consultada no se puede decir que un archivo no aparece: queda incierto.
+   */
+  async function autorizado(senal: AbortSignal, listaConsultada: boolean): Promise<boolean> {
     const permiso = await comprobarPermiso(cliente, estudianteId, senal)
     if (senal.aborted || permiso === 'sesion') return false
     if (permiso === 'permitido') return true
     if (permiso === 'retirado') sinPermiso()
     else {
-      for (const a of sinGuardar()) cambiar(a.via, { motivo: `${FALLOS_PERMISO[permiso]} ${dudoso(a) ? `No se envió otra vez. ${AUSENTE}` : 'Todavía no se envió.'}` })
+      for (const a of sinGuardar()) {
+        if (!dudoso(a)) cambiar(a.via, { motivo: `${FALLOS_PERMISO[permiso]} Todavía no se envió.` })
+        else if (listaConsultada) cambiar(a.via, { motivo: `${FALLOS_PERMISO[permiso]} No se envió otra vez. ${AUSENTE}` })
+        else cambiar(a.via, { estado: 'incierto', motivo: `${INCIERTO} ${FALLOS_PERMISO[permiso]} No se envió otra vez.` })
+      }
       setSinComprobar(true)
     }
     return false
@@ -96,6 +103,7 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
 
   /** Busca en el servidor lo que falta. Devuelve false si no se pudo consultar: entonces no se puede reenviar. */
   async function consultar(senal: AbortSignal): Promise<boolean> {
+    if (!(await autorizado(senal, false))) return false
     try {
       const documentos = await cliente.documentos(estudianteId, senal)
       if (senal.aborted) return false
@@ -128,7 +136,7 @@ export function useEnvio(cliente: ClienteOhana, estudianteId: string, onGuardado
         for (const p of sinGuardar()) if (!dudoso(p)) cambiar(p.via, { motivo: SIN_ENVIAR })
         return
       }
-      if (!(await autorizado(senal))) return
+      if (!(await autorizado(senal, true))) return
       cambiar(a.via, { estado: 'enviando', motivo: '' })
       try {
         const documento = await cliente.subirDocumento(estudianteId, aBase64(a.bytes!), senal)

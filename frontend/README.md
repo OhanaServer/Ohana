@@ -73,7 +73,7 @@ En `/inclusion`, elige "Agregar informe" en la tarjeta de un estudiante. Se pued
 - **Sin respuesta:** nada se reenvía solo. "Comprobar" vuelve a consultar esa lista. Solo si no aparece se puede enviar otra vez.
 - **Límites del servidor:** no evita duplicados, no permite borrar y no guarda el nombre ni el tipo de informe.
 - **Tamaño:** 5 MB por archivo y 5 fotos (`LIMITES`, en `src/informes/servicio.ts`). Si las fotos no caben, se reducen y se avisa. Subir un archivo espera hasta 120 segundos.
-- **Permiso:** el backend no comprueba el permiso del historial al guardar, así que la pantalla lo consulta con `GET /ninos/{id}/expedientes` al abrir y antes de enviar cada archivo. Con 403 cierra el informe y borra todo. Si no se puede comprobar, no envía nada.
+- **Permiso:** el backend no comprueba el permiso del historial al guardar, así que la pantalla lo consulta con `GET /ninos/{id}/expedientes` al abrir, antes de pedir la lista de documentos y antes de enviar cada archivo. Con 403 cierra el informe y borra todo. Si no se puede comprobar, no envía nada.
 - **Voz:** `POST /ninos/{id}/voz?modo=libre`, hasta 8 segundos por dictado. Necesita Vosk en el backend y el permiso de la familia. Si solo falta el de voz, se puede escribir.
 - **Privacidad:** el PDF, las fotos, el audio y el texto quedan solo en memoria. Se borran al descartar, guardar, salir, cambiar de estudiante o cerrar sesión. "Volver al directorio" pregunta antes de borrar.
 - **Librerías:** `pdfjs-dist` muestra los PDF y `jspdf` crea el segundo. Se descargan al usarlas y no entran en la caché sin internet. El servidor real debe entregar los archivos `.mjs` como `text/javascript`.
