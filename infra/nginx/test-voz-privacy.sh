@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Prueba de regresión para infra/nginx/nginx.conf (OH-44):
-# Verifica que POST /api/v1/ninos/{id}/voz con 256.000 bytes sintéticos de audio/pcm:
-# 1. Devuelve HTTP 200 sin escribir cuerpos temporales en disco (client_temp vacío).
-# 2. Rechaza 256.001 bytes con HTTP 413.
-# 3. No registra el UUID del estudiante en access.log ni en error.log de /voz.
-# 4. Redacta {id} como :id en access.log para otras rutas /api/v1/ninos/{id}/...
-# 5. Negocia TLS 1.3 y rechaza TLS 1.2.
+# Verifica que Nginx:
+# 1. Negocia TLS 1.3 y rechaza TLS 1.2.
+# 2. Acepta 256.000 bytes sintéticos de audio/pcm en POST /api/v1/ninos/{id}/voz sin archivo temporal.
+# 3. Rechaza 256.001 bytes en /voz con HTTP 413.
+# 4. No escribe archivos temporales en client_temp ni en /api/v1/documentos.
+# 5. No registra el UUID del estudiante en access.log ni error.log (incluido ?studentId=<uuid>,
+#    /api/v1/ninos/{id}/analisis con cuerpo grande y 502 cuando el backend no responde).
+# 6. Redacta {id} como :id en access.log para /api/v1/ninos/{id}/... y omite query strings.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -69,14 +71,13 @@ if ! PORT="$(docker port "$WEB_NAME" 443/tcp 2>/dev/null | head -n 1 | awk -F: '
   exit 1
 fi
 
-# Validar sintaxis de Nginx
 docker exec "$WEB_NAME" nginx -t
 
-# Generar PCM sintético exacto (256.000 bytes) y exceso (256.001 bytes)
 dd if=/dev/zero of="$TMPDIR/pcm_256000.bin" bs=256000 count=1 status=none
 dd if=/dev/zero of="$TMPDIR/pcm_256001.bin" bs=256001 count=1 status=none
+dd if=/dev/zero of="$TMPDIR/body_64k.bin" bs=65536 count=1 status=none
 
-# 1. Verificar TLS 1.3 aceptado y TLS 1.2 rechazado
+# 1. TLS 1.3 aceptado y TLS 1.2 rechazado
 echo | openssl s_client -connect "127.0.0.1:${PORT}" -servername ohana.engineer -tls1_3 >/dev/null 2>&1
 if echo | openssl s_client -connect "127.0.0.1:${PORT}" -servername ohana.engineer -tls1_2 >/dev/null 2>&1; then
   echo "FALLO: TLS 1.2 debería ser rechazado" >&2
@@ -91,14 +92,8 @@ STATUS_OK="$(curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
   -X POST -H "Content-Type: audio/pcm" \
   --data-binary "@${TMPDIR}/pcm_256000.bin" \
   "https://ohana.engineer:${PORT}/api/v1/ninos/${SYNTH_UUID}/voz")"
-
-if [[ "$STATUS_OK" != "200" ]]; then
-  echo "FALLO: esperado HTTP 200 para 256000 bytes, recibido ${STATUS_OK}" >&2
-  exit 1
-fi
-RECV_BYTES="$(jq -r '.bytes' "$BODY_OK")"
-if [[ "$RECV_BYTES" != "256000" ]]; then
-  echo "FALLO: upstream recibió ${RECV_BYTES} bytes en lugar de 256000" >&2
+if [[ "$STATUS_OK" != "200" || "$(jq -r '.bytes' "$BODY_OK")" != "256000" ]]; then
+  echo "FALLO: esperado HTTP 200 con 256000 bytes, recibido HTTP ${STATUS_OK}" >&2
   exit 1
 fi
 echo "OK: 256000 bytes audio/pcm -> HTTP 200"
@@ -109,29 +104,60 @@ STATUS_TOO_BIG="$(curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1
   -X POST -H "Content-Type: audio/pcm" \
   --data-binary "@${TMPDIR}/pcm_256001.bin" \
   "https://ohana.engineer:${PORT}/api/v1/ninos/${SYNTH_UUID}/voz")"
-
 if [[ "$STATUS_TOO_BIG" != "413" ]]; then
   echo "FALLO: esperado HTTP 413 para 256001 bytes, recibido ${STATUS_TOO_BIG}" >&2
   exit 1
 fi
 echo "OK: 256001 bytes audio/pcm -> HTTP 413"
 
-# 4. Verificar que no haya archivos temporales en client_temp
+# 4. POST /api/v1/documentos (64 KB) sin archivo temporal en disco
+STATUS_DOC="$(curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
+  -o /dev/null -w "%{http_code}" \
+  -X POST -H "Content-Type: application/json" \
+  --data-binary "@${TMPDIR}/body_64k.bin" \
+  "https://ohana.engineer:${PORT}/api/v1/documentos")"
+if [[ "$STATUS_DOC" != "200" ]]; then
+  echo "FALLO: esperado HTTP 200 en POST /api/v1/documentos, recibido ${STATUS_DOC}" >&2
+  exit 1
+fi
 TEMP_COUNT="$(docker exec "$WEB_NAME" sh -c 'find /var/cache/nginx/client_temp -type f 2>/dev/null | wc -l')"
 if [[ "$TEMP_COUNT" != "0" ]]; then
   echo "FALLO: client_temp contiene ${TEMP_COUNT} archivo(s)" >&2
   exit 1
 fi
-echo "OK: client_temp vacío (0 archivos)"
+echo "OK: POST /api/v1/documentos y /voz sin archivos en client_temp"
 
-# 5. GET a otra ruta /api/v1/ninos/{id}/crisis para verificar redacción en access.log
+# 5. GET /api/v1/documentos?studentId=<uuid> -> access.log sin query string ni UUID
+curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
+  -o /dev/null \
+  "https://ohana.engineer:${PORT}/api/v1/documentos?studentId=${SYNTH_UUID}"
+
+# 6. GET /api/v1/ninos/{id}/crisis -> access.log redactado como :id
 curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
   -o /dev/null \
   "https://ohana.engineer:${PORT}/api/v1/ninos/${SYNTH_UUID}/crisis"
 
+# 7. POST /api/v1/ninos/{id}/analisis con cuerpo > 16 KB (buffering) -> sin UUID en error.log
+curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
+  -o /dev/null \
+  -X POST -H "Content-Type: application/json" \
+  --data-binary "@${TMPDIR}/body_64k.bin" \
+  "https://ohana.engineer:${PORT}/api/v1/ninos/${SYNTH_UUID}/analisis"
+
+# 8. Detener backend para provocar 502/504 en /api/v1/ninos/{id}/crisis -> sin UUID en error.log
+docker stop "$API_NAME" >/dev/null
+STATUS_UPSTREAM_FAIL="$(curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
+  -o /dev/null -w "%{http_code}" \
+  "https://ohana.engineer:${PORT}/api/v1/ninos/${SYNTH_UUID}/crisis")"
+if [[ "$STATUS_UPSTREAM_FAIL" != "502" && "$STATUS_UPSTREAM_FAIL" != "504" ]]; then
+  echo "FALLO: esperado HTTP 502/504 con backend detenido, recibido ${STATUS_UPSTREAM_FAIL}" >&2
+  exit 1
+fi
+echo "OK: fallo upstream (${STATUS_UPSTREAM_FAIL}) reproducido con backend detenido"
+
 sleep 1
 
-# 6. Comprobar cero buffering a disco y cero UUID en access.log y error.log
+# Verificaciones globales de privacidad en logs
 if grep -qi "buffered to a temporary file" "$TMPDIR/logs/error.log"; then
   echo "FALLO: Nginx registró 'buffered to a temporary file' en error.log" >&2
   cat "$TMPDIR/logs/error.log" >&2
@@ -142,10 +168,20 @@ if grep -q "$SYNTH_UUID" "$TMPDIR/logs/access.log" "$TMPDIR/logs/error.log"; the
   cat "$TMPDIR/logs/access.log" "$TMPDIR/logs/error.log" >&2
   exit 1
 fi
+if grep -q "studentId=" "$TMPDIR/logs/access.log"; then
+  echo "FALLO: access.log registró parámetros de consulta (studentId=)" >&2
+  cat "$TMPDIR/logs/access.log" >&2
+  exit 1
+fi
 if ! grep -q "/api/v1/ninos/:id/crisis" "$TMPDIR/logs/access.log"; then
   echo "FALLO: access.log no redactó el identificador en /api/v1/ninos/:id/crisis" >&2
   cat "$TMPDIR/logs/access.log" >&2
   exit 1
 fi
+if ! grep -q 'GET /api/v1/documentos HTTP/' "$TMPDIR/logs/access.log"; then
+  echo "FALLO: access.log no registró GET /api/v1/documentos sin query string" >&2
+  cat "$TMPDIR/logs/access.log" >&2
+  exit 1
+fi
 
-echo "OK: cero buffering a disco, cero UUID en access.log/error.log y redacción :id verificada"
+echo "OK: cero UUID en access.log/error.log (?studentId, /analisis, 502 y /voz) y redacción verificada"
