@@ -76,6 +76,7 @@ docker exec "$WEB_NAME" nginx -t
 dd if=/dev/zero of="$TMPDIR/pcm_256000.bin" bs=256000 count=1 status=none
 dd if=/dev/zero of="$TMPDIR/pcm_256001.bin" bs=256001 count=1 status=none
 dd if=/dev/zero of="$TMPDIR/body_64k.bin" bs=65536 count=1 status=none
+dd if=/dev/zero of="$TMPDIR/body_1m.bin" bs=1048576 count=1 status=none
 
 # 1. TLS 1.3 aceptado y TLS 1.2 rechazado
 echo | openssl s_client -connect "127.0.0.1:${PORT}" -servername ohana.engineer -tls1_3 >/dev/null 2>&1
@@ -98,34 +99,58 @@ if [[ "$STATUS_OK" != "200" || "$(jq -r '.bytes' "$BODY_OK")" != "256000" ]]; th
 fi
 echo "OK: 256000 bytes audio/pcm -> HTTP 200"
 
-# 3. POST 256.001 bytes -> HTTP 413
-STATUS_TOO_BIG="$(curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
-  -o /dev/null -w "%{http_code}" \
+# 3. POST 256.001 bytes -> HTTP 413 en JSON acorde a openapi.v1.json
+BODY_413="$TMPDIR/resp_413.json"
+CT_413="$(curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
+  -o "$BODY_413" -w "%{http_code}|%{content_type}" \
   -X POST -H "Content-Type: audio/pcm" \
   --data-binary "@${TMPDIR}/pcm_256001.bin" \
   "https://ohana.engineer:${PORT}/api/v1/ninos/${SYNTH_UUID}/voz")"
+STATUS_TOO_BIG="${CT_413%%|*}"
+CONTENT_TYPE_413="${CT_413#*|}"
 if [[ "$STATUS_TOO_BIG" != "413" ]]; then
   echo "FALLO: esperado HTTP 413 para 256001 bytes, recibido ${STATUS_TOO_BIG}" >&2
   exit 1
 fi
-echo "OK: 256001 bytes audio/pcm -> HTTP 413"
-
-# 4. POST /api/v1/documentos (64 KB) sin archivo temporal en disco
-STATUS_DOC="$(curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
-  -o /dev/null -w "%{http_code}" \
-  -X POST -H "Content-Type: application/json" \
-  --data-binary "@${TMPDIR}/body_64k.bin" \
-  "https://ohana.engineer:${PORT}/api/v1/documentos")"
-if [[ "$STATUS_DOC" != "200" ]]; then
-  echo "FALLO: esperado HTTP 200 en POST /api/v1/documentos, recibido ${STATUS_DOC}" >&2
+if [[ "$CONTENT_TYPE_413" != application/json* ]]; then
+  echo "FALLO: Content-Type 413 esperado application/json, recibido ${CONTENT_TYPE_413}" >&2
   exit 1
 fi
+if ! jq -e '
+  .code == "CUERPO_EXCESIVO" and
+  .message == "La solicitud supera el tamaño permitido." and
+  (.traceId | test("^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$")) and
+  (keys | sort == ["code", "message", "traceId"])
+' "$BODY_413" >/dev/null; then
+  echo "FALLO: cuerpo JSON 413 inválido:" >&2
+  cat "$BODY_413" >&2
+  exit 1
+fi
+echo "OK: 256001 bytes audio/pcm -> HTTP 413 application/json CUERPO_EXCESIVO con traceId UUIDv4"
+
+# 4. POST /api/v1/documentos (64 KB) e importaciones escolares (1 MB) sin archivo temporal en disco
+for route_spec in \
+  "/api/v1/documentos|${TMPDIR}/body_64k.bin" \
+  "/api/v1/importaciones/estudiantes/vista-previa|${TMPDIR}/body_1m.bin" \
+  "/api/v1/importaciones/estudiantes/confirmar|${TMPDIR}/body_1m.bin"; do
+  route="${route_spec%%|*}"
+  payload="${route_spec#*|}"
+  st="$(curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
+    -o /dev/null -w "%{http_code}" \
+    -X POST -H "Content-Type: application/json" \
+    --data-binary "@${payload}" \
+    "https://ohana.engineer:${PORT}${route}")"
+  if [[ "$st" != "200" ]]; then
+    echo "FALLO: esperado HTTP 200 en POST ${route}, recibido ${st}" >&2
+    exit 1
+  fi
+done
 TEMP_COUNT="$(docker exec "$WEB_NAME" sh -c 'find /var/cache/nginx/client_temp -type f 2>/dev/null | wc -l')"
 if [[ "$TEMP_COUNT" != "0" ]]; then
   echo "FALLO: client_temp contiene ${TEMP_COUNT} archivo(s)" >&2
   exit 1
 fi
-echo "OK: POST /api/v1/documentos y /voz sin archivos en client_temp"
+echo "OK: POST /documentos, /importaciones/estudiantes/* (1 MB) y /voz sin archivos en client_temp"
 
 # 5. GET /api/v1/documentos?studentId=<uuid> -> access.log sin query string ni UUID
 curl -sk --tlsv1.3 --resolve "ohana.engineer:${PORT}:127.0.0.1" \
