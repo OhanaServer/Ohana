@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type EstadoCamara = 'apagada' | 'pidiendo' | 'encendida' | 'pausada' | 'denegada' | 'no-disponible' | 'error'
+/** pausada: estaba encendida y se ocultó la página. interrumpida: se ocultó antes de que llegara a encenderse. */
+export type EstadoCamara = 'apagada' | 'pidiendo' | 'encendida' | 'pausada' | 'interrumpida' | 'denegada' | 'no-disponible' | 'error'
 
 const CALIDAD = 0.9
 
@@ -14,11 +15,13 @@ export function useCamara() {
   const [estado, setEstado] = useState<EstadoCamara>('apagada')
   const [flujo, setFlujo] = useState<MediaStream | null>(null)
   const activo = useRef<MediaStream | null>(null)
+  const esperando = useRef(false) // se pidió el permiso y todavía no hay respuesta
   const turno = useRef(0) // cambia al apagar: un permiso que llega tarde ya no enciende nada
 
   /** Apaga la cámara. Se puede llamar varias veces. */
   const apagar = useCallback((nuevo: EstadoCamara = 'apagada') => {
     turno.current++
+    esperando.current = false
     activo.current?.getTracks().forEach((pista) => pista.stop())
     activo.current = null
     setFlujo(null)
@@ -29,6 +32,7 @@ export function useCamara() {
     apagar()
     if (!navigator.mediaDevices?.getUserMedia) return setEstado('no-disponible')
     const mio = turno.current
+    esperando.current = true
     setEstado('pidiendo')
     try {
       const nuevo = await navigator.mediaDevices.getUserMedia({
@@ -36,6 +40,7 @@ export function useCamara() {
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       })
       if (mio !== turno.current) return nuevo.getTracks().forEach((pista) => pista.stop())
+      esperando.current = false
       activo.current = nuevo
       // La cámara puede desconectarse mientras se usa.
       nuevo.getVideoTracks().forEach((pista) => pista.addEventListener('ended', () => {
@@ -66,7 +71,11 @@ export function useCamara() {
   }, [apagar])
 
   useEffect(() => {
-    const ocultar = () => { if (document.hidden && activo.current) apagar('pausada') }
+    const ocultar = () => {
+      if (!document.hidden) return
+      if (activo.current) apagar('pausada')
+      else if (esperando.current) apagar('interrumpida')
+    }
     document.addEventListener('visibilitychange', ocultar)
     return () => {
       document.removeEventListener('visibilitychange', ocultar)

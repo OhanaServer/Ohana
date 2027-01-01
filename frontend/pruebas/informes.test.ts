@@ -370,6 +370,84 @@ test('la cámara se apaga al ocultar la página, al salir y al cerrar sesión', 
   assert.equal(direcciones.size, 0)
 })
 
+/** Cámara falsa en la que cada permiso se responde a mano: `responder[i]` contesta el pedido número i. */
+function camaraLenta(t: TestContext) {
+  const { pistas } = aparatos(t)
+  const dar = navigator.mediaDevices.getUserMedia
+  const responder: PromiseWithResolvers<void>[] = []
+  navigator.mediaDevices.getUserMedia = async (pide) => {
+    const permiso = Promise.withResolvers<void>()
+    responder.push(permiso)
+    await permiso.promise
+    return dar(pide)
+  }
+  return { pistas, aceptar: (i: number) => act(async () => responder[i].resolve()), negar: (i: number) => act(async () => responder[i].reject(new DOMException('', 'NotAllowedError'))), pedidos: () => responder.length }
+}
+async function ocultar() {
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+  await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')) })
+  Reflect.deleteProperty(document, 'hidden')
+}
+
+test('cámara: un permiso que llega después de ocultar la página no enciende nada, y se puede abrir otra vez', async (t) => {
+  const { pistas, aceptar, pedidos } = camaraLenta(t)
+  await abrirInforme(t)
+  await pulsar('Abrir la cámara')
+  assert.match(texto(), /Esperando el permiso de la cámara/)
+  boton('Cancelar').focus()
+  await ocultar()
+  assert.doesNotMatch(texto(), /Esperando el permiso/)
+  assert.match(texto(), /La cámara no se encendió porque saliste de la página/)
+  assert.doesNotMatch(texto(), /se apagó/) // nunca estuvo encendida
+  assert.equal(document.activeElement, boton('Abrir la cámara'))
+  await aceptar(0)
+  assert.deepEqual(pistas.map((p) => p.readyState), ['ended'])
+  assert.equal(document.querySelector('video'), null)
+  await pulsar('Abrir la cámara')
+  assert.equal(pedidos(), 2)
+  await aceptar(1)
+  assert.ok(document.querySelector('video'))
+  assert.deepEqual(pistas.map((p) => p.readyState), ['ended', 'live'])
+  await ocultar()
+  assert.match(texto(), /La cámara se apagó porque saliste de la página/)
+  assert.deepEqual(pistas.map((p) => p.readyState), ['ended', 'ended'])
+})
+
+test('cámara: se puede cancelar mientras se espera el permiso, y uno tardío no enciende nada', async (t) => {
+  const { pistas, aceptar, negar } = camaraLenta(t)
+  await abrirInforme(t)
+  assert.ok(!hayBoton('Cancelar'))
+  await escribir('Resumen')
+  await pulsar('Abrir la cámara')
+  assert.match(revision(), /dejaste abierto en "Foto del informe"/)
+  boton('Cancelar').focus()
+  await pulsar('Cancelar')
+  assert.equal(document.activeElement, boton('Abrir la cámara'))
+  assert.doesNotMatch(texto(), /Esperando el permiso|se apagó|no se encendió/)
+  assert.doesNotMatch(revision(), /dejaste abierto/)
+  assert.ok(!hayBoton('Cancelar'))
+  // Se abre otra vez antes de que llegue la primera respuesta: solo cuenta la segunda.
+  await pulsar('Abrir la cámara')
+  await aceptar(0)
+  assert.deepEqual(pistas.map((p) => p.readyState), ['ended'])
+  assert.match(texto(), /Esperando el permiso/)
+  await aceptar(1)
+  assert.deepEqual(pistas.map((p) => p.readyState), ['ended', 'live'])
+  assert.ok(document.querySelector('video'))
+  await pulsar('Cancelar')
+  // Un "no" tardío tampoco muestra un error.
+  await pulsar('Abrir la cámara')
+  await pulsar('Cancelar')
+  await negar(2)
+  assert.doesNotMatch(texto(), /No hay permiso/)
+  // Si se niega mientras el foco está en "Cancelar", el foco no se pierde.
+  await pulsar('Abrir la cámara')
+  boton('Cancelar').focus()
+  await negar(3)
+  assert.match(texto(), /No hay permiso para usar la cámara/)
+  assert.equal(document.activeElement, boton('Abrir la cámara'))
+})
+
 async function escribir(valor: string, campo = 'textarea') {
   const area = document.querySelector<HTMLTextAreaElement>(campo)!
   await act(async () => {

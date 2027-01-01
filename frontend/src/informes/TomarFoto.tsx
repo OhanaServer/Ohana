@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icono } from '../componentes/Icono'
+import { useFocoSeguro } from '../crisis/useFocoSeguro'
 import { LIMITES } from './servicio'
 import { useCamara, type EstadoCamara } from './useCamara'
 
@@ -30,7 +31,8 @@ export function TomarFoto({ cuantas, onUsar, onPendiente }: Props) {
   const [lista, setLista] = useState(false) // el video ya tiene imagen
   const video = useRef<HTMLVideoElement>(null)
   const titulo = useRef<HTMLHeadingElement>(null)
-  const boton = useRef<HTMLButtonElement>(null)
+  // Si desaparece el control con el foco (por ejemplo, "Cancelar" al negarse el permiso), el foco vuelve al botón.
+  const { destino: boton, zona } = useFocoSeguro<HTMLButtonElement>()
   const lleno = cuantas >= LIMITES.fotos
   const abierta = foto !== null || estado === 'pidiendo' || estado === 'encendida'
   const avisar = useRef(onPendiente)
@@ -66,14 +68,16 @@ export function TomarFoto({ cuantas, onUsar, onPendiente }: Props) {
   }
 
   return (
-    <section className="permiso" aria-labelledby="via-foto">
+    <section className="permiso" aria-labelledby="via-foto" {...zona}>
       <h2 id="via-foto">Foto del informe</h2>
       <p>Hasta {LIMITES.fotos} fotos. No se guardan en la galería.</p>
       <p id="solo-documento"><strong>Fotografía solo el documento, sin niñas ni niños.</strong></p>
       <button ref={boton} type="button" className="boton secundario" aria-disabled={lleno || estado === 'pidiendo'} aria-describedby="solo-documento" onClick={abrir}>{estado === 'encendida' ? 'Reiniciar la cámara' : 'Abrir la cámara'}</button>
       <p role="status">{estado === 'pidiendo' ? 'Esperando el permiso de la cámara…'
+        : estado === 'interrumpida' ? 'La cámara no se encendió porque saliste de la página. Puedes abrirla otra vez.'
         : estado === 'pausada' ? 'La cámara se apagó porque saliste de la página.'
         : lleno ? `Ya tienes ${LIMITES.fotos} fotos. Quita una para tomar otra.` : ''}</p>
+      {estado === 'pidiendo' && <div className="decisiones"><button type="button" className="boton secundario" onClick={cerrar}>Cancelar</button></div>}
       <div role="alert">{FALLOS[estado] && <p className="login-error"><Icono nombre="alerta" /><span>{FALLOS[estado]}</span></p>}</div>
       {estado === 'encendida' && (
         <div className="confirmar">
