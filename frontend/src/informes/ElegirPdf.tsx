@@ -52,6 +52,7 @@ export function ElegirPdf({ hayPdf, onUsar, onPendiente }: Props) {
     if (entrada.current) entrada.current.value = ''
     if (!archivo) return
     const mio = ++turno.current
+    onPendiente(true) // desde que se elige, para no adjuntar mientras se revisa y se abre
     const motivo = await revisar(archivo)
     // La librería de PDF pesa: se descarga solo cuando hace falta.
     const modulo = motivo ? null : await import('./VistaPdf').catch(() => null)

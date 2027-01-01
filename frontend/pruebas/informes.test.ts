@@ -206,6 +206,40 @@ test('un PDF elegido no cuenta hasta usarlo, y se puede descartar o quitar', asy
   assert.doesNotMatch(texto(), /informe\.pdf/)
 })
 
+test('mientras se abre un PDF elegido no se puede adjuntar, y si falla deja de estar pendiente', async (t) => {
+  await abrirInforme(t)
+  await escribir('Resumen')
+  const leer = Blob.prototype.arrayBuffer
+  let pausa = Promise.withResolvers<void>()
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) { await pausa.promise; return leer.call(this) })
+  const bloqueado = () => boton('Adjuntar al perfil de Sol').getAttribute('aria-disabled') === 'true'
+  const noSePuede = async () => {
+    assert.ok(bloqueado())
+    assert.match(revision(), /dejaste abierto en "Archivo PDF"/)
+    await pulsar('Adjuntar al perfil de Sol')
+    assert.ok(!hayBoton('Sí, adjuntar') && !hayBoton('Preparando'))
+  }
+  assert.ok(!bloqueado())
+  await elegirPdf(['<html>hola</html>'])
+  await noSePuede()
+  await act(async () => pausa.resolve())
+  await esperar('ver el motivo', () => texto().includes('no es un PDF'))
+  assert.ok(!bloqueado())
+  // Con un archivo válido sigue pendiente hasta usarlo o descartarlo.
+  pausa = Promise.withResolvers<void>()
+  await elegirPdf([crearPdf()])
+  await noSePuede()
+  pausa.resolve()
+  await esperar('ver la vista previa', () => /Página 1 de/.test(texto()))
+  await noSePuede()
+  await pulsar('Descartar')
+  assert.ok(!bloqueado())
+  // Un PDF dañado falla al abrir la vista previa.
+  await elegirPdf(['%PDF-1.7\nbasura\n%%EOF'])
+  await esperar('ver el motivo', () => texto().includes('está dañado'))
+  assert.ok(!bloqueado())
+})
+
 test('el borrador de un estudiante no pasa a otro', async (t) => {
   const { ir } = await abrirInforme(t)
   await verPdf()
