@@ -14,6 +14,7 @@ const migraciones = [
   { archivo: '008_aula_diac.sql', revision: 1 },
   { archivo: '009_documentos_privados.sql', revision: 4 },
   { archivo: '010_importaciones_escolares.sql', revision: 2 },
+  { archivo: '011_documentos_historial.sql', revision: 1 },
 ];
 
 async function otorgarAcceso(client: PoolClient, rol: string) {
@@ -40,6 +41,7 @@ async function otorgarAcceso(client: PoolClient, rol: string) {
     GRANT SELECT, INSERT (nino_id, expediente_id, version, grado, objetivo, estrategia, evaluacion, apoyo)
       ON diac_validaciones TO ${app.nombre};
     GRANT SELECT, INSERT ON private_documents, student_imports, imported_students_map TO ${app.nombre};
+    GRANT SELECT, INSERT (institution_id), DELETE ON pending_document_uploads TO ${app.nombre};
   `);
 }
 

@@ -70,7 +70,10 @@ export interface DirectorioRepository {
 }
 
 export interface DocumentosRepository {
-  estudianteVisible(id: string): Promise<boolean>;
+  historialVigente(id: string): Promise<boolean>;
+  reservarCarga(): Promise<string>;
+  tomarCarga(objectKey: string): Promise<boolean>;
+  tomarCargaVencida(): Promise<string | undefined>;
   registrar(datos: {
     objectKey: string;
     studentId: string | null;

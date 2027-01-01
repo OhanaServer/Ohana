@@ -27,7 +27,8 @@ import { deflateRawSync } from 'node:zlib';
 import ExcelJS from 'exceljs';
 import { ErrorDominio } from '../src/entities/errores';
 import { configurarMinio, firmarSolicitudS3, MinioS3Adapter, validarClaveOpaca } from '../src/repositories/minio-s3.adapter';
-import { decodificarBase64Estricto, validarContenidoDocumento } from '../src/services/documentos.service';
+import { decodificarBase64Estricto, DocumentosService, validarContenidoDocumento } from '../src/services/documentos.service';
+import type { DocumentosRepository, Repositorios, Transacciones } from '../src/ports/output';
 import { leerFilasImportacion, type MapeadorColumnas } from '../src/services/importacion-parser';
 import { evaluarImportacion } from '../src/services/importaciones.service';
 import { validarZipXlsx } from '../src/services/zip-validator';
@@ -448,6 +449,56 @@ void test('OH-43 | perfiles importados con familiaId null fallan cerrado en cons
   assert.ok(!permite(psicologo, sinTitular, 'HISTORIAL', [historial, registro]));
   assert.ok(!permite(familia, sinTitular, 'INTERVENCION', []));
   assert.ok(!permiteAnalisis(psicologo, sinTitular, [historial, registro], 'ANALISIS_LOCAL'));
+});
+
+void test('OH-77 CA-01/02 | permiso, PUT, bloqueo y revalidación en orden. Compensa también el error de registro', async () => {
+  const actor: Adulto = { rol: 'DECE_INCLUSION', id: randomUUID() };
+  const datos = { studentId: perfil.id, contentType: 'text/csv' as const, contenidoBase64: 'YSxiCg==' };
+  const pasos: string[] = [];
+  const clave = 'clave-de-prueba';
+  const fallo = new Error('Fallo simulado de escritura');
+  let vigente = false;
+  let retirar = false;
+  let intentos = 0;
+  const documentos: DocumentosRepository = {
+    historialVigente: () => { pasos.push('HISTORIAL'); return Promise.resolve(vigente); },
+    tomarCargaVencida: () => Promise.resolve(undefined),
+    reservarCarga: () => { pasos.push('reserva'); return Promise.resolve(clave); },
+    tomarCarga: key => { assert.equal(key, clave); return Promise.resolve(true); },
+    registrar: () => { pasos.push('INSERT'); return Promise.reject(fallo); },
+    buscar: () => assert.fail('No corresponde buscar'),
+    listar: () => assert.fail('No corresponde listar'),
+  };
+  const perfiles: Pick<Repositorios['perfiles'], 'bloquear'> = {
+    bloquear: () => { pasos.push('bloqueo'); return Promise.resolve(perfil); },
+  };
+  const db: Transacciones = { ejecutar: fn => fn({ documentos, perfiles } as Repositorios) };
+  const servicio = new DocumentosService(db, {
+    guardar: key => {
+      assert.equal(key, clave);
+      pasos.push('PUT');
+      if (retirar) vigente = false;
+      return Promise.resolve();
+    },
+    eliminar: key => {
+      assert.equal(key, clave);
+      pasos.push('DELETE');
+      return ++intentos === 1 ? Promise.reject(new Error('Corte temporal')) : Promise.resolve();
+    },
+    leer: () => assert.fail('No corresponde descargar'),
+  });
+  await assert.rejects(servicio.subir({ ...actor, rol: 'DOCENTE' }, datos), { motivo: 'permiso' });
+  assert.deepEqual(pasos, []);
+  await assert.rejects(servicio.subir(actor, datos), { motivo: 'permiso' });
+  assert.deepEqual(pasos.splice(0), ['HISTORIAL']);
+  vigente = retirar = true;
+  await assert.rejects(servicio.subir(actor, datos), { motivo: 'permiso' });
+  const inicio = ['HISTORIAL', 'reserva', 'PUT', 'bloqueo', 'HISTORIAL'];
+  assert.deepEqual(pasos.splice(0), [...inicio, 'DELETE', 'DELETE']);
+  vigente = true;
+  retirar = false;
+  await assert.rejects(servicio.subir(actor, datos), fallo);
+  assert.deepEqual(pasos, [...inicio, 'INSERT', 'DELETE']);
 });
 
 void test('OH-43 | validacion de documentos permite PDF/CSV/XLSX y bloquea audio, video y exceso de tamano', async () => {

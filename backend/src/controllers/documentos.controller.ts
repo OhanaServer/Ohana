@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, Res, StreamableFile } from '@nestjs/common';
 import type { ServerResponse } from 'node:http';
 import { consultaDocumentos, subirDocumento, uuid } from '../dtos/requests';
 import type { Adulto, DocumentoPrivado } from '../entities/domain';
@@ -23,6 +23,7 @@ export class DocumentosController {
   constructor(private readonly documentos: DocumentosService) {}
 
   @Post('documentos')
+  @Header('Cache-Control', 'no-store')
   @HttpCode(201)
   async subir(@Sesion() adulto: Adulto, @Body() body: unknown) {
     const doc = await this.documentos.subir(adulto, validar(subirDocumento, body));
@@ -30,6 +31,7 @@ export class DocumentosController {
   }
 
   @Get('documentos')
+  @Header('Cache-Control', 'no-store')
   async listar(@Sesion() adulto: Adulto, @Query() query: unknown) {
     const { studentId } = validar(consultaDocumentos, query);
     const docs = await this.documentos.listar(adulto, studentId);
