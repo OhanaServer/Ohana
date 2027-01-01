@@ -121,12 +121,16 @@ export function useDictado<T>(opciones: Opciones<T>) {
     }
     // Si se salió de la pantalla mientras se pedía permiso, se suelta de inmediato.
     if (!vigente()) return soltar(c)
-    // El límite empieza apenas se obtiene el micrófono.
+    // El límite empieza apenas se obtiene el micrófono. Es el respaldo del que cuenta muestras en captura-pcm.js:
+    // el primero que llega envía, y el otro ya no hace nada.
     c.limite = window.setTimeout(enviar, SEGUNDOS_VOZ * 1000)
     try {
       for (const pista of c.flujo.getAudioTracks()) pista.onended = () => fallar('sin-microfono')
-      c.nodo = new AudioWorkletNode(c.contexto, 'captura-pcm', { numberOfOutputs: 0 })
-      c.nodo.port.onmessage = ({ data }: MessageEvent<Float32Array>) => { c.trozos.push(data) }
+      c.nodo = new AudioWorkletNode(c.contexto, 'captura-pcm', { numberOfOutputs: 0, processorOptions: { segundos: SEGUNDOS_VOZ } })
+      c.nodo.port.onmessage = ({ data }: MessageEvent<Float32Array | 'fin'>) => {
+        if (data === 'fin') void enviar()
+        else c.trozos.push(data)
+      }
       c.contexto.createMediaStreamSource(c.flujo).connect(c.nodo)
       setEstado('escuchando')
     } catch {

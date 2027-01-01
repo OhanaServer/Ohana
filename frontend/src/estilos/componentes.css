@@ -18,6 +18,7 @@
 .tarjeta-estudiante { display: flex; flex-direction: column; align-items: flex-start; gap: var(--e2); height: 100%; padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); }
 .tarjeta-estudiante p { line-height: 1.4; }
 .tarjeta-estudiante .enlace { margin-top: auto; }
+.tarjeta-estudiante .enlace + .enlace { margin-top: 0; } /* los enlaces quedan juntos, abajo */
 
 /* Barra inferior: queda a la vista, salvo si ocupa más de un cuarto de la pantalla */
 .barra-inferior { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e1) var(--e4); padding: var(--e2) min(var(--e4), 4vw); background: var(--barra); }

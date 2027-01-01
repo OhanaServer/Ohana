@@ -537,6 +537,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documentos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DECE_INCLUSION · Lista referencias mínimas de documentos privados de la institución sin exponer objectKey ni URL pública. */
+        get: operations["listarDocumentos"];
+        put?: never;
+        /** DECE_INCLUSION · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible. */
+        post: operations["subirDocumento"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentos/{id}/contenido": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DECE_INCLUSION · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404. */
+        get: operations["descargarDocumento"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/importaciones/estudiantes/vista-previa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** DECE_INCLUSION · Valida un lote CSV o XLSX usando mapeador desacoplado e informa errores por fila sin escribir datos. */
+        post: operations["previsualizarImportacion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/importaciones/estudiantes/confirmar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** DECE_INCLUSION · Confirma de forma atómica e idempotente un lote CSV o XLSX válido en la institución. Reintentar con la misma Idempotency-Key y archivo no duplica registros. */
+        post: operations["confirmarImportacion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/videos/{clave}": {
         parameters: {
             query?: never;
@@ -3396,6 +3465,283 @@ export interface operations {
                     };
                 };
             };
+            500: components["responses"]["Error500"];
+        };
+    };
+    listarDocumentos: {
+        parameters: {
+            query?: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                studentId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "documentos": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8000-000000000009",
+                     *           "studentId": "00000000-0000-4000-8000-000000000001",
+                     *           "contentType": "application/pdf",
+                     *           "sizeBytes": 12,
+                     *           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                     *           "createdAt": "2026-01-10T11:00:00.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        documentos: {
+                            /** Format: uuid */
+                            id: string;
+                            studentId: string | null;
+                            /** @enum {string} */
+                            contentType: "application/pdf" | "text/csv" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                            sizeBytes: number;
+                            sha256: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    subirDocumento: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "studentId": "00000000-0000-4000-8000-000000000001",
+                 *       "contentType": "application/pdf",
+                 *       "contenidoBase64": "JVBERi0xLjQK"
+                 *     }
+                 */
+                "application/json": {
+                    /** Format: uuid */
+                    studentId?: string;
+                    /** @enum {string} */
+                    contentType: "application/pdf" | "text/csv" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                    contenidoBase64: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "documento": {
+                     *         "id": "00000000-0000-4000-8000-000000000009",
+                     *         "studentId": "00000000-0000-4000-8000-000000000001",
+                     *         "contentType": "application/pdf",
+                     *         "sizeBytes": 12,
+                     *         "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                     *         "createdAt": "2026-01-10T11:00:00.000Z"
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        documento: {
+                            /** Format: uuid */
+                            id: string;
+                            studentId: string | null;
+                            /** @enum {string} */
+                            contentType: "application/pdf" | "text/csv" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                            sizeBytes: number;
+                            sha256: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    descargarDocumento: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 00000000-0000-4000-8000-000000000001 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contenido binario del documento privado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "text/csv": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    previsualizarImportacion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "formato": "CSV",
+                 *       "contenidoBase64": "Y2xhdmVFeHRlcm5hLGFsaWFzLGVkYWQsY3Vyc29Ob21icmUKRVNULTAwMSxTb2wsNSxJbmljaWFsIDIK"
+                 *     }
+                 */
+                "application/json": {
+                    /** @enum {string} */
+                    formato: "CSV" | "XLSX";
+                    contenidoBase64: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "totalFilas": 2,
+                     *       "validas": 1,
+                     *       "invalidas": 1,
+                     *       "duplicadasEnArchivo": 0,
+                     *       "yaRegistradas": 0,
+                     *       "errores": [
+                     *         {
+                     *           "fila": 3,
+                     *           "campo": "cursoNombre",
+                     *           "codigo": "CURSO_INVALIDO",
+                     *           "mensaje": "El curso o grado no existe en la institución."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        totalFilas: number;
+                        validas: number;
+                        invalidas: number;
+                        duplicadasEnArchivo: number;
+                        yaRegistradas: number;
+                        errores: {
+                            fila: number;
+                            campo: string;
+                            codigo: string;
+                            mensaje: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            413: components["responses"]["Error413"];
+            500: components["responses"]["Error500"];
+        };
+    };
+    confirmarImportacion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @example 00000000-0000-4000-8000-000000000004 */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "formato": "CSV",
+                 *       "contenidoBase64": "Y2xhdmVFeHRlcm5hLGFsaWFzLGVkYWQsY3Vyc29Ob21icmUKRVNULTAwMSxTb2wsNSxJbmljaWFsIDIK"
+                 *     }
+                 */
+                "application/json": {
+                    /** @enum {string} */
+                    formato: "CSV" | "XLSX";
+                    contenidoBase64: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operación correcta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "importId": "00000000-0000-4000-8000-000000000010",
+                     *       "reintento": false,
+                     *       "aceptados": 1,
+                     *       "yaRegistrados": 0
+                     *     }
+                     */
+                    "application/json": {
+                        /** Format: uuid */
+                        importId: string;
+                        reintento: boolean;
+                        aceptados: number;
+                        yaRegistrados: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            422: components["responses"]["Error422"];
             500: components["responses"]["Error500"];
         };
     };

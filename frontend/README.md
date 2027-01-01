@@ -102,6 +102,66 @@ Para ver cada error al aprobar, prepara un borrador con Sol y escribe uno de est
 
 Para probar sin conexión, elige "Offline" en la pestaña Network antes de reintentar, pedir el borrador o aprobar.
 
+## Informes externos (OH-41)
+
+En `/inclusion`, elige "Agregar informe" en la tarjeta de un estudiante. Se puede agregar un PDF, fotos y un resumen escrito o dictado. Usa solo datos ficticios.
+
+- **Guardado:** `POST /documentos`, un archivo a la vez. El PDF elegido va sin cambios. Las fotos y el resumen se unen en otro PDF, creado en el navegador. Antes de enviar hay que ver todas las páginas y confirmar el estudiante. Si una página no se puede mostrar, no se puede adjuntar.
+- **Duplicados:** antes de enviar se busca cada archivo por su sha256 en `GET /documentos`. Si ya está, no se envía. Si no se puede consultar, no se envía nada.
+- **Sin respuesta:** nada se reenvía solo. "Comprobar" vuelve a consultar esa lista. Solo si no aparece se puede enviar otra vez.
+- **Límites del servidor:** no evita duplicados, no permite borrar y no guarda el nombre ni el tipo de informe.
+- **Tamaño:** 5 MB por archivo y 5 fotos (`LIMITES`, en `src/informes/servicio.ts`). Si las fotos no caben, se reducen y se avisa. Subir un archivo espera hasta 120 segundos.
+- **Permiso:** el backend no comprueba el permiso del historial al guardar, así que la pantalla lo consulta con `GET /ninos/{id}/expedientes` al abrir, antes de pedir la lista de documentos y antes de enviar cada archivo. Con 403 cierra el informe y borra todo. Si no se puede comprobar, no envía nada.
+- **Voz:** `POST /ninos/{id}/voz?modo=libre`, hasta 8 segundos por dictado. Necesita Vosk en el backend y el permiso de la familia. Si solo falta el de voz, se puede escribir.
+- **Privacidad:** el PDF, las fotos, el audio y el texto quedan solo en memoria. Se borran al descartar, guardar, salir, cambiar de estudiante o cerrar sesión. "Volver al directorio" pregunta antes de borrar.
+- **Librerías:** `pdfjs-dist` muestra los PDF y `jspdf` crea el segundo. Se descargan al usarlas y no entran en la caché sin internet. El servidor real debe entregar los archivos `.mjs` como `text/javascript`.
+- **Cámara y micrófono:** funcionan en `localhost` o con HTTPS. Para probar en un Android, conéctalo por USB y reenvía el puerto 5173 desde `chrome://inspect`.
+
+En el modo de prueba todo es una simulación y no se guarda nada. Para ver cada error, agrega un informe a uno de estos estudiantes. Recarga la página para repetirlo:
+
+| Estudiante | Imita |
+| --- | --- |
+| Colibrí | Se guarda, pero no llega la respuesta: "Comprobar" lo encuentra |
+| Bosque | No llega ni se guarda: después de "Comprobar" se puede enviar otra vez |
+| Cometa | Como Colibrí, pero la primera comprobación también falla |
+| Estrella | Falla el segundo archivo: agrega un PDF y un resumen |
+| Nube | 503 la primera vez que se guarda, y siempre al dictar |
+| Duna | Sin permiso del historial: el informe no se abre |
+| Faro | Pierde el permiso después del primer archivo: agrega un PDF y un resumen |
+| Río | 403 al guardar, que cierra el informe, y 403 solo de voz al dictar |
+| Luna | 400: archivo no aceptado |
+| Mar | 413: archivo muy grande |
+
+Para ver el permiso negado, bloquea la cámara o el micrófono en los ajustes del sitio. Para probar sin conexión, elige "Offline" en la pestaña Network antes de confirmar.
+
+### Probar el guardado con MinIO
+
+El `docker-compose.yml` no sirve para esto: su `api` es provisional y no abre el puerto de MinIO. Hace falta Docker, el cliente `mc` de MinIO y el backend con su base de datos (ver `backend/README.md`). Cambia las claves de ejemplo:
+
+1. Inicia MinIO solo en tu equipo. La clave de cifrado sale de `openssl rand -base64 32`:
+
+   ```
+   docker run -d --name ohana-minio -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=ohana_admin -e MINIO_ROOT_PASSWORD=CLAVE_ADMIN -e MINIO_KMS_SECRET_KEY=ohana-local-key:CLAVE_CIFRADO -e MINIO_KMS_AUTO_ENCRYPTION=on pgsty/silo:RELEASE.2026-12-16T00-00-00Z server /data
+   ```
+
+2. Guarda esto como `politica.json`, fuera del repositorio:
+
+   ```json
+   {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:CreateBucket","s3:ListBucket","s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::ohana-private-docs","arn:aws:s3:::ohana-private-docs/*"]}]}
+   ```
+
+3. Crea la cuenta de la API, que solo puede usar ese espacio:
+
+   ```
+   mc alias set ohana http://127.0.0.1:9000 ohana_admin CLAVE_ADMIN
+   mc admin user add ohana ohana_docs_app CLAVE_API
+   mc admin policy create ohana ohana-docs politica.json
+   mc admin policy attach ohana ohana-docs --user ohana_docs_app
+   ```
+
+4. En la terminal del backend, define `MINIO_ENDPOINT=127.0.0.1`, `MINIO_PORT=9000`, `MINIO_USE_SSL=false`, `MINIO_BUCKET=ohana-private-docs`, `MINIO_ACCESS_KEY=ohana_docs_app` y `MINIO_SECRET_KEY=CLAVE_API`. Compila, aplica las migraciones e inicia la API. El espacio se crea con el primer archivo.
+5. Escribe `npm run dev` y entra con una cuenta DECE / Inclusión. Para ver el 503, detén MinIO con `docker stop ohana-minio`.
+
 ## Sin internet
 
 Después de abrir Ohana una vez, siguen funcionando la portada, `/crisis`, el aviso educativo, Modo Calma y A−/A+. Iniciar sesión necesita conexión, y las respuestas de `/api` nunca se guardan.
@@ -119,8 +179,9 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - `src/Paginas.tsx`: ayuda en crisis, recursos e historial.
 - `src/Directorio.tsx`: estudiantes para DECE / Inclusión. Lee los datos con `src/api/directorio.ts`.
 - `src/historial/`: historial ABC, reporte en PDF y DIAC de un estudiante. `prueba.ts` tiene sus datos ficticios. El diseño en pantalla e impreso está en `src/estilos/historial.css`.
+- `src/informes/`: informes externos. `useEnvio.ts` guarda y comprueba, `crearPdf.ts` une las fotos y el resumen, y `prueba.ts` es la simulación. El diseño está en `src/estilos/informes.css`.
 - `src/Consentimiento.tsx`: permisos sobre los datos. Lee el aviso con `src/api/consentimiento.ts`.
-- `src/docente/Acompanamiento.tsx`: chat pedagógico y observaciones de aula, dentro de la ficha del estudiante. `useDictado.ts` maneja el micrófono y `public/captura-pcm.js` entrega el sonido a la página. No se guarda audio.
+- `src/docente/Acompanamiento.tsx`: chat pedagógico y observaciones de aula, dentro de la ficha del estudiante. `useDictado.ts` maneja el micrófono y `public/captura-pcm.js` entrega el sonido a la página y lo corta a los 8 segundos. No se guarda audio.
 - `src/api/pedir.ts`: base de todas las llamadas al backend. `src/api/sesion.ts`: inicio y cierre de sesión. `src/api/prueba.ts`: datos ficticios.
 - `src/estilos/componentes.css`: diseño de los componentes para Login, DECE y Docente.
 - `src/componentes/`: Modo Calma, A−/A+, íconos, campo de texto, estado, tarjeta de estudiante y barra inferior.
@@ -134,4 +195,5 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - Elegir a la persona de los permisos opcionales: la API no tiene una ruta para listar docentes ni DECE (OH-30).
 - Validar los textos del aviso y las bases legales antes de producción (OH-30).
 - **Backend:** no hay una ruta para volver a consultar un DIAC aprobado. Al recargar o salir, deja de verse (OH-19).
+- **Backend:** guardar un documento no comprueba el permiso de la familia (OH-41).
 - Registro, voz y videos de la ayuda en crisis (OH-20).
