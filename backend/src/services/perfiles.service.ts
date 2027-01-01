@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorDominio } from '../entities/errores';
 import type {
-  Adulto, CambioPerfil, Consentimiento, Decision, DecisionAnalisis, Finalidad, FinalidadAnalisis, NuevoPerfil, Perfil,
+  Adulto, CambioPerfil, Consentimiento, Decision, DecisionAnalisis, DiacValidado, Finalidad, FinalidadAnalisis,
+  NuevoPerfil, Paginacion, Perfil,
 } from '../entities/domain';
 import { TRANSACCIONES, type CrisisRepository, type PerfilesRepository, type Transacciones } from '../ports/output';
 
@@ -45,7 +46,7 @@ function representa(adulto: Adulto) {
 }
 
 function titular(adulto: Adulto, perfil: Perfil) {
-  return representa(adulto) && adulto.id === perfil.familiaId;
+  return perfil.familiaId !== null && representa(adulto) && adulto.id === perfil.familiaId;
 }
 
 function admite(adulto: Adulto, uso: Uso) {
@@ -60,6 +61,7 @@ function registroVigente(c: Pick<Consentimiento, 'version' | 'decision'>) {
 
 // El repositorio devuelve la última decisión por destinatario y finalidad, de reciente a antigua.
 export function permite(adulto: Adulto, perfil: Perfil, uso: Uso, ultimas: Consentimiento[]) {
+  if (!perfil.familiaId) return false;
   const base = ultimas.findIndex(c => c.finalidad === 'REGISTRO_ABC' && c.destinatarioId === perfil.familiaId
     && c.autorizanteId === perfil.familiaId && c.perfilId === perfil.id);
   if (base < 0 || !registroVigente(ultimas[base]!)) return false;
@@ -76,7 +78,7 @@ export function permiteAnalisis(
   ultimas: Consentimiento[],
   finalidad: FinalidadAnalisis = 'ANALISIS_LOCAL',
 ) {
-  if (!admite(adulto, 'HISTORIAL') || !permite(adulto, perfil, 'HISTORIAL', ultimas)) return false;
+  if (!perfil.familiaId || !admite(adulto, 'HISTORIAL') || !permite(adulto, perfil, 'HISTORIAL', ultimas)) return false;
   // La última delegación de historial debe ser anterior al permiso específico.
   const propias = ultimas.filter(c => c.destinatarioId === adulto.id && c.perfilId === perfil.id
     && c.autorizanteId === perfil.familiaId && (c.finalidad === 'HISTORIAL' || c.finalidad === finalidad));
@@ -160,6 +162,7 @@ export class PerfilesService {
       const destino = await repo.adulto(datos.destinatarioId);
       if (!destino || !admite(destino, 'HISTORIAL')) throw new ErrorDominio('datos');
       if (datos.decision === 'ACEPTAR') {
+        if (!perfil.familiaId) throw new ErrorDominio('permiso');
         const ultimas = await repo.decisiones(id, [perfil.familiaId, destino.id]);
         if (!permite(destino, perfil, 'HISTORIAL', ultimas)) throw new ErrorDominio('permiso');
       }
@@ -172,15 +175,15 @@ export class PerfilesService {
   conPermisoAnalisis<T>(
     adulto: Adulto,
     id: string,
-    fn: (repo: CrisisRepository) => Promise<T>,
+    fn: (repo: CrisisRepository, perfiles: PerfilesRepository) => Promise<T>,
     finalidad: FinalidadAnalisis = 'ANALISIS_LOCAL',
   ) {
     return this.db.ejecutar(async ({ perfiles, crisis }) => {
       const perfil = await perfiles.bloquear(id);
-      if (!perfil) throw new ErrorDominio('permiso');
+      if (!perfil?.familiaId) throw new ErrorDominio('permiso');
       const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
       if (!permiteAnalisis(adulto, perfil, ultimas, finalidad)) throw new ErrorDominio('permiso');
-      return fn(crisis);
+      return fn(crisis, perfiles);
     });
   }
 
@@ -202,7 +205,7 @@ export class PerfilesService {
 
   private async permisos(repo: PerfilesRepository, adulto: Adulto, id: string) {
     const perfil = await repo.bloquear(id);
-    if (!perfil) throw new ErrorDominio('permiso');
+    if (!perfil?.familiaId) throw new ErrorDominio('permiso');
     const ultimas = await repo.decisiones(id, [perfil.familiaId, adulto.id]);
     return {
       intervencion: permite(adulto, perfil, 'INTERVENCION', ultimas),
@@ -218,12 +221,54 @@ export class PerfilesService {
     });
   }
 
-  pautas(adulto: Adulto, id: string) {
+  conDocente<T>(adulto: Adulto, id: string, fn: (repo: PerfilesRepository) => Promise<T>) {
     if (adulto.rol !== 'DOCENTE') throw new ErrorDominio('permiso');
     return this.db.ejecutar(async ({ perfiles }) => {
       if (!(await this.permisos(perfiles, adulto, id)).intervencion) throw new ErrorDominio('permiso');
-      return perfiles.pautas(id);
+      return fn(perfiles);
     });
+  }
+
+  private conDece<T>(adulto: Adulto, id: string, fn: (repo: PerfilesRepository) => Promise<T>) {
+    if (adulto.rol !== 'DECE_INCLUSION') throw new ErrorDominio('permiso');
+    return this.db.ejecutar(async ({ perfiles }) => {
+      if (!(await this.permisos(perfiles, adulto, id)).historial) throw new ErrorDominio('permiso');
+      return fn(perfiles);
+    });
+  }
+
+  conAccesoAula<T>(adulto: Adulto, id: string, fn: (repo: PerfilesRepository) => Promise<T>) {
+    return adulto.rol === 'DOCENTE' ? this.conDocente(adulto, id, fn) : this.conDece(adulto, id, fn);
+  }
+
+  crearObservacion(adulto: Adulto, id: string, texto: string) {
+    return this.conAccesoAula(adulto, id, repo => repo.crearObservacion(id, texto));
+  }
+
+  observaciones(adulto: Adulto, id: string, { limite, desde }: Paginacion) {
+    return this.conAccesoAula(adulto, id, repo => repo.observaciones(id, limite, desde));
+  }
+
+  expedientes(adulto: Adulto, id: string) {
+    return this.conDece(adulto, id, repo => repo.expedientes(id));
+  }
+
+  validarDiac(adulto: Adulto, id: string, datos: Pick<DiacValidado, 'expedienteId' | 'grado' | 'campos'>) {
+    if (adulto.rol !== 'DECE_INCLUSION') throw new ErrorDominio('permiso');
+    // Serializar la versión por perfil y revisar los permisos dentro de la misma transacción.
+    return this.db.ejecutar(async ({ perfiles }) => {
+      const perfil = await perfiles.bloquear(id);
+      if (!perfil?.familiaId) throw new ErrorDominio('permiso');
+      const ultimas = await perfiles.decisiones(id, [perfil.familiaId, adulto.id]);
+      if (!permiteAnalisis(adulto, perfil, ultimas, 'ANALISIS_LOCAL')
+        && !permiteAnalisis(adulto, perfil, ultimas, 'ANALISIS_EXTERNO_IA')) throw new ErrorDominio('permiso');
+      if (!(await perfiles.tieneExpediente(id, datos.expedienteId))) throw new ErrorDominio('ausente');
+      return perfiles.validarDiac(id, datos.expedienteId, datos.grado, datos.campos);
+    });
+  }
+
+  pautas(adulto: Adulto, id: string) {
+    return this.conDocente(adulto, id, repo => repo.pautas(id));
   }
 
   // Mantener el bloqueo del perfil hasta terminar el caso de uso evita carreras con el retiro.

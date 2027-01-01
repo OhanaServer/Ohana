@@ -1,4 +1,7 @@
 // Modo de prueba (npm run dev:prueba). Datos ficticios que imitan backend/contracts/openapi.v1.json. No entra en la compilación.
+import { responderHistorial } from '../historial/prueba'
+import { guardarDocumento, listarDocumentos, responderVoz, sinHistorial } from '../informes/prueba'
+
 const CLAVE = 'ejemplo-ficticio-123'
 const CUENTAS: Record<string, string> = {
   'docente@example.test': 'DOCENTE',
@@ -19,10 +22,10 @@ const SESIONES = new Map<string, string>()
 const CURSOS = [
   ['Ingreso v1', 'INFANTIL', 'Nube'],
   ['Inicial 2', 'INFANTIL', 'Sol', 'Mar', 'Luna'],
-  ['Primero EGB', 'INFANTIL', 'Río', 'Estrella'],
+  ['Primero EGB', 'INFANTIL', 'Río', 'Estrella', 'Lluvia', 'Arena'],
   ['Tercero EGB', 'INFANTIL'],
   ['Cuarto EGB', 'INFANTIL', 'Colibrí'],
-  ['Séptimo EGB', 'INFANTIL', 'Bosque', 'Cometa'],
+  ['Séptimo EGB', 'INFANTIL', 'Bosque', 'Cometa', 'Duna', 'Faro'],
   ['Octavo EGB', 'ADOLESCENTE', 'Trueno', 'Volcán'],
 ].map(([nombre, age_segment, ...alias], i) => ({ id: `00000000-0000-4000-8000-0000000001${i}0`, nombre, age_segment, alias }))
   .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
@@ -103,11 +106,42 @@ function responderDirectorio(ruta: string, opciones: RequestInit): Response {
   return Response.json({ estudiantes: ESTUDIANTES.filter((e) => !cursoId || e.cursoId === cursoId) })
 }
 
+type Estudiante = (typeof ESTUDIANTES)[number]
+/** Comprueba la sesión, el rol y el estudiante. Si algo falta, devuelve el error. */
+function buscarEstudiante(id: string | null, opciones: RequestInit): Estudiante | Response {
+  const correo = SESIONES.get(new Headers(opciones.headers).get('Authorization')?.slice('Bearer '.length) ?? '')
+  if (!correo) return error(401)
+  const estudiante = ESTUDIANTES.find((e) => e.id === id)
+  return estudiante && (CUENTAS[correo] ?? 'DECE_INCLUSION') === 'DECE_INCLUSION' ? estudiante : error(403)
+}
+
+/** OH-19: /ninos/{id}/historial y las demás rutas de esa pantalla. El informe de OH-41 también usa /expedientes. */
+function responderFicha(id: string, recurso: string, ruta: string, opciones: RequestInit): Response {
+  const estudiante = buscarEstudiante(id, opciones)
+  if (estudiante instanceof Response) return estudiante
+  if (recurso === 'expedientes' && sinHistorial(estudiante)) return error(403)
+  return responderHistorial(estudiante, recurso, new URLSearchParams(ruta.split('?')[1]), AVISO, opciones.body ? JSON.parse(String(opciones.body)) : null)
+}
+
+/** OH-41: la voz y los documentos de la pantalla del informe. */
+function responderInforme(ruta: string, opciones: RequestInit): Response | Promise<Response> {
+  const deNino = ruta.startsWith('ninos/')
+  const documento = !deNino && opciones.method === 'POST' ? JSON.parse(String(opciones.body)) as { studentId: string; contenidoBase64: string } : null
+  const estudiante = buscarEstudiante(deNino ? ruta.split('/')[1] : documento?.studentId ?? new URLSearchParams(ruta.split('?')[1]).get('studentId'), opciones)
+  if (estudiante instanceof Response) return estudiante
+  if (deNino) return responderVoz(estudiante)
+  return documento ? guardarDocumento(estudiante, documento.contenidoBase64) : listarDocumentos(estudiante)
+}
+
 export async function responderPrueba(ruta: string, opciones: RequestInit): Promise<Response> {
   await new Promise((listo) => setTimeout(listo, 300))
   if (!navigator.onLine) throw new TypeError('Sin conexión')
   if (ruta === 'auth/logout') return new Response(null, { status: 204 })
   if (ruta === 'avisos') return Response.json(AVISO)
+  if (ruta === 'catalogo') return error(500) // la ayuda en crisis usa su copia local
+  const ficha = /^ninos\/([^/?]+)\/(historial|reporte-basico|expedientes|diac|diac\/validar)(?:\?|$)/.exec(ruta)
+  if (ficha) return responderFicha(ficha[1], ficha[2], ruta, opciones)
+  if (/^(ninos\/[^/?]+\/voz\?modo=libre$|documentos\b)/.test(ruta)) return responderInforme(ruta, opciones)
   if (/^(ninos|consentimientos)\b/.test(ruta)) return responderPermisos(ruta, opciones)
   if (/^(cursos|estudiantes)\b/.test(ruta)) return responderDirectorio(ruta, opciones)
 

@@ -36,3 +36,10 @@
 .reproductor-controles { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--e3); }
 .reproductor-volumen { min-width: 7rem; text-align: center; font-weight: 700; }
 .reproductor :focus-visible { outline-color: var(--foco-barra); }
+
+/* Crisis por voz (OH-18): opcional, junto a los tres toques. */
+.toques-voz { display: grid; gap: var(--e3); padding: min(var(--e4), 4vw); border-radius: var(--radio); background: var(--info-fondo); line-height: 1.5; }
+.toques-voz h3 { font-size: 1.125rem; }
+.toques-voz summary { min-height: var(--toque); align-content: center; color: var(--marca); font-weight: 700; cursor: pointer; }
+.toques-voz ol { margin: 0; padding-left: var(--e5); }
+.toques-voz [role=status] { font-weight: 700; }

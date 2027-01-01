@@ -104,3 +104,33 @@ for (const enCurso of [false, true]) {
     assert.equal(intentos, enCurso ? 2 : 1)
   })
 }
+
+const ID = CRISIS.perfilId
+const documento = { id: 'd1', studentId: ID, contentType: 'application/pdf', sizeBytes: 3, sha256: 'abc', createdAt: '2026-12-31T00:00:00.000Z' }
+
+test('subir un documento envía lo que pide el contrato, una sola vez y con 120 segundos', async (t) => {
+  const limites = t.mock.method(AbortSignal, 'timeout')
+  const enviados: { url: string; cuerpo: unknown }[] = []
+  let status = 201
+  const cliente = crearCliente({ obtenerToken: () => 't', fetch: async (url, init) => {
+    enviados.push({ url: String(url), cuerpo: init?.body && JSON.parse(String(init.body)) })
+    return Response.json(init?.method === 'POST' ? { documento } : { documentos: [documento] }, { status })
+  } })
+  assert.equal((await cliente.subirDocumento(ID, 'AAAA')).sha256, 'abc')
+  assert.deepEqual(enviados, [{ url: '/api/v1/documentos', cuerpo: { studentId: ID, contentType: 'application/pdf', contenidoBase64: 'AAAA' } }])
+  status = 200
+  assert.equal((await cliente.documentos(ID)).length, 1)
+  assert.equal(enviados[1].url, `/api/v1/documentos?studentId=${ID}`)
+  assert.deepEqual(limites.mock.calls.map((c) => c.arguments[0]), [120_000, 15_000])
+  for (status of [413, 503]) {
+    await assert.rejects(cliente.subirDocumento(ID, 'AAAA'), (e) => e instanceof ErrorApi && e.estado === status)
+  }
+  assert.equal(enviados.length, 4)
+})
+
+test('un documento de otro estudiante no llega a la vista', async () => {
+  const ajeno = { ...documento, studentId: 'otro' }
+  const cliente = crearCliente({ obtenerToken: () => 't', fetch: async (_u, init) => Response.json(init?.method === 'POST' ? { documento: ajeno } : { documentos: [ajeno] }) })
+  await assert.rejects(cliente.documentos(ID), ErrorApi)
+  await assert.rejects(cliente.subirDocumento(ID, 'AAAA'), ErrorApi)
+})

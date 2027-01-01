@@ -8,6 +8,7 @@ export const valoraciones = ['SI', 'PARCIAL', 'NO'] as const;
 export const antecedentes = ['RUIDO', 'CAMBIO', 'ESPERA', 'OTRO'] as const;
 export const conductas = ['LLANTO', 'SE_CUBRE_LOS_OIDOS', 'SE_ALEJA', 'OTRA'] as const;
 export const consecuencias = ['PAUSA', 'MENOS_RUIDO', 'ACOMPANAMIENTO', 'OTRA'] as const;
+export const vozPcm = { hz: 16000, bytesMaximos: 8 * 16000 * 2 } as const;
 
 export type Rol = typeof roles[number];
 export type Finalidad = typeof finalidades[number];
@@ -17,11 +18,65 @@ export interface Adulto { id: string; rol: Rol }
 export interface ContextoAutenticado { readonly userId: string; readonly institutionId: string; readonly role: Rol }
 export interface Pauta { materia: string | null; pauta: string }
 export interface Cuenta extends Adulto { clave: string }
-export interface Perfil { id: string; familiaId: string; alias: string; edad: number }
+// familiaId es nulo en estudiantes importados antes de vincular una cuenta titular; RLS falla cerrado en ese caso.
+export interface Perfil { id: string; familiaId: string | null; alias: string; edad: number }
 export const tramos = ['INFANTIL', 'ADOLESCENTE'] as const;
 export interface Curso { id: string; nombre: string; age_segment: typeof tramos[number] }
 export interface Docente { id: string; nombre: string | null }
 export interface Estudiante { id: string; alias: string; cursoId: string; cursoNombre: string }
+// Lista blanca cerrada para OH-43: excluye audio de crisis y grabaciones de menores.
+export const tiposDocumentoPermitidos = [
+  'application/pdf',
+  'text/csv',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+] as const;
+export type TipoDocumento = typeof tiposDocumentoPermitidos[number];
+// Tope binario por documento (5 MiB) antes de codificar en base64; coincide con el CHECK de PostgreSQL.
+export const TAMANO_MAXIMO_DOCUMENTO = 5 * 1024 * 1024;
+// Proyección segura hacia la API: omite objectKey y nunca expone URLs públicas de MinIO.
+export interface DocumentoPrivado {
+  id: string;
+  studentId: string | null;
+  contentType: TipoDocumento;
+  sizeBytes: number;
+  sha256: string;
+  createdAt: Date;
+}
+// Uso interno entre repositorio y servicio de descarga proxificada.
+export interface DocumentoAlmacenado extends DocumentoPrivado {
+  objectKey: string;
+}
+export const tiposImportacion = ['CSV', 'XLSX'] as const;
+export type TipoImportacion = typeof tiposImportacion[number];
+// Representación normalizada e independiente de las columnas reales del colegio.
+export interface FilaEstudianteCanonica {
+  fila: number;
+  claveExterna: string;
+  alias: string;
+  edad: number;
+  cursoNombre: string;
+  familiaId: string | null;
+}
+export interface ErrorFilaImportacion {
+  fila: number;
+  campo: string;
+  codigo: string;
+  mensaje: string;
+}
+export interface VistaPreviaImportacion {
+  totalFilas: number;
+  validas: number;
+  invalidas: number;
+  duplicadasEnArchivo: number;
+  yaRegistradas: number;
+  errores: ErrorFilaImportacion[];
+}
+export interface ResultadoImportacion {
+  importId: string;
+  reintento: boolean;
+  aceptados: number;
+  yaRegistrados: number;
+}
 export interface Consentimiento {
   perfilId: string;
   autorizanteId: string;
@@ -58,6 +113,17 @@ export type NuevoPerfil = CambioPerfil & { consentimiento: { version: string; de
 export type Decision = Omit<Consentimiento, 'momento' | 'autorizanteId' | 'finalidad'> & { finalidad: Finalidad };
 export type DecisionAnalisis = Pick<Decision, 'destinatarioId' | 'decision' | 'version'>;
 export type Categoria = 'AMBIENTE' | 'TRANSICIONES' | 'TIEMPOS';
+export type Grado = 1 | 2 | 3;
+export interface Observacion { id: string; ninoId: string; autorId: string; texto: string; fecha: Date }
+export interface CamposDiac { objetivo: string; estrategia: string; evaluacion: string; apoyo: string }
+export interface DiacValidado {
+  expedienteId: string;
+  grado: Grado;
+  campos: CamposDiac;
+  estado: 'VALIDADO_DECE';
+  version: number;
+  validadoEn: Date;
+}
 export interface ReporteBasico { total: number; si: number; parcial: number; no: number; sinValoracion: number }
 export type Seleccion = ABC & Pick<Episodio, 'perfilId'>;
 export type Paginacion = { limite: number; desde: number };

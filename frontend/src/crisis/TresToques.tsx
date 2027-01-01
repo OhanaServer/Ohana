@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ErrorApi, nuevaClave, type ClienteOhana, type CrisisRegistrada, type Efectividad, type EstudiantesAsignados, type NuevaCrisis } from '../api/cliente'
+import { ErrorApi, nuevaClave, type ClienteOhana, type CrisisRegistrada, type Efectividad, type EstudiantesAsignados, type NuevaCrisis, type SeleccionAbc } from '../api/cliente'
+import { SEGUNDOS_VOZ } from '../docente/pcm'
+import { useDictado, type EstadoDictado } from '../docente/useDictado'
 import { TOQUES, nombreTecnica, type CampoToque } from './catalogo'
 import { useFocoSeguro } from './useFocoSeguro'
 
@@ -9,13 +11,25 @@ type Seleccion = Partial<Pick<NuevaCrisis, CampoToque>>
 /** Lo que se le dice al docente cuando algo falla, y si sirve volver a intentar. */
 type Fallo = { texto: string; reintentar: boolean }
 
-type Props = { cliente: ClienteOhana; onVerRecurso: (r: CrisisRegistrada) => void }
+type Props = { cliente: ClienteOhana; viendoVideo: boolean; onVerRecurso: (r: CrisisRegistrada) => void }
 
 const VALORACIONES: { valor: Efectividad; texto: string }[] = [
   { valor: 'SI', texto: 'Sí' },
   { valor: 'PARCIAL', texto: 'En parte' },
   { valor: 'NO', texto: 'No' },
 ]
+
+const AVISOS_VOZ: Partial<Record<EstadoDictado, string>> = {
+  pidiendo: 'Esperando el permiso del micrófono…',
+  escuchando: `Escuchando. Tienes hasta ${SEGUNDOS_VOZ} segundos.`,
+  procesando: 'Entendiendo lo que dijiste…',
+  listo: 'Esto entendimos. Revisa las tres respuestas, corrige la que haga falta y guarda.',
+  cancelado: 'Voz cancelada. No se registró nada. Sigue con los tres toques.',
+  denegado: 'No se dio permiso al micrófono. Sigue con los tres toques.',
+  'sin-microfono': 'No hay un micrófono disponible. Sigue con los tres toques.',
+  'no-entendido': 'No se entendió. Prueba otra vez o sigue con los tres toques.',
+  'no-disponible': 'La voz no está disponible ahora. Sigue con los tres toques.',
+}
 
 const completa = (perfilId: string, s: Seleccion) => perfilId !== '' && TOQUES.every((t) => s[t.campo])
 
@@ -56,14 +70,24 @@ function falloRegistro(e: unknown, incierto: boolean): Fallo {
   return { texto: 'El registro no se guardó. Puedes empezar de nuevo.', reintentar: false }
 }
 
+/** `incierto`: un cierre anterior quedó sin respuesta y pudo llegar. */
+function falloCierre(e: unknown, incierto: boolean): Fallo {
+  if (pasajero(e)) return { texto: 'No pudimos confirmar el cierre. El registro ya quedó guardado. Puedes reintentar: no se duplica.', reintentar: true }
+  if ((e as ErrorApi).tipo === 'conflicto') return { texto: 'Este episodio ya estaba cerrado con otra valoración, así que no se cambió.', reintentar: false }
+  return { texto: `${incierto ? 'No pudimos confirmar el cierre' : 'El episodio no se cerró'}. El registro ya quedó guardado.`, reintentar: false }
+}
+
 /**
  * Registro ABC en tres toques (OH-20). Es opcional: la ayuda nunca depende de esto.
- * Se guarda solo al completar la tercera respuesta. No hay campos de texto, ni cámara ni micrófono.
+ * Con toques se guarda solo al completar la tercera respuesta. No hay campos de texto ni cámara.
+ *
+ * Por voz (OH-18): las respuestas se marcan en los mismos botones y se guardan solo cuando el adulto
+ * las confirma. Los tres toques están siempre a la vista: tocar una respuesta cancela la voz.
  *
  * Estados accesibles (OH-26): el mensaje de estado y el de error viven siempre en el mismo lugar de la
  * página, para que el lector de pantalla los anuncie al cambiar el texto sin mover el foco.
  */
-export function TresToques({ cliente, onVerRecurso }: Props) {
+export function TresToques({ cliente, viendoVideo, onVerRecurso }: Props) {
   const [estudiantes, setEstudiantes] = useState<Estudiante[] | null>(null)
   const [cargando, setCargando] = useState(true)
   const [intentoLista, setIntentoLista] = useState(0)
@@ -73,8 +97,12 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<Fallo | null>(null)
   const [registro, setRegistro] = useState<{ datos: CrisisRegistrada; perfilId: string } | null>(null)
-  const [valorada, setValorada] = useState<Efectividad | null>(null)
-  const [valorando, setValorando] = useState(false)
+  // null es cerrar sin valorar; undefined, que todavía no se cierra.
+  const [cierre, setCierre] = useState<Efectividad | null | undefined>(undefined)
+  const [cerrado, setCerrado] = useState(false)
+  const [cerrando, setCerrando] = useState(false)
+  // Respuestas que vinieron de la voz: no se guardan solas, el adulto las revisa y confirma.
+  const [porVoz, setPorVoz] = useState(false)
   // Una clave por episodio: si se reintenta el mismo registro, el servidor no lo duplica.
   const clave = useRef(nuevaClave())
   // Episodio vigente. Una respuesta que llega tarde de otro episodio no se muestra.
@@ -84,6 +112,22 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
   // Algún intento de este episodio quedó sin respuesta: el servidor pudo haberlo guardado.
   const incierto = useRef(false)
   const { destino, zona } = useFocoSeguro<HTMLHeadingElement>()
+
+  const dictado = useDictado<SeleccionAbc>({
+    transcribir: (pcm, senal) => cliente.dictarAbc(perfilId, pcm, senal),
+    alResultado: (abc) => { setSeleccion(abc); setPorVoz(true) },
+    alError: (e) => {
+      if (!(e instanceof ErrorApi) || (e.tipo !== 'sin-permiso' && e.tipo !== 'sin-sesion')) return false
+      if (e.tipo === 'sin-permiso') setError(falloRegistro(e, false))
+      return true
+    },
+  })
+  const { cancelar: cancelarVoz } = dictado
+  const escuchando = dictado.estado === 'escuchando'
+  const vozEnCurso = escuchando || dictado.estado === 'pidiendo' || dictado.estado === 'procesando'
+
+  // El micrófono no queda abierto mientras el niño mira el video.
+  useEffect(() => { if (viendoVideo && vozEnCurso) cancelarVoz() }, [viendoVideo, vozEnCurso, cancelarVoz])
 
   useEffect(() => {
     const control = new AbortController()
@@ -116,8 +160,11 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
     clave.current = nuevaClave()
     setSeleccion({})
     setRegistro(null)
-    setValorada(null)
-    setValorando(false)
+    setCierre(undefined)
+    setCerrado(false)
+    setCerrando(false)
+    setPorVoz(false)
+    cancelarVoz('apagado')
     setEnviando(false)
     setError(null)
   }
@@ -154,37 +201,44 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
 
   function elegir(campo: CampoToque, valor: string) {
     if (ocupado.current || error) return
+    if (vozEnCurso) cancelarVoz('apagado')
     const nueva = { ...seleccion, [campo]: valor }
     setSeleccion(nueva)
     // Al completar la tercera respuesta se guarda solo: no hace falta un cuarto toque.
-    if (completa(perfilId, nueva)) void guardar(perfilId, nueva)
+    // Si vino de la voz, tocar solo corrige: se guarda al confirmar.
+    if (!porVoz && completa(perfilId, nueva)) void guardar(perfilId, nueva)
   }
 
-  async function valorar(efectividad: Efectividad) {
-    if (!registro || ocupado.current || valorada !== null) return
+  async function cerrar(valor: Efectividad | null) {
+    if (!registro || ocupado.current || cerrado) return
+    // Si un cierre quedó sin confirmar, solo se repite el mismo: el servidor no acepta cambiarlo.
+    if (cierre !== undefined && cierre !== valor) return
     ocupado.current = true
     const mio = episodio.current
-    setValorando(true)
-    setError(null)
+    const previo = cierre !== undefined
+    setCierre(valor)
+    setCerrando(true)
     try {
-      await cliente.valorar(registro.perfilId, registro.datos.episodioId, efectividad)
-      if (mio === episodio.current) setValorada(efectividad)
-    } catch {
-      if (mio === episodio.current) setError({ texto: 'No pudimos confirmar la valoración. Es opcional: el registro ya quedó guardado.', reintentar: false })
+      await cliente.cerrar(registro.perfilId, registro.datos.episodioId, valor)
+      if (mio !== episodio.current) return
+      setCerrado(true)
+      setError(null)
+    } catch (e) {
+      if (mio === episodio.current) setError(falloCierre(e, previo))
     } finally {
       if (mio === episodio.current) {
         ocupado.current = false
-        setValorando(false)
+        setCerrando(false)
       }
     }
   }
 
-  const espera = cargando || enviando || valorando
+  const espera = cargando || enviando || cerrando
   const fallo = errorLista ?? error
 
   function textoEstado() {
-    if (valorando) return 'Guardando la valoración…'
-    if (valorada) return 'Gracias, la valoración quedó guardada. El episodio está cerrado.'
+    if (cerrando) return 'Cerrando el episodio…'
+    if (cerrado) return cierre ? 'Gracias, la valoración quedó guardada. El episodio está cerrado.' : 'El episodio está cerrado, sin valoración.'
     if (registro) return 'El registro quedó guardado.'
     if (enviando) return 'Guardando el registro…'
     if (cargando) return 'Cargando tus estudiantes…'
@@ -195,19 +249,19 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
 
   return (
     <section className="toques" aria-labelledby="toques-titulo" {...zona}>
-      <h2 id="toques-titulo" ref={destino} tabIndex={-1}>{registro ? 'Registro guardado' : 'Registrar en tres toques (opcional)'}</h2>
+      <h2 id="toques-titulo" ref={destino} tabIndex={-1}>{cerrado ? 'Episodio cerrado' : registro ? 'Registro guardado' : 'Registrar en tres toques (opcional)'}</h2>
 
       {registro ? (
         <>
           <p>Sugerencia para este estudiante: <strong>{nombreTecnica(registro.datos.tecnica)}</strong>. {registro.datos.guia}</p>
           <button type="button" className="boton" onClick={() => onVerRecurso(registro.datos)}>Mostrar este video al niño</button>
           <fieldset className="toques-grupo">
-            <legend>¿Ayudó? (opcional, puedes saltarlo)</legend>
+            <legend>¿Ayudó? Tu respuesta cierra el episodio</legend>
             <div className="toques-opciones">
               {/* aria-disabled y no disabled: un botón desactivado pierde el foco. */}
               {VALORACIONES.map((v) => (
-                <button key={v.valor} type="button" className="toque" aria-pressed={valorada === v.valor}
-                  aria-disabled={valorando || valorada !== null} onClick={() => valorar(v.valor)}>
+                <button key={v.valor} type="button" className="toque" aria-pressed={cierre === v.valor}
+                  aria-disabled={cerrando || cierre !== undefined} onClick={() => cerrar(v.valor)}>
                   {v.texto}
                 </button>
               ))}
@@ -216,7 +270,7 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
         </>
       ) : (
         <>
-          <p>Solo si puedes. Sin escribir y sin cámara ni micrófono. Se guarda solo al elegir la tercera respuesta.</p>
+          <p>Solo si puedes, sin escribir. Se guarda solo al tocar la tercera respuesta.</p>
           {estudiantes && estudiantes.length > 0 && (
             <fieldset className="toques-grupo">
               <legend>¿Con quién?</legend>
@@ -229,6 +283,27 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
                 ))}
               </div>
             </fieldset>
+          )}
+          {perfilId !== '' && (
+            <div className="toques-voz" role="group" aria-labelledby="voz-titulo">
+              <h3 id="voz-titulo">¿Prefieres decirlo?</h3>
+              <p>Aléjate un poco del niño y di las tres respuestas, en orden. Por ejemplo: «ruido, llanto, pausa». No se guarda el audio.</p>
+              <details>
+                <summary>Ver las palabras que reconoce</summary>
+                <ol>{TOQUES.map((t) => <li key={t.campo}>{t.pregunta} {t.opciones.map((o) => `«${o.voz}»`).join(', ')}</li>)}</ol>
+              </details>
+              <div className="toques-acciones">
+                <button type="button" className="boton secundario" aria-disabled={enviando || error !== null || (vozEnCurso && !escuchando)}
+                  onClick={() => { if (escuchando) dictado.terminar(); else if (!vozEnCurso && !ocupado.current && !error) void dictado.iniciar('abc') }}>
+                  {escuchando ? 'Terminar de hablar' : 'Usar mi voz'}
+                </button>
+                {/* Se queda en su sitio al acabar: si desapareciera, quien usa teclado perdería el foco. */}
+                {dictado.estado !== 'apagado' && (
+                  <button type="button" className="boton secundario" aria-disabled={!vozEnCurso} onClick={() => { if (vozEnCurso) cancelarVoz() }}>Cancelar voz</button>
+                )}
+              </div>
+              <p role="status">{AVISOS_VOZ[dictado.estado]}</p>
+            </div>
           )}
           {perfilId !== '' && TOQUES.map((t, i) => (
             <fieldset key={t.campo} className="toques-grupo">
@@ -243,6 +318,12 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
               </div>
             </fieldset>
           ))}
+          {porVoz && !error && (
+            <button type="button" className="boton" aria-disabled={enviando || vozEnCurso}
+              onClick={() => { if (!vozEnCurso && completa(perfilId, seleccion)) void guardar(perfilId, seleccion) }}>
+              Confirmar y guardar
+            </button>
+          )}
         </>
       )}
 
@@ -251,7 +332,16 @@ export function TresToques({ cliente, onVerRecurso }: Props) {
       <div role="alert">{fallo && <p className={espera ? 'login-error toques-en-espera' : 'login-error'}><span>{fallo.texto}</span></p>}</div>
 
       {registro
-        ? <button type="button" className="boton secundario" onClick={reiniciar}>Terminar y registrar otro episodio</button>
+        ? (
+          <div className="toques-acciones">
+            {error?.reintentar && cierre !== undefined && (
+              <button type="button" className="boton" aria-disabled={espera} onClick={() => cerrar(cierre)}>Reintentar</button>
+            )}
+            {cerrado || error
+              ? !cerrando && <button key="otro" type="button" className="boton secundario" onClick={reiniciar}>Registrar otro episodio</button>
+              : <button key="cerrar" type="button" className="boton secundario" aria-disabled={cerrando} onClick={() => cerrar(null)}>Cerrar sin valorar</button>}
+          </div>
+        )
         : fallo && (
           <div className="toques-acciones">
             {/* Reintentar usa la misma clave: si el primer intento sí llegó, no se duplica. */}

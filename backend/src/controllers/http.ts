@@ -9,6 +9,10 @@ import type { Adulto, ContextoAutenticado } from '../entities/domain';
 import { IdentidadService } from '../services/identidad.service';
 
 export const Publico = () => SetMetadata('publico', true);
+export function esPostVoz(req: IncomingMessage) {
+  return req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/voz\/?(?:\?|$)/i.test(req.url ?? '');
+}
+
 type Solicitud = IncomingMessage & { auth: ContextoAutenticado; token: string };
 export const Sesion = createParamDecorator((_: unknown, ctx: ExecutionContext) => {
   const req = ctx.switchToHttp().getRequest<Solicitud>();

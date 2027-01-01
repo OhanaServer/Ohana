@@ -1,14 +1,21 @@
 import { test } from 'node:test';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import { PassThrough, Readable } from 'node:stream';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
-import { analisis, cierre, nuevoPerfil, seleccion, valoracion } from '../src/dtos/requests';
+import {
+  analisis, chat, cierre, consultaVoz, diac, nuevoPerfil, observacion, seleccion, tresToques, validacionDiac, valoracion,
+} from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
 import { aviso, avisoAnalisis, avisoAnalisisExterno, permite, permiteAnalisis } from '../src/services/perfiles.service';
 import { anonimizar } from '../src/services/anonimizacion';
-import { prepararBorrador } from '../src/services/borrador';
-import { consultarMotor } from '../src/services/analisis.service';
+import { prepararBorrador, prepararDiac } from '../src/services/borrador';
+import { consultarMotor, temaDeAula } from '../src/services/analisis.service';
+import { procesarVoz } from '../src/services/voz.service';
+import { VozLocal } from '../src/repositories/voz.local';
 import {
   configurarGemini, GeminiApiAdapter, parsearTimeoutGemini, proveedorIA,
 } from '../src/repositories/gemini-api.adapter';
@@ -16,7 +23,14 @@ import { MotorPedagogicoLocal } from '../src/repositories/motor-pedagogico.local
 import { randomBytes, randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { configurarJwt, JwtStrategy } from '../src/auth/jwt.strategy';
+import { deflateRawSync } from 'node:zlib';
+import ExcelJS from 'exceljs';
 import { ErrorDominio } from '../src/entities/errores';
+import { configurarMinio, firmarSolicitudS3, MinioS3Adapter, validarClaveOpaca } from '../src/repositories/minio-s3.adapter';
+import { decodificarBase64Estricto, validarContenidoDocumento } from '../src/services/documentos.service';
+import { leerFilasImportacion, type MapeadorColumnas } from '../src/services/importacion-parser';
+import { evaluarImportacion } from '../src/services/importaciones.service';
+import { validarZipXlsx } from '../src/services/zip-validator';
 
 const base: Recurso[] = ['A', 'B'].map(tecnica => ({ tecnica, guia: '', video: '' }));
 const perfil = { id: randomUUID(), familiaId: randomUUID(), alias: 'Sol', edad: 5 };
@@ -423,5 +437,440 @@ void test('OH-12 G3 | la última decisión prevalece y una versión anterior no 
   assert.ok(permite(psicologo, perfil, 'HISTORIAL', [historial, anterior]));
   for (const decision of ['RETIRAR', 'RECHAZAR'] as const) {
     assert.ok(!permite(psicologo, perfil, 'HISTORIAL', [{ ...historial, decision }, historial, anterior]));
+  }
+});
+
+void test('OH-43 | perfiles importados con familiaId null fallan cerrado en consentimientos', () => {
+  const sinTitular = { ...perfil, familiaId: null };
+  const dece: Adulto = { id: randomUUID(), rol: 'DECE_INCLUSION' };
+  const familia: Adulto = { id: randomUUID(), rol: 'FAMILIA' };
+  assert.ok(!permite(dece, sinTitular, 'HISTORIAL', [registro]));
+  assert.ok(!permite(psicologo, sinTitular, 'HISTORIAL', [historial, registro]));
+  assert.ok(!permite(familia, sinTitular, 'INTERVENCION', []));
+  assert.ok(!permiteAnalisis(psicologo, sinTitular, [historial, registro], 'ANALISIS_LOCAL'));
+});
+
+void test('OH-43 | validacion de documentos permite PDF/CSV/XLSX y bloquea audio, video y exceso de tamano', async () => {
+  const pdf = Buffer.from('%PDF-1.4\n%ohana\n%%EOF\n', 'ascii');
+  const csv = Buffer.from('claveExterna,alias,edad,cursoNombre\nEST-1,Sol,5,Inicial 2\n', 'utf8');
+  const wb = new ExcelJS.Workbook();
+  const hoja = wb.addWorksheet('Estudiantes');
+  hoja.addRow(['claveExterna', 'alias', 'edad', 'cursoNombre']);
+  hoja.addRow(['EST-1', 'Sol', 5, 'Inicial 2']);
+  const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
+
+  assert.doesNotThrow(() => validarContenidoDocumento(pdf, 'application/pdf'));
+  assert.throws(() => validarContenidoDocumento(Buffer.from('%PDF-', 'ascii'), 'application/pdf'), { motivo: 'datos' });
+  assert.throws(() => validarContenidoDocumento(Buffer.from('%PDF-1.4\ntruncado', 'ascii'), 'application/pdf'),
+    { motivo: 'datos' });
+  assert.doesNotThrow(() => validarContenidoDocumento(csv, 'text/csv'));
+  assert.doesNotThrow(() => validarContenidoDocumento(xlsx,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+
+  const firmasProhibidas = [
+    Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00', 'binary'),
+    Buffer.from([0xff, 0xfb, 0x90, 0x00]),
+    Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'ascii'),
+    Buffer.from('fLaC\x00\x00\x00\x22', 'ascii'),
+    Buffer.from('OggS\x00\x02\x00\x00', 'ascii'),
+    Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x00]),
+    Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]),
+  ];
+  for (const audio of firmasProhibidas) {
+    assert.throws(() => validarContenidoDocumento(audio, 'application/pdf'), { motivo: 'datos' });
+    assert.throws(() => validarContenidoDocumento(audio, 'text/csv'), { motivo: 'datos' });
+    assert.throws(() => validarContenidoDocumento(audio,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), { motivo: 'datos' });
+  }
+  assert.throws(() => validarContenidoDocumento(pdf, 'text/csv'), { motivo: 'datos' });
+  assert.throws(() => validarContenidoDocumento(Buffer.from('PK\x03\x04not-xlsx', 'ascii'),
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), { motivo: 'datos' });
+  assert.throws(() => decodificarBase64Estricto('no-es-base64!'), { motivo: 'datos' });
+  assert.throws(() => decodificarBase64Estricto(Buffer.alloc(5 * 1024 * 1024 + 1, 0x41).toString('base64')),
+    { status: 413 });
+});
+
+void test('OH-43 | firma AWS SigV4 y validacion de claves opacas de MinIO', () => {
+  const inst = randomUUID().toLowerCase();
+  const doc = randomUUID().toLowerCase();
+  const clave = `inst/${inst}/${doc}`;
+  assert.doesNotThrow(() => validarClaveOpaca(clave));
+  for (const invalida of [
+    `inst/${inst}/../otro`,
+    `inst/${inst}/informe-juan.pdf`,
+    `${inst}/${doc}`,
+    'public/archivo.pdf',
+  ]) {
+    assert.throws(() => validarClaveOpaca(invalida), { motivo: 'datos' });
+  }
+  const headers = firmarSolicitudS3({
+    method: 'PUT',
+    url: new URL(`http://127.0.0.1:9000/ohana-private-docs/${clave}`),
+    region: 'us-east-1',
+    accessKey: 'ohana_test_key',
+    secretKey: 'ohana_test_secret',
+    body: Buffer.from('%PDF-1.4\n', 'ascii'),
+    extraHeaders: { 'Content-Type': 'application/pdf' },
+    ahora: new Date('2026-12-30T08:00:00.000Z'),
+  });
+  assert.equal(headers['x-amz-date'], '20261230T080000Z');
+  assert.match(headers['x-amz-content-sha256'] ?? '', /^[0-9a-f]{64}$/);
+  assert.match(headers.Authorization ?? '',
+    /^AWS4-HMAC-SHA256 Credential=ohana_test_key\/20261230\/us-east-1\/s3\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/);
+});
+
+void test('OH-43 | parser CSV/XLSX, mapeador desacoplado y evaluacion sin escritura', async () => {
+  const csv = Buffer.from(
+    '\uFEFFclaveExterna;alias;edad;cursoNombre\n'
+    + 'EST-001;Sol;6;Inicial 2\n'
+    + 'EST-001;Luna;7;Inicial 2\n'
+    + 'EST-002;Rio;20;Grado Inventado\n'
+    + 'EST-003;Mar;8;Inicial 2\n',
+    'utf8',
+  );
+  const filasCsv = await leerFilasImportacion(csv, 'CSV');
+  assert.equal(filasCsv.length, 4);
+
+  const evaluacion = await evaluarImportacion(filasCsv, {
+    cursosPorNombre: () => Promise.resolve(new Map([['inicial 2', randomUUID()]])),
+    clavesExistentes: () => Promise.resolve(new Set(['EST-003'])),
+    familiasExistentes: () => Promise.resolve(new Set()),
+  });
+  assert.equal(evaluacion.vistaPrevia.totalFilas, 4);
+  assert.equal(evaluacion.vistaPrevia.validas, 1);
+  assert.equal(evaluacion.vistaPrevia.invalidas, 3);
+  assert.equal(evaluacion.vistaPrevia.duplicadasEnArchivo, 1);
+  assert.equal(evaluacion.vistaPrevia.yaRegistradas, 1);
+  assert.deepEqual(
+    evaluacion.vistaPrevia.errores.map(e => `${e.fila}:${e.codigo}`).sort(),
+    ['3:DUPLICADA_EN_ARCHIVO', '4:CURSO_INVALIDO', '4:EDAD_INVALIDA', '5:YA_REGISTRADA'],
+  );
+
+  // Mapeador alternativo demostrando que cambiar el formato del Excel real no toca el motor.
+  const mapeadorEscuela: MapeadorColumnas = {
+    columnasRequeridas: ['codigo', 'nombrecorto', 'anos', 'paralelo'],
+    columnasOpcionales: [],
+    mapear: (fila, cruda) => ({
+      fila,
+      claveExterna: cruda.codigo ?? '',
+      alias: cruda.nombrecorto ?? '',
+      edadTexto: cruda.anos ?? '',
+      cursoNombre: cruda.paralelo ?? '',
+      familiaIdTexto: '',
+    }),
+  };
+  const wb = new ExcelJS.Workbook();
+  const hoja = wb.addWorksheet('Nomina');
+  hoja.addRow(['Código', 'Nombre Corto', 'Años', 'Paralelo']);
+  hoja.addRow(['ESC-9', 'Cielo', 9, '3ro EGB']);
+  const xlsxBuf = Buffer.from(await wb.xlsx.writeBuffer());
+  const filasXlsx = await leerFilasImportacion(xlsxBuf, 'XLSX', mapeadorEscuela);
+  assert.deepEqual(filasXlsx, [{
+    fila: 2, claveExterna: 'ESC-9', alias: 'Cielo', edadTexto: '9', cursoNombre: '3ro EGB', familiaIdTexto: '',
+  }]);
+});
+
+function construirZipPrueba(
+  entradas: Array<{ nombre: string; datos: Buffer; metodo?: 0 | 8; tamanoFalso?: number }>,
+): Buffer {
+  const locales: Buffer[] = [];
+  const centrales: Buffer[] = [];
+  let offset = 0;
+
+  for (const entrada of entradas) {
+    const nombreBuf = Buffer.from(entrada.nombre, 'utf8');
+    const metodo = entrada.metodo ?? 8;
+    const cuerpo = metodo === 8 ? deflateRawSync(entrada.datos) : entrada.datos;
+    const tamanoDeclarado = entrada.tamanoFalso ?? entrada.datos.length;
+
+    const lfh = Buffer.alloc(30 + nombreBuf.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0, 6);
+    lfh.writeUInt16LE(metodo, 8);
+    lfh.writeUInt32LE(cuerpo.length, 18);
+    lfh.writeUInt32LE(tamanoDeclarado, 22);
+    lfh.writeUInt16LE(nombreBuf.length, 26);
+    nombreBuf.copy(lfh, 30);
+
+    const cdh = Buffer.alloc(46 + nombreBuf.length);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(0, 8);
+    cdh.writeUInt16LE(metodo, 10);
+    cdh.writeUInt32LE(cuerpo.length, 20);
+    cdh.writeUInt32LE(tamanoDeclarado, 24);
+    cdh.writeUInt16LE(nombreBuf.length, 28);
+    cdh.writeUInt32LE(offset, 42);
+    nombreBuf.copy(cdh, 46);
+
+    locales.push(lfh, cuerpo);
+    centrales.push(cdh);
+    offset += lfh.length + cuerpo.length;
+  }
+
+  const cdBuf = Buffer.concat(centrales);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entradas.length, 8);
+  eocd.writeUInt16LE(entradas.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locales, cdBuf, eocd]);
+}
+
+void test('OH-43 | validador ZIP bloquea zip bombs reales, cabeceras falsas, traversal, macros y audio embebido', () => {
+  const xmlMin = Buffer.from('<ok/>', 'utf8');
+  const valido = construirZipPrueba([
+    { nombre: '[Content_Types].xml', datos: xmlMin },
+    { nombre: 'xl/workbook.xml', datos: xmlMin },
+  ]);
+  assert.doesNotThrow(() => validarZipXlsx(valido));
+
+  // Zip bomb: 16 MiB de ceros comprimidos en pocos KiB (excede el tope por entrada de 15 MiB).
+  const bomba = construirZipPrueba([
+    { nombre: '[Content_Types].xml', datos: xmlMin },
+    { nombre: 'xl/workbook.xml', datos: Buffer.alloc(16 * 1024 * 1024, 0) },
+  ]);
+  assert.throws(() => validarZipXlsx(bomba), { motivo: 'datos' });
+
+  // Cabecera falsificada: declara 5 bytes pero infla 200 KiB.
+  const falsa = construirZipPrueba([
+    { nombre: '[Content_Types].xml', datos: xmlMin },
+    { nombre: 'xl/workbook.xml', datos: Buffer.alloc(200 * 1024, 0x41), tamanoFalso: 5 },
+  ]);
+  assert.throws(() => validarZipXlsx(falsa), { motivo: 'datos' });
+
+  // Razón de compresión anómala (>100:1) con entrada >100 KiB.
+  const ratioAlto = construirZipPrueba([
+    { nombre: '[Content_Types].xml', datos: xmlMin },
+    { nombre: 'xl/workbook.xml', datos: Buffer.alloc(512 * 1024, 0) },
+  ]);
+  assert.throws(() => validarZipXlsx(ratioAlto), { motivo: 'datos' });
+
+  // Falta xl/workbook.xml, contiene traversal, macro o audio embebido.
+  for (const zipInvalido of [
+    construirZipPrueba([{ nombre: '[Content_Types].xml', datos: xmlMin }, { nombre: 'otro.xml', datos: xmlMin }]),
+    construirZipPrueba([
+      { nombre: '[Content_Types].xml', datos: xmlMin },
+      { nombre: 'xl/workbook.xml', datos: xmlMin },
+      { nombre: '../escape.xml', datos: xmlMin },
+    ]),
+    construirZipPrueba([
+      { nombre: '[Content_Types].xml', datos: xmlMin },
+      { nombre: 'xl/workbook.xml', datos: xmlMin },
+      { nombre: 'xl/vbaProject.bin', datos: xmlMin },
+    ]),
+    construirZipPrueba([
+      { nombre: '[Content_Types].xml', datos: xmlMin },
+      { nombre: 'xl/workbook.xml', datos: xmlMin },
+      { nombre: 'xl/media/grabacion.mp3', datos: xmlMin },
+    ]),
+  ]) {
+    assert.throws(() => validarZipXlsx(zipInvalido), { motivo: 'datos' });
+  }
+
+  // Políglota ZIP: altera flags en el Local File Header para que no coincida con el Central Directory Header.
+  const poliglotaFlags = Buffer.from(valido);
+  poliglotaFlags.writeUInt16LE(0x0002, 6);
+  assert.throws(() => validarZipXlsx(poliglotaFlags), { motivo: 'datos' });
+
+  // Políglota ZIP: altera un carácter del nombre en el Local File Header.
+  const poliglotaNombre = Buffer.from(valido);
+  poliglotaNombre[30] = 0x58; // 'X'
+  assert.throws(() => validarZipXlsx(poliglotaNombre), { motivo: 'datos' });
+});
+
+void test('OH-43 | MinioS3Adapter exige credenciales dedicadas y acota tamano al descargar', async () => {
+  const sinDedicadas = configurarMinio({
+    MINIO_ROOT_USER: 'admin',
+    MINIO_ROOT_PASSWORD: 'admin-password',
+  });
+  assert.equal(sinDedicadas.accessKey, '');
+  assert.equal(sinDedicadas.secretKey, '');
+
+  const exceso = Buffer.alloc(5 * 1024 * 1024 + 10, 0x20);
+  let modo: 'content-length' | 'chunked' = 'content-length';
+  const srv = createServer((_req, res) => {
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/pdf');
+    if (modo === 'content-length') {
+      res.setHeader('Content-Length', String(exceso.length));
+      res.end(exceso);
+    } else {
+      res.write(exceso.subarray(0, 3 * 1024 * 1024));
+      res.end(exceso.subarray(3 * 1024 * 1024));
+    }
+  });
+  srv.listen(0, '127.0.0.1');
+  await once(srv, 'listening');
+  try {
+    const addr = srv.address();
+    assert.ok(addr && typeof addr !== 'string');
+    const adapter = new MinioS3Adapter({
+      endpoint: '127.0.0.1', port: addr.port, useSsl: false,
+      accessKey: 'app-key', secretKey: 'app-secret',
+      bucket: 'ohana-private-docs', region: 'us-east-1', timeoutMs: 5000, sseS3: false,
+    });
+    const clave = `inst/${randomUUID().toLowerCase()}/${randomUUID().toLowerCase()}`;
+    modo = 'content-length';
+    await assert.rejects(adapter.leer(clave), { motivo: 'indisponible' });
+    modo = 'chunked';
+    await assert.rejects(adapter.leer(clave), { motivo: 'indisponible' });
+  } finally {
+    srv.close();
+    await once(srv, 'close');
+  }
+});
+
+const abcVoz = { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
+
+void test('OH-40 G1 | RAM a cero ante éxito, error, cancelación y plazo, sin escrituras ni transporte externo', async t => {
+  const salidas = [
+    t.mock.method(fs, 'writeFile'), t.mock.method(fs, 'writeFileSync'), t.mock.method(fs, 'createWriteStream'),
+    t.mock.method(fs, 'appendFile'), t.mock.method(fs, 'appendFileSync'), t.mock.method(fsp, 'writeFile'),
+    t.mock.method(fsp, 'appendFile'), t.mock.method(globalThis, 'fetch'),
+    t.mock.method(console, 'info'), t.mock.method(console, 'error'), t.mock.method(console, 'log'),
+  ];
+  for (const caso of ['éxito', 'fallo', 'cancelar', 'timeout']) {
+    const control = new AbortController();
+    const partes = [Buffer.alloc(1024, 37), Buffer.alloc(4096, 42)];
+    const vistas: Buffer[] = [];
+    const reconocer = (pcm: Buffer) => {
+      vistas.push(pcm);
+      assert.equal(pcm[0], 37);
+      assert.equal(pcm.at(-1), 42);
+      if (caso === 'éxito') return Promise.resolve(abcVoz);
+      if (caso === 'fallo') throw new Error('No propagar datos');
+      if (caso === 'cancelar') {
+        control.abort();
+        assert.ok(pcm.every(b => b === 0));
+      }
+      return new Promise<never>(() => undefined);
+    };
+    const resultado = procesarVoz(Readable.from(partes), { reconocer }, control.signal, 50);
+    if (caso === 'éxito') assert.deepEqual(await resultado, abcVoz);
+    else await assert.rejects(resultado, { motivo: 'indisponible' });
+    assert.equal(vistas.length, 1);
+    for (const bloque of [...partes, ...vistas]) assert.ok(bloque.every(b => b === 0));
+  }
+  const flujo = new PassThrough();
+  const parte = Buffer.alloc(500, 87);
+  const interrumpido = procesarVoz(flujo, new VozLocal(), new AbortController().signal, 10);
+  flujo.write(parte);
+  await assert.rejects(interrumpido, { motivo: 'indisponible' });
+  for (const evento of ['data', 'end', 'error']) assert.equal(flujo.listenerCount(evento), 0);
+  flujo.end();
+  assert.ok(parte.every(b => b === 0));
+  for (const salida of salidas) assert.equal(salida.mock.callCount(), 0);
+});
+
+void test('OH-40 G1 | exceder el límite de PCM pausa la lectura, borra los trozos y retira listeners', async () => {
+  const flujo = new PassThrough();
+  const limite = Buffer.alloc(256000, 42);
+  const exceso = Buffer.alloc(1, 37);
+  const resultado = procesarVoz(flujo, new VozLocal(), new AbortController().signal);
+  flujo.write(limite);
+  flujo.write(exceso);
+  await assert.rejects(resultado, { motivo: 'exceso' });
+  assert.ok(flujo.isPaused());
+  assert.ok(limite.every(b => b === 0) && exceso.every(b => b === 0));
+  for (const evento of ['data', 'end', 'error']) assert.equal(flujo.listenerCount(evento), 0);
+  flujo.destroy();
+});
+
+void test('OH-41 y OH-42 | el modo libre solo acepta texto revisable y limpia el audio incluso ante salida inválida', async t => {
+  assert.deepEqual(consultaVoz.parse({}), {});
+  assert.deepEqual(consultaVoz.parse({ modo: 'libre' }), { modo: 'libre' });
+  assert.ok(!consultaVoz.safeParse({ modo: 'libre', guardar: true }).success);
+  const salidas = [
+    t.mock.method(fs, 'writeFile'), t.mock.method(fs, 'writeFileSync'), t.mock.method(fs, 'createWriteStream'),
+    t.mock.method(fsp, 'writeFile'), t.mock.method(globalThis, 'fetch'), t.mock.method(console, 'log'),
+  ];
+  const dictar = async (resultado: unknown, valido = false) => {
+    const fuente = new PassThrough();
+    const parte = Buffer.alloc(1600, 42);
+    const capturas: Buffer[] = [];
+    const reconocer = (pcm: Buffer, _cancelacion: AbortSignal, modo?: 'libre') => {
+      assert.equal(modo, 'libre');
+      capturas.push(pcm);
+      return Promise.resolve(resultado);
+    };
+    const lectura = procesarVoz(fuente, { reconocer }, new AbortController().signal, 1000, 'libre');
+    fuente.end(parte);
+    if (valido) assert.deepEqual(await lectura, { texto: 'Levantó la mano.' });
+    else await assert.rejects(lectura, { motivo: 'riesgo' });
+    assert.equal(capturas.length, 1);
+    for (const bloque of [parte, ...capturas]) assert.ok(bloque.every(b => b === 0));
+    for (const evento of ['data', 'end', 'error']) assert.equal(fuente.listenerCount(evento), 0);
+  };
+  await dictar({ texto: ' Levantó la mano. ' }, true);
+  for (const invalido of [abcVoz, null, { texto: '  ' }, { texto: 'x'.repeat(2001) }, { texto: 'a\0b' },
+    { texto: 'Reservado', audio: 'PCM' }]) await dictar(invalido);
+  for (const salida of salidas) assert.equal(salida.mock.callCount(), 0);
+});
+
+void test('OH-42 | intenciones de aula y consultas que requieren aclaración', () => {
+  for (const [tema, ejemplos] of Object.entries({
+    MALESTAR: ['¿Qué hago si llora?', 'se frustra', 'llora en clase', 'bloqueo', 'frustración'],
+    TRANSICIONES: ['cuando cambiamos de actividad', 'cambio de clase', 'pasar a otra tarea'],
+    AMBIENTE: ['sobrecarga auditiva', 'mucho ruido', 'se cubre los oídos'],
+    TIEMPOS: ['esperar en fila', 'turnos'],
+    PAUSA: ['necesita una pausa', 'pide espacio', 'descansar'],
+  })) {
+    for (const pregunta of ejemplos) assert.equal(temaDeAula(pregunta), tema, pregunta);
+  }
+  assert.equal(temaDeAula('¿Cómo le enseño a sumar?'), undefined);
+});
+
+void test('OH-19 y OH-42 | la observación y la aprobación exigen texto acotado y rechazan metadatos de servidor', () => {
+  const campos = { objetivo: 'Participar', estrategia: 'Mostrar', evaluacion: 'Observar', apoyo: 'Pausa' };
+  const ficha = { expedienteId: randomUUID(), grado: 1, aprobado: true, campos };
+  assert.deepEqual(validacionDiac.parse(ficha), ficha);
+  assert.deepEqual(observacion.parse({ texto: ' Pidió ayuda. ' }), { texto: 'Pidió ayuda.' });
+  assert.ok(observacion.safeParse({ texto: 'a'.repeat(2000) }).success);
+  for (const texto of [' ', 'a'.repeat(2001), 'a\0b']) {
+    assert.ok(!observacion.safeParse({ texto }).success);
+    assert.ok(!validacionDiac.safeParse({ ...ficha, campos: { ...campos, objetivo: texto } }).success);
+  }
+  for (const extra of [{ autorId: randomUUID() }, { ninoId: perfil.id }, { institution_id: randomUUID() }]) {
+    assert.ok(!observacion.safeParse({ texto: 'Pausa', ...extra }).success);
+  }
+  for (const extra of [{ aprobado: false }, { estado: 'VALIDADO_DECE' }, { version: 1 }, { campos: { ...campos, notas: 'x' } }]) {
+    assert.ok(!validacionDiac.safeParse({ ...ficha, ...extra }).success);
+  }
+});
+
+void test('OH-40 G2 | el chat no admite contexto, identificadores ni historial del cliente', () => {
+  const consulta = '¿Cómo anticipar una transición?';
+  assert.equal(temaDeAula(consulta), 'TRANSICIONES');
+  assert.equal(temaDeAula('¿Y el turno?'), 'TIEMPOS');
+  assert.equal(temaDeAula('¿Qué hago?'), undefined);
+  for (const extra of [{ student_id: randomUUID() }, { historial: [] }, { contexto: consulta }, { rol: 'DOCENTE' }]) {
+    assert.ok(!chat.safeParse({ consulta, ...extra }).success);
+  }
+  for (const texto of ['   ', 'x'.repeat(501)]) assert.ok(!chat.safeParse({ consulta: texto }).success);
+});
+
+void test('OH-40 G3 | el DTO limita grado y la edición de un DIAC nunca aprueba el siguiente', () => {
+  const expedienteId = randomUUID();
+  const base = prepararBorrador('TIEMPOS', 'AULA', { ajuste: 'TURNO_VISIBLE' });
+  for (const grado of [1, 2, 3] as const) {
+    assert.ok(diac.safeParse({ grado, expedienteId }).success);
+    const actual = prepararDiac(grado, base, false);
+    actual.campos.apoyo = 'Cambio en el cliente';
+    const siguiente = prepararDiac(grado, base, true);
+    assert.notEqual(siguiente.campos.apoyo, actual.campos.apoyo);
+    assert.equal(siguiente.aprobado, false);
+    assert.equal(siguiente.requiereValidacionHumana, true);
+  }
+  for (const grado of [0, 4, 2.5, '1', true]) assert.ok(!diac.safeParse({ expedienteId, grado }).success);
+});
+
+void test('OH-40 G4 | las tres selecciones bastan sin audio, IA o valoración', () => {
+  assert.deepEqual(tresToques.parse(abcVoz), abcVoz);
+  for (const extra of [{ audio: [] }, { aprobado: true }, { perfilId: randomUUID() }, { efectividad: 'OTRA' }]) {
+    assert.ok(!tresToques.safeParse({ ...abcVoz, ...extra }).success);
   }
 });

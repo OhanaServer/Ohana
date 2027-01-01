@@ -4,23 +4,38 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage } from 'node:http';
+import { connect } from 'node:net';
 import { Pool } from 'pg';
 import { JwtService } from '@nestjs/jwt';
+import ExcelJS from 'exceljs';
 import { z } from 'zod';
 import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
 import { IdentidadService } from '../src/services/identidad.service';
+import { ErrorDominio } from '../src/entities/errores';
 import { Database } from '../src/repositories/database';
-import { MOTOR_ANALISIS, type MotorAnalisisIAPort } from '../src/ports/output';
+import { MOTOR_ANALISIS, VOZ_LOCAL, type MotorAnalisisIAPort, type VozLocalPort } from '../src/ports/output';
+import { vozSintetica } from './voz-sintetica';
+import { MotorPedagogicoLocal } from '../src/repositories/motor-pedagogico.local';
 import { ClienteContrato, compatible, comprobarDocumento } from './validar-contrato';
 import { postgres } from './postgres';
 import { claveDePrueba } from './entorno';
 
 claveDePrueba();
 
-const entorno = { DATABASE_URL: process.env.DATABASE_URL, OHANA_INSTITUTION_ID: process.env.OHANA_INSTITUTION_ID };
+const entorno = {
+  DATABASE_URL: process.env.DATABASE_URL,
+  OHANA_INSTITUTION_ID: process.env.OHANA_INSTITUTION_ID,
+  MINIO_ENDPOINT: process.env.MINIO_ENDPOINT,
+  MINIO_PORT: process.env.MINIO_PORT,
+  MINIO_USE_SSL: process.env.MINIO_USE_SSL,
+  MINIO_ACCESS_KEY: process.env.MINIO_ACCESS_KEY,
+  MINIO_SECRET_KEY: process.env.MINIO_SECRET_KEY,
+  MINIO_BUCKET: process.env.MINIO_BUCKET,
+};
 let db: Awaited<ReturnType<typeof postgres>>;
 let app: Awaited<ReturnType<typeof iniciar>>;
+let minioMock: ReturnType<typeof createServer>;
 let api: ClienteContrato;
 let familia: Cuenta;
 let otra: Cuenta;
@@ -29,6 +44,9 @@ let docente: Cuenta;
 let dece: Cuenta;
 let admin: Pool;
 let perfilId: string;
+const objetosMinio = new Map<string, { body: Buffer; contentType: string }>();
+const bucketsMinio = new Set<string>();
+const firmasMinio: string[] = [];
 const cuenta = z.object({ id: z.uuidv4(), token: z.string() });
 type Cuenta = z.infer<typeof cuenta>;
 const historial = '/ninos/{id}/historial';
@@ -39,6 +57,17 @@ const reporte = '/ninos/{id}/reporte-basico';
 const valorar = '/ninos/{id}/crisis/{episodioId}/valoracion';
 const cierre = '/ninos/{id}/crisis/{episodioId}/cierre';
 const catalogo = '/ninos/{id}/catalogo';
+const voz = '/ninos/{id}/voz';
+const chat = '/ninos/{id}/chat';
+const diac = '/ninos/{id}/diac';
+const validarDiac = '/ninos/{id}/diac/validar';
+const expedientes = '/ninos/{id}/expedientes';
+const observaciones = '/ninos/{id}/observaciones';
+const camposDiac = z.strictObject({
+  objetivo: z.string(), estrategia: z.string(), evaluacion: z.string(), apoyo: z.string(),
+});
+const toques = '/ninos/{id}/crisis/tres-toques';
+const observado = { antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' };
 const abc = (perfilId: string) => ({ perfilId, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' });
 const version = '1.1.0';
 const datos = { alias: 'Sol', edad: 5 };
@@ -106,12 +135,85 @@ async function contextoAutorizado() {
   return id;
 }
 
+async function expediente(id: string) {
+  const { rows } = await admin.query<{ id: string }>(`INSERT INTO clinical_records (institution_id,student_id,notes)
+    SELECT institution_id,id,'Contenido reservado sintético' FROM students WHERE id=$1 RETURNING id`, [id]);
+  return rows[0]!.id;
+}
+
 before(async () => {
+  minioMock = createServer((req, res) => {
+    const auth = req.headers.authorization ?? '';
+    if (auth) firmasMinio.push(auth);
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const partes = url.pathname.split('/').filter(Boolean);
+    const bucket = partes[0] ?? '';
+    const key = partes.slice(1).join('/');
+    if (!auth.startsWith('AWS4-HMAC-SHA256 ')) {
+      res.statusCode = 403;
+      return res.end();
+    }
+    if (!key) {
+      if (req.method === 'HEAD') {
+        res.statusCode = bucketsMinio.has(bucket) ? 200 : 404;
+        return res.end();
+      }
+      if (req.method === 'PUT') {
+        bucketsMinio.add(bucket);
+        res.statusCode = 200;
+        return res.end();
+      }
+      res.statusCode = 405;
+      return res.end();
+    }
+    const rutaObj = `${bucket}/${key}`;
+    if (req.method === 'PUT') {
+      const trozos: Buffer[] = [];
+      req.on('data', (c: Buffer) => trozos.push(c));
+      req.on('end', () => {
+        objetosMinio.set(rutaObj, {
+          body: Buffer.concat(trozos),
+          contentType: req.headers['content-type'] ?? 'application/octet-stream',
+        });
+        res.statusCode = 200;
+        res.end();
+      });
+      return;
+    }
+    if (req.method === 'GET') {
+      const obj = objetosMinio.get(rutaObj);
+      if (!obj) {
+        res.statusCode = 404;
+        return res.end();
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', obj.contentType);
+      return res.end(obj.body);
+    }
+    if (req.method === 'DELETE') {
+      objetosMinio.delete(rutaObj);
+      res.statusCode = 204;
+      return res.end();
+    }
+    res.statusCode = 405;
+    res.end();
+  });
+  minioMock.listen(0, '127.0.0.1');
+  await once(minioMock, 'listening');
+  const addr = minioMock.address();
+  if (!addr || typeof addr === 'string') throw new Error('Mock MinIO sin puerto');
+
   db = await postgres();
   await migrar(db.url, db.rol);
   admin = new Pool({ connectionString: db.url });
   process.env.DATABASE_URL = db.appUrl;
   process.env.OHANA_INSTITUTION_ID = '00000000-0000-4000-8000-000000000001';
+  process.env.MINIO_ENDPOINT = '127.0.0.1';
+  process.env.MINIO_PORT = String(addr.port);
+  process.env.MINIO_USE_SSL = 'false';
+  process.env.MINIO_ACCESS_KEY = 'ohana_ci_minio';
+  process.env.MINIO_SECRET_KEY = 'ohana_ci_minio_secret';
+  process.env.MINIO_BUCKET = 'ohana-private-docs';
   app = await iniciar(0);
   api = new ClienteContrato(await app.getUrl(), await comprobarDocumento(app));
   familia = await registrar();
@@ -129,6 +231,10 @@ before(async () => {
 after(async () => {
   try { await app?.close(); }
   finally {
+    if (minioMock?.listening) {
+      minioMock.close();
+      await once(minioMock, 'close');
+    }
     for (const [clave, valor] of Object.entries(entorno)) {
       if (valor === undefined) delete process.env[clave];
       else process.env[clave] = valor;
@@ -138,7 +244,7 @@ after(async () => {
   }
 });
 
-void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas HTTP reales', async () => {
+void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas HTTP reales', async t => {
   const token = familia.token;
   const path = { id: perfilId };
   const query = { perfilId };
@@ -183,6 +289,42 @@ void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas 
   await api.enviar('GET', permisoExterno, 200, { path: { id: autorizado }, token: representante.token });
   await analizar(autorizado);
   await api.enviar('GET', reporte, 200, { path: { id: autorizado }, token: dece.token });
+  const pdfEjemplo = Buffer.from('%PDF-1.4\n%contrato\n%%EOF\n', 'ascii');
+  const subidaDoc = await api.enviar('POST', '/documentos', 201, {
+    token: dece.token,
+    body: { studentId: autorizado, contentType: 'application/pdf', contenidoBase64: pdfEjemplo.toString('base64') },
+  });
+  const docId = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(subidaDoc).documento.id;
+  await api.enviar('GET', '/documentos', 200, { token: dece.token, query: { studentId: autorizado } });
+  const descargado = await api.enviar('GET', '/documentos/{id}/contenido', 200,
+    { token: dece.token, path: { id: docId } });
+  assert.ok(Buffer.isBuffer(descargado) && descargado.equals(pdfEjemplo));
+  const csvContrato = Buffer.from('claveExterna,alias,edad,cursoNombre\nG1-EST-1,Brisa,5,Ingreso v1\n', 'utf8');
+  await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+    token: dece.token,
+    body: { formato: 'CSV', contenidoBase64: csvContrato.toString('base64') },
+  });
+  await api.enviar('POST', '/importaciones/estudiantes/confirmar', 201, {
+    token: dece.token,
+    headers: { 'Idempotency-Key': randomUUID() },
+    body: { formato: 'CSV', contenidoBase64: csvContrato.toString('base64') },
+  });
+  const aula = { token: docente.token, path: { id } };
+  const reconocer = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer', () => Promise.resolve(observado));
+  await api.enviar('POST', voz, 200, { ...aula, pcm: Buffer.alloc(3200, 12) });
+  const texto = 'Pidió una pausa durante la actividad.';
+  reconocer.mock.mockImplementation(() => Promise.resolve({ texto }));
+  await api.enviar('POST', voz, 200, { ...aula, pcm: Buffer.alloc(3200, 12), query: { modo: 'libre' } });
+  await api.enviar('POST', observaciones, 201, { ...aula, body: { texto } });
+  await api.enviar('GET', observaciones, 200, { ...aula, query: { limite: '5', desde: '0' } });
+  await api.enviar('POST', chat, 200, { ...aula, body: { consulta: '¿Cómo anticipar el cambio?' } });
+  await api.enviar('PUT', toques, 200, { ...aula, headers, body: observado });
+  const inclusion = { token: dece.token, path: { id: autorizado } };
+  const ficha = { grado: 2, expedienteId: await expediente(autorizado) };
+  await api.enviar('GET', expedientes, 200, inclusion);
+  const { campos } = z.object({ campos: camposDiac }).parse(await api.enviar('POST', diac, 200,
+    { ...inclusion, body: ficha }));
+  await api.enviar('POST', validarDiac, 201, { ...inclusion, body: { ...ficha, campos, aprobado: true } });
   api.verificarCobertura();
 });
 
@@ -348,6 +490,11 @@ void test('OH-12 G2 | dos instancias con la misma clave aíslan los tres roles p
     const alta = await destino.enviar('POST', '/ninos', 201,
       { token: titular.token, body: { ...datos, consentimiento: aceptacion } });
     const path = z.object({ perfil: z.object({ id: z.uuid() }) }).parse(alta).perfil;
+    for (const [ruta, actor, body] of [[chat, docente, { consulta: 'ruido' }],
+      [diac, dece, { grado: 2, expedienteId: randomUUID() }]] as const) {
+      await destino.enviar('POST', ruta, 401, { path, token: actor.token, body });
+      await api.enviar('POST', ruta, 403, { path, token: actor.token, body });
+    }
     await destino.enviar('POST', analisis, 401, { path, token: dece.token, body: { ambito: 'GENERAL' } });
     await analizar(path.id, 403);
     await api.enviar('GET', reporte, 403, { path, token: dece.token });
@@ -687,9 +834,32 @@ void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y
   const errTimeout = error.parse(await pendiente);
   assert.equal(errTimeout.code, 'ANALISIS_NO_DISPONIBLE');
 
+  // OH-40. Con el proveedor realmente conectado al doble HTTP, validar ambos fallos y el retiro.
+  const ficha = await expediente(id);
+  const pedirDiac = (estado: number) => clienteGemini.enviar('POST', diac, estado, {
+    path: { id }, token: dece.token, body: { expedienteId: ficha, grado: 3 },
+  });
+  const respaldo = t.mock.method(appGemini.get(MotorPedagogicoLocal), 'analizar');
+  for (const fallo of ['lento', 'error503'] as const) {
+    modo = fallo;
+    const llamadas = respaldo.mock.callCount();
+    z.object({ respaldoLocal: z.literal(true), aprobado: z.literal(false) }).parse(await pedirDiac(200));
+    assert.equal(respaldo.mock.callCount(), llamadas + 1);
+    assert.equal(peticiones.at(-1)!.body, unica.body);
+  }
+  await consentir(id, 'RETIRAR');
+  await pedirDiac(403);
+  await consentir(id);
+  modo = 'diagnostico';
+  await pedirDiac(502);
+  modo = 'normal';
+  z.object({ respaldoLocal: z.literal(false) }).parse(await pedirDiac(200));
+  assert.equal(respaldo.mock.callCount(), 2);
+
   // Retiro inmediato de ANALISIS_EXTERNO_IA: bloquea Gemini sin afectar crisis, reporte básico ni análisis local.
   const llamadasAntesDelRetiro = peticiones.length;
   await consentirExterno(id, 'RETIRAR', 201, dece, clienteGemini);
+  await pedirDiac(403);
   await clienteGemini.enviar('POST', analisis, 403, { path: { id }, token: dece.token, body: { ambito: 'AULA' } });
   assert.equal(peticiones.length, llamadasAntesDelRetiro);
   await clienteGemini.enviar('POST', '/crisis', 201, {
@@ -801,6 +971,23 @@ void test('OH-76 | directorio escolar con dos instituciones en la misma base', a
   const asignados = '/docentes/me/estudiantes';
   const token = inclusion.token;
 
+  await t.test('OH-42 y OH-19 | una sesión válida de otra institución no puede leer ni escribir en el perfil', async () => {
+    const id = await crearPerfil();
+    await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+    const path = { id };
+    const body = { texto: 'Observación de aula sintética.' };
+    await api.enviar('POST', observaciones, 201, { path, token: docente.token, body });
+    for (const actor of [inclusion, profesor]) {
+      await cliente.enviar('GET', observaciones, 403, { token: actor.token, path });
+      await cliente.enviar('POST', observaciones, 403, { token: actor.token, path, body });
+    }
+    await cliente.enviar('GET', expedientes, 403, { token, path });
+    await cliente.enviar('POST', validarDiac, 403, { token, path, body: {
+      expedienteId: await expediente(id), grado: 1, aprobado: true,
+      campos: { objetivo: 'Participar', estrategia: 'Modelar', evaluacion: 'Registrar', apoyo: 'Pausa' },
+    } });
+  });
+
   await t.test('G1 | DECE solo ve su institución, con filtro opcional y curso vacío', async () => {
     assert.deepEqual(await cliente.enviar('GET', '/cursos', 200, { token }), { cursos: [inicial, superior, vacio] });
     assert.deepEqual(await cliente.enviar('GET', '/docentes', 200, { token }), {
@@ -851,4 +1038,738 @@ void test('OH-76 | directorio escolar con dos instituciones en la misma base', a
     assert.equal(inexistente.status, 404);
     assert.equal(error.parse(await inexistente.json()).message, 'Recurso no disponible.');
   });
+});
+
+void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resguardo privado en MinIO', async t => {
+  const instA = '00000000-0000-4000-8000-000000000001';
+  const instB = randomUUID();
+  const cursoB = randomUUID();
+  await admin.query("INSERT INTO institutions (id,name) VALUES ($1,'Colegio B')", [instB]);
+  await admin.query(`INSERT INTO courses (institution_id,id,name,age_segment,intake)
+    VALUES ($1,$2,'Inicial 1','INFANTIL',true)`, [instB, cursoB]);
+
+  const previaInst = process.env.OHANA_INSTITUTION_ID;
+  process.env.OHANA_INSTITUTION_ID = instB;
+  const appB = await iniciar(0);
+  if (previaInst === undefined) delete process.env.OHANA_INSTITUTION_ID;
+  else process.env.OHANA_INSTITUTION_ID = previaInst;
+  const apiB = new ClienteContrato(await appB.getUrl(), api.spec);
+
+  try {
+    const deceB = await aprovisionar('DECE_INCLUSION', apiB);
+    const psicologoACorreo = randomUUID() + '@example.test';
+    const psicologoAClave = randomUUID();
+    const altaPsiA = await api.enviar('POST', '/auth/registro', 201,
+      { body: { correo: psicologoACorreo, clave: psicologoAClave, rol: 'FAMILIA' } });
+    const psiAId = z.object({ id: z.uuid() }).parse(altaPsiA).id;
+    await admin.query("UPDATE users SET role='PSICOLOGO' WHERE id=$1", [psiAId]);
+    const psiA = cuenta.parse(await api.enviar('POST', '/auth/login', 200,
+      { body: { correo: psicologoACorreo, clave: psicologoAClave } }));
+
+    await t.test('C1 | vista previa CSV/XLSX informa duplicados y grados invalidos sin escribir datos', async () => {
+      const antes = await admin.query<{ total: string }>('SELECT count(*) AS total FROM students WHERE institution_id=$1', [instA]);
+      const wb = new ExcelJS.Workbook();
+      const hoja = wb.addWorksheet('Estudiantes');
+      hoja.addRow(['claveExterna', 'alias', 'edad', 'cursoNombre']);
+      hoja.addRow(['OH43-DUP-1', 'Nube', 5, 'Ingreso v1']);
+      hoja.addRow(['OH43-DUP-1', 'Tierra', 6, 'Ingreso v1']);
+      hoja.addRow(['OH43-BAD-1', 'Aire', 7, 'Grado Inexistente']);
+      const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
+
+      const vista = z.object({
+        totalFilas: z.int(),
+        validas: z.int(),
+        invalidas: z.int(),
+        duplicadasEnArchivo: z.int(),
+        errores: z.array(z.object({ fila: z.int(), codigo: z.string() })),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+        token: dece.token,
+        body: { formato: 'XLSX', contenidoBase64: xlsx.toString('base64') },
+      }));
+      assert.equal(vista.totalFilas, 3);
+      assert.equal(vista.validas, 1);
+      assert.equal(vista.invalidas, 2);
+      assert.equal(vista.duplicadasEnArchivo, 1);
+      assert.deepEqual(vista.errores.map(e => `${e.fila}:${e.codigo}`).sort(),
+        ['3:DUPLICADA_EN_ARCHIVO', '4:CURSO_INVALIDO']);
+
+      const despues = await admin.query<{ total: string }>('SELECT count(*) AS total FROM students WHERE institution_id=$1', [instA]);
+      assert.equal(despues.rows[0]?.total, antes.rows[0]?.total);
+      await api.enviar('POST', '/importaciones/estudiantes/confirmar', 422, {
+        token: dece.token,
+        headers: { 'Idempotency-Key': randomUUID() },
+        body: { formato: 'XLSX', contenidoBase64: xlsx.toString('base64') },
+      });
+      await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 403, {
+        token: docente.token,
+        body: { formato: 'XLSX', contenidoBase64: xlsx.toString('base64') },
+      });
+    });
+
+    await t.test('C2 | confirmacion y reintento de lote valido aislan la institucion y no duplican', async () => {
+      const claveLote = randomUUID();
+      const wb = new ExcelJS.Workbook();
+      const hoja = wb.addWorksheet('Estudiantes');
+      hoja.addRow(['claveExterna', 'alias', 'edad', 'cursoNombre']);
+      hoja.addRow(['OH43-OK-1', 'Rio Azul', 5, 'Ingreso v1']);
+      hoja.addRow(['OH43-OK-2', 'Mar Claro', 8, 'Ingreso v1']);
+      const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
+      const body = { formato: 'XLSX', contenidoBase64: xlsx.toString('base64') };
+
+      const primero = z.object({
+        importId: z.uuidv4(), reintento: z.boolean(), aceptados: z.int(), yaRegistrados: z.int(),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/confirmar', 201, {
+        token: dece.token, headers: { 'Idempotency-Key': claveLote }, body,
+      }));
+      assert.equal(primero.reintento, false);
+      assert.equal(primero.aceptados, 2);
+
+      const reintento = z.object({
+        importId: z.uuidv4(), reintento: z.boolean(), aceptados: z.int(), yaRegistrados: z.int(),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/confirmar', 201, {
+        token: dece.token, headers: { 'Idempotency-Key': claveLote }, body,
+      }));
+      assert.equal(reintento.importId, primero.importId);
+      assert.equal(reintento.reintento, true);
+      assert.equal(reintento.aceptados, 0);
+      assert.equal(reintento.yaRegistrados, 2);
+
+      await api.enviar('POST', '/importaciones/estudiantes/confirmar', 409, {
+        token: dece.token,
+        headers: { 'Idempotency-Key': claveLote },
+        body: { formato: 'CSV', contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre\nX,Otro,5,Ingreso v1\n').toString('base64') },
+      });
+      await api.enviar('POST', '/importaciones/estudiantes/confirmar', 409, {
+        token: dece.token,
+        headers: { 'Idempotency-Key': randomUUID() },
+        body,
+      });
+
+      const conteoA = await admin.query<{ total: string }>(
+        "SELECT count(*) AS total FROM imported_students_map WHERE institution_id=$1 AND external_key IN ('OH43-OK-1','OH43-OK-2')",
+        [instA],
+      );
+      const conteoB = await admin.query<{ total: string }>(
+        "SELECT count(*) AS total FROM imported_students_map WHERE institution_id=$1",
+        [instB],
+      );
+      assert.equal(conteoA.rows[0]?.total, '2');
+      assert.equal(conteoB.rows[0]?.total, '0');
+
+      // Dos confirmaciones concurrentes con distinta Idempotency-Key y la misma claveExterna: 201 + 409 (nunca 500).
+      const csvConc = {
+        formato: 'CSV',
+        contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre,familiaId\n'
+          + `OH43-CONC-1,Viento,6,Ingreso v1,${representante.id}\n`, 'utf8').toString('base64'),
+      };
+      const [r1, r2] = await Promise.all([
+        fetch(await app.getUrl() + '/api/v1/importaciones/estudiantes/confirmar', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + dece.token,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': randomUUID(),
+          },
+          body: JSON.stringify(csvConc),
+        }),
+        fetch(await app.getUrl() + '/api/v1/importaciones/estudiantes/confirmar', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + dece.token,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': randomUUID(),
+          },
+          body: JSON.stringify(csvConc),
+        }),
+      ]);
+      assert.deepEqual([r1.status, r2.status].sort((x, y) => x - y), [201, 409]);
+
+      // familiaId ajena (de institucion B) se rechaza en vista previa sin escribir datos.
+      const csvAjena = {
+        formato: 'CSV',
+        contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre,familiaId\n'
+          + `OH43-FAM-B,Eco,6,Ingreso v1,${deceB.id}\n`, 'utf8').toString('base64'),
+      };
+      const vistaAjena = z.object({
+        errores: z.array(z.object({ codigo: z.string() })),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+        token: dece.token, body: csvAjena,
+      }));
+      assert.deepEqual(vistaAjena.errores.map(e => e.codigo), ['FAMILIA_NO_ENCONTRADA']);
+
+      // Cursos cuyo nombre coincide al normalizar ("Inicial 1" vs "inicial 1") se rechazan como CURSO_AMBIGUO.
+      await admin.query(`INSERT INTO courses (institution_id,id,name,age_segment,intake)
+        VALUES ($1,$2,'inicial 1','INFANTIL',false)`, [instB, randomUUID()]);
+      const csvAmbiguo = {
+        formato: 'CSV',
+        contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre\nOH43-AMB-1,Bruma,6,Inicial 1\n', 'utf8').toString('base64'),
+      };
+      const vistaAmbigua = z.object({
+        errores: z.array(z.object({ codigo: z.string() })),
+      }).parse(await apiB.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+        token: deceB.token, body: csvAmbiguo,
+      }));
+      assert.deepEqual(vistaAmbigua.errores.map(e => e.codigo), ['CURSO_AMBIGUO']);
+      await apiB.enviar('POST', '/importaciones/estudiantes/confirmar', 422, {
+        token: deceB.token, headers: { 'Idempotency-Key': randomUUID() }, body: csvAmbiguo,
+      });
+
+      // Edad fuera del rango contractual 3..8 (ej. 10) se rechaza en vista previa y confirmar.
+      const csvEdadInvalida = {
+        formato: 'CSV',
+        contenidoBase64: Buffer.from('claveExterna,alias,edad,cursoNombre\nOH43-EDAD-10,Norte,10,Ingreso v1\n', 'utf8').toString('base64'),
+      };
+      const vistaEdadInvalida = z.object({
+        errores: z.array(z.object({ codigo: z.string() })),
+      }).parse(await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+        token: dece.token, body: csvEdadInvalida,
+      }));
+      assert.deepEqual(vistaEdadInvalida.errores.map(e => e.codigo), ['EDAD_INVALIDA']);
+      await api.enviar('POST', '/importaciones/estudiantes/confirmar', 422, {
+        token: dece.token, headers: { 'Idempotency-Key': randomUUID() }, body: csvEdadInvalida,
+      });
+
+      // Estudiante importado (OH43-CONC-1, edad 6) cumple el contrato OpenAPI en GET/PUT /ninos.
+      const concRow = await admin.query<{ student_id: string }>(
+        "SELECT student_id FROM imported_students_map WHERE institution_id=$1 AND external_key='OH43-CONC-1'",
+        [instA],
+      );
+      const idImportado = concRow.rows[0]?.student_id;
+      assert.ok(idImportado);
+      await api.enviar('POST', '/consentimientos', 201, {
+        token: representante.token,
+        body: { ...aceptacion, perfilId: idImportado, destinatarioId: representante.id, finalidad: 'REGISTRO_ABC' },
+      });
+      const listadoNinos = z.object({
+        perfiles: z.array(z.object({ id: z.uuidv4(), edad: z.int() })),
+      }).parse(await api.enviar('GET', '/ninos', 200, { token: representante.token }));
+      assert.equal(listadoNinos.perfiles.find(n => n.id === idImportado)?.edad, 6);
+      const detalleNino = z.object({
+        perfil: z.object({ id: z.uuidv4(), edad: z.int() }),
+      }).parse(await api.enviar('GET', '/ninos/{id}', 200, { token: representante.token, path: { id: idImportado } }));
+      assert.equal(detalleNino.perfil.edad, 6);
+      await api.enviar('PUT', '/ninos/{id}', 200, {
+        token: representante.token,
+        path: { id: idImportado },
+        body: { alias: 'Viento', edad: 6 },
+      });
+    });
+
+    await t.test('C3 | documento privado es exclusivo de DECE_INCLUSION, bloquea audio/PDF truncado y niega acceso desde B', async () => {
+      // PDF > 150 KiB confirma que el limite ampliado solo aplica a rutas de archivos.
+      const pdfGrande = Buffer.concat([
+        Buffer.from('%PDF-1.4\n', 'ascii'),
+        Buffer.alloc(160 * 1024, 0x20),
+        Buffer.from('\n%%EOF\n', 'ascii'),
+      ]);
+      const subidaInst = z.object({
+        documento: z.strictObject({
+          id: z.uuidv4(),
+          studentId: z.uuidv4().nullable(),
+          contentType: z.literal('application/pdf'),
+          sizeBytes: z.int(),
+          sha256: z.string(),
+          createdAt: z.string(),
+        }),
+      }).parse(await api.enviar('POST', '/documentos', 201, {
+        token: dece.token,
+        body: { contentType: 'application/pdf', contenidoBase64: pdfGrande.toString('base64') },
+      }));
+      assert.ok(firmasMinio.length > 0 && firmasMinio.every(f => f.startsWith('AWS4-HMAC-SHA256 ')));
+      assert.equal(subidaInst.documento.sizeBytes, pdfGrande.length);
+      assert.equal('objectKey' in subidaInst.documento, false);
+      assert.equal('url' in subidaInst.documento, false);
+
+      // Perfil vinculado a representante para comprobar que PSICOLOGO no accede ni con consentimientos.
+      const estConTitular = await crearPerfil();
+      const subidaEst = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
+        await api.enviar('POST', '/documentos', 201, {
+          token: dece.token,
+          body: { studentId: estConTitular, contentType: 'application/pdf', contenidoBase64: pdfGrande.toString('base64') },
+        }),
+      );
+
+      // DECE_INCLUSION lista y descarga sus documentos con cabeceras seguras.
+      const listadoDece = z.object({ documentos: z.array(z.object({ id: z.uuidv4() })) }).parse(
+        await api.enviar('GET', '/documentos', 200, { token: dece.token }),
+      );
+      assert.ok(listadoDece.documentos.some(d => d.id === subidaInst.documento.id));
+      assert.ok(listadoDece.documentos.some(d => d.id === subidaEst.documento.id));
+
+      const resDescargaDece = await fetch(await app.getUrl() + `/api/v1/documentos/${subidaEst.documento.id}/contenido`, {
+        headers: { Authorization: 'Bearer ' + dece.token },
+      });
+      assert.equal(resDescargaDece.status, 200);
+      assert.equal(resDescargaDece.headers.get('cache-control'), 'no-store');
+      assert.equal(resDescargaDece.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(resDescargaDece.headers.get('content-disposition') ?? '', /^attachment; filename="/);
+      assert.ok(Buffer.from(await resDescargaDece.arrayBuffer()).equals(pdfGrande));
+
+      // Incluso con ambos consentimientos vigentes (INTERVENCION + HISTORIAL), PSICOLOGO recibe 403 sin tocar MinIO.
+      await decidir(estConTitular, psiA, 'INTERVENCION', 'ACEPTAR');
+      await decidir(estConTitular, psiA, 'HISTORIAL', 'ACEPTAR');
+      const firmasAntesPsi = firmasMinio.length;
+      await api.enviar('GET', '/documentos', 403, { token: psiA.token });
+      await api.enviar('GET', '/documentos/{id}/contenido', 403,
+        { token: psiA.token, path: { id: subidaInst.documento.id } });
+      await api.enviar('GET', '/documentos/{id}/contenido', 403,
+        { token: psiA.token, path: { id: subidaEst.documento.id } });
+      const pdfMinimo = Buffer.from('%PDF-1.4\n%ohana\n%%EOF\n', 'ascii');
+      await api.enviar('POST', '/documentos', 403, {
+        token: psiA.token,
+        body: { contentType: 'application/pdf', contenidoBase64: pdfMinimo.toString('base64') },
+      });
+      await api.enviar('POST', '/documentos', 403, {
+        token: psiA.token,
+        body: {
+          studentId: estConTitular,
+          contentType: 'application/pdf',
+          contenidoBase64: pdfMinimo.toString('base64'),
+        },
+      });
+      assert.equal(firmasMinio.length, firmasAntesPsi);
+
+      // DOCENTE y FAMILIA no pueden listar ni descargar documentos privados.
+      await api.enviar('GET', '/documentos', 403, { token: docente.token });
+      await api.enviar('GET', '/documentos/{id}/contenido', 403,
+        { token: familia.token, path: { id: subidaInst.documento.id } });
+
+      // Otra institucion no ve la referencia ni puede descargar el archivo ni obtiene URL publica.
+      const listadoB = z.object({ documentos: z.array(z.unknown()) }).parse(
+        await apiB.enviar('GET', '/documentos', 200, { token: deceB.token }),
+      );
+      assert.equal(listadoB.documentos.length, 0);
+      const denegadoB = await apiB.enviar('GET', '/documentos/{id}/contenido', 404,
+        { token: deceB.token, path: { id: subidaEst.documento.id } });
+      assert.equal(error.parse(denegadoB).message, 'Recurso no disponible.');
+
+      // Audio de crisis, audio disfrazado de PDF y PDF truncado se rechazan.
+      const mp3 = Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00audio-sintetico', 'binary');
+      await api.enviar('POST', '/documentos', 400, {
+        token: dece.token,
+        body: { contentType: 'audio/mpeg', contenidoBase64: mp3.toString('base64') },
+      });
+      await api.enviar('POST', '/documentos', 400, {
+        token: dece.token,
+        body: { contentType: 'application/pdf', contenidoBase64: mp3.toString('base64') },
+      });
+      await api.enviar('POST', '/documentos', 400, {
+        token: dece.token,
+        body: { contentType: 'application/pdf', contenidoBase64: Buffer.from('%PDF-', 'ascii').toString('base64') },
+      });
+    });
+  } finally {
+    await appB.close();
+  }
+});
+
+void test('OH-40 G1 | voz rechazada cierra la conexión aunque el emisor no termine el cuerpo', async t => {
+  const id = await crearPerfil();
+  const url = new URL(await app.getUrl());
+  const reconocer = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer');
+  const rechazar = async (estado: number, token?: string, tipo = 'audio/pcm', bytes = 16, query = '') => {
+    const socket = connect(Number(url.port), url.hostname);
+    let respuesta = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (datos: string) => { respuesta += datos; });
+    socket.setTimeout(5000, () => socket.destroy(new Error('El servidor dejó abierta la carga de voz')));
+    try {
+      const cierre = once(socket, 'close');
+      socket.write(`POST /api/v1/ninos/${id}/voz${query} HTTP/1.1\r\nHost: ${url.host}\r\n` +
+        'Connection: keep-alive\r\nTransfer-Encoding: chunked\r\n' +
+        (token ? `Authorization: Bearer ${token}\r\n` : '') +
+        `Content-Type: ${tipo}\r\n\r\n${bytes.toString(16)}\r\n`);
+      socket.write(Buffer.alloc(bytes));
+      socket.write('\r\n'); // Sin chunk final ni FIN del cliente. El servidor debe cerrar primero.
+      await cierre;
+      assert.ok(respuesta.startsWith(`HTTP/1.1 ${estado} `), respuesta);
+      assert.match(respuesta, /\r\nconnection: close\r\n/i);
+      assert.match(respuesta, /"traceId":/);
+    } finally {
+      socket.destroy();
+    }
+  };
+  await rechazar(401);
+  // Un cuerpo completo de tamaño máximo también debe recibir el JSON antes del cierre, incluso en Windows.
+  const rechazo = await api.enviar('POST', voz, 401, { path: { id }, pcm: Buffer.alloc(256000) });
+  assert.equal(error.parse(rechazo).code, 'NO_AUTENTICADO');
+  await rechazar(403, docente.token);
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await rechazar(400, docente.token, 'application/json');
+  await rechazar(413, docente.token, 'audio/pcm', 256001);
+  await rechazar(403, dece.token, 'audio/pcm', 16, '?modo=libre');
+  await rechazar(413, docente.token, 'audio/pcm', 256001, '?modo=libre');
+  assert.equal(reconocer.mock.callCount(), 0);
+});
+
+void test('OH-40 G1 | dictado, timeout y desconexión vacían RAM sin registrar ABC', { timeout: 30000 }, async t => {
+  const id = await crearPerfil();
+  const path = { id };
+  const token = docente.token;
+  const real = Boolean(process.env.VOSK_LIBRARY && process.env.VOSK_MODEL);
+  const pcm = real ? vozSintetica() : Buffer.alloc(16000, 42);
+  t.after(() => { pcm.fill(0); });
+  const reconocer = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer');
+  if (!real) reconocer.mock.mockImplementation(() => Promise.resolve(observado));
+  const ia = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(m => t.mock.method(console, m));
+  await api.enviar('POST', voz, 401, { path, pcm });
+  await api.enviar('POST', voz, 403, { path, token, pcm });
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await api.enviar('POST', voz, 403, { path, token: representante.token, pcm });
+  await api.enviar('POST', voz, 400, { path, token, body: { audio: 'prohibido' } });
+  await api.enviar('POST', voz, 400, { path, token, pcm: Buffer.alloc(3) });
+  await api.enviar('POST', voz, 413, { path, token, pcm: Buffer.alloc(256002) });
+  assert.equal(reconocer.mock.callCount(), 0);
+  const enviar = (estado: number) => api.enviar('POST', voz, estado, { path, token, pcm });
+  assert.deepEqual(await enviar(200), { student_id: id, abc: observado, registrado: false, requiereValidacionHumana: true });
+  const borrado = () => {
+    const [buffer] = reconocer.mock.calls.at(-1)!.arguments;
+    assert.equal(buffer.length, pcm.length);
+    assert.ok(buffer.every(b => b === 0));
+  };
+  borrado();
+  reconocer.mock.mockImplementation(() => Promise.resolve({ ...observado, texto: 'reservado' }));
+  await enviar(422);
+  borrado();
+  const entrada = diferida<void>();
+  const cancelado = diferida<void>();
+  reconocer.mock.mockImplementation((buffer: Buffer, signal: AbortSignal) => {
+    assert.ok(buffer.equals(pcm));
+    entrada.resolve();
+    signal.addEventListener('abort', () => cancelado.resolve(), { once: true });
+    return new Promise<never>(() => undefined);
+  });
+  const control = new AbortController();
+  const pendiente = fetch(await app.getUrl() + '/api/v1/ninos/' + id + '/voz', {
+    method: 'POST', body: pcm, signal: control.signal,
+    headers: { 'Content-Type': 'audio/pcm', Authorization: 'Bearer ' + token },
+  });
+  await Promise.race([entrada.promise, pendiente.then(() => assert.fail('No llegó al reconocedor'))]);
+  control.abort();
+  await assert.rejects(pendiente, { name: 'AbortError' });
+  await cancelado.promise;
+  borrado();
+  await enviar(503);
+  borrado();
+  assert.equal(reconocer.mock.calls.at(-1)!.arguments[1].aborted, true);
+  assert.equal(ia.mock.callCount(), 0);
+  assert.ok(logs.every(l => l.mock.callCount() === 0));
+  assert.equal((await admin.query('SELECT 1 FROM registros_crisis_abc WHERE perfil_id=$1', [id])).rowCount, 0);
+  t.diagnostic(real ? 'Vosk local con voz sintetizada en RAM' : 'Puerto de voz sustituido con PCM sintético');
+});
+
+void test('OH-41 y OH-42 | dictado libre por rol, editable, sin registro y con retiro durante la lectura', async t => {
+  const id = await crearPerfil();
+  const path = { id };
+  const query = { modo: 'libre' };
+  const pcm = Buffer.alloc(3200, 27);
+  t.after(() => { pcm.fill(0); });
+  const texto = 'Solicitó una mesa junto a la ventana.';
+  const reconocer = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer');
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(m => t.mock.method(console, m));
+  const dictar = (actor: Cuenta, estado: number) =>
+    api.enviar('POST', voz, estado, { path, token: actor.token, query, pcm });
+  await api.enviar('POST', voz, 401, { path, query, pcm });
+  for (const actor of [representante, docente, dece]) await dictar(actor, 403);
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await decidir(id, dece, 'HISTORIAL', 'ACEPTAR');
+  await api.enviar('POST', voz, 403, { path, token: dece.token, pcm });
+  await api.enviar('POST', voz, 400, { path, token: docente.token, pcm, query: { modo: 'invalido' } });
+  await api.enviar('POST', voz, 400, { path, token: docente.token, pcm, query: { ...query, guardar: 'true' } });
+  assert.equal(reconocer.mock.callCount(), 0);
+  if (process.env.VOSK_LIBRARY && process.env.VOSK_MODEL) {
+    const sintetica = vozSintetica('hoy el grupo trabaja en clase');
+    try {
+      const salida = await api.enviar('POST', voz, 200, { path, token: dece.token, query, pcm: sintetica });
+      z.strictObject({
+        student_id: z.literal(id), texto: z.string().trim().min(1), editable: z.literal(true), registrado: z.literal(false),
+      }).parse(salida);
+      t.diagnostic('Vosk libre local con voz sintetizada en RAM');
+    } finally {
+      sintetica.fill(0);
+    }
+  }
+  reconocer.mock.mockImplementation(() => Promise.resolve({ texto }));
+  for (const actor of [docente, dece]) {
+    assert.deepEqual(await dictar(actor, 200), { student_id: id, texto, editable: true, registrado: false });
+    const [buffer, , modo] = reconocer.mock.calls.at(-1)!.arguments;
+    assert.equal(modo, 'libre');
+    assert.ok(buffer.every(b => b === 0));
+    assert.deepEqual(await api.enviar('GET', observaciones, 200, { path, token: actor.token }), { observaciones: [] });
+  }
+  const entrada = diferida<void>();
+  const terminar = diferida<{ texto: string }>();
+  reconocer.mock.mockImplementationOnce(() => { entrada.resolve(); return terminar.promise; });
+  const pendiente = dictar(dece, 403);
+  await Promise.race([entrada.promise, pendiente.then(() => assert.fail('No se inició el dictado'))]);
+  await decidir(id, dece, 'HISTORIAL', 'RETIRAR');
+  terminar.resolve({ texto });
+  const denegado = error.parse(await pendiente);
+  assert.equal(denegado.code, 'ACCESO_DENEGADO');
+  assert.ok(!JSON.stringify(denegado).includes(texto));
+  assert.equal(motor.mock.callCount(), 0);
+  for (const log of logs) assert.ok(!JSON.stringify(log.mock.calls.map(c => c.arguments)).includes(texto));
+  assert.equal((await admin.query('SELECT 1 FROM registros_crisis_abc WHERE perfil_id=$1', [id])).rowCount, 0);
+  assert.equal((await admin.query('SELECT 1 FROM clinical_records WHERE student_id=$1', [id])).rowCount, 0);
+});
+
+void test('OH-42 | observaciones por perfil, autor de sesión, asignación y permisos revocables', async t => {
+  const id = await crearPerfil();
+  const path = { id };
+  const texto = 'Siguió la secuencia con apoyo visual.';
+  const body = { texto };
+  const crear = (actor: Cuenta, estado: number) =>
+    api.enviar('POST', observaciones, estado, { token: actor.token, path, body });
+  const listar = (actor: Cuenta, estado: number) =>
+    api.enviar('GET', observaciones, estado, { token: actor.token, path });
+  const registro = z.strictObject({
+    id: z.uuidv4(), ninoId: z.literal(id), autorId: z.uuidv4(), texto: z.literal(texto), fecha: z.iso.datetime(),
+  });
+  const logs = (['info', 'warn', 'error'] as const).map(m => t.mock.method(console, m));
+  await api.enviar('GET', observaciones, 401, { path });
+  await api.enviar('POST', observaciones, 401, { path, body });
+  const sinCurso = await aprovisionar('DOCENTE');
+  await decidir(id, sinCurso, 'INTERVENCION', 'ACEPTAR');
+  for (const actor of [docente, dece, representante, sinCurso]) {
+    await crear(actor, 403);
+    await listar(actor, 403);
+  }
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await decidir(id, dece, 'HISTORIAL', 'ACEPTAR');
+  await expediente(id);
+  const sesion = { token: docente.token, path };
+  for (const invalido of [{ ...body, autorId: dece.id }, { ...body, audio: 'pcm' }, { texto: '  ' }]) {
+    const r = await api.enviar('POST', observaciones, 400, { ...sesion, body: invalido });
+    assert.equal(error.parse(r).code, 'ENTRADA_INVALIDA');
+    assert.ok(!JSON.stringify(r).includes(texto));
+  }
+  await api.enviar('GET', observaciones, 400, { ...sesion, query: { ninoId: randomUUID() } });
+  assert.deepEqual(await listar(docente, 200), { observaciones: [] });
+  const primera = registro.parse(await crear(docente, 201));
+  assert.equal(primera.autorId, docente.id);
+  assert.deepEqual(await listar(dece, 200), { observaciones: [primera] });
+  const segunda = registro.parse(await crear(dece, 201));
+  assert.equal(segunda.autorId, dece.id);
+  assert.notEqual(primera.id, segunda.id);
+  assert.deepEqual(await api.enviar('GET', observaciones, 200, { ...sesion, query: { limite: '1', desde: '1' } }),
+    { observaciones: [primera] });
+  const otro = await crearPerfil();
+  await decidir(otro, docente, 'INTERVENCION', 'ACEPTAR');
+  assert.deepEqual(await api.enviar('GET', observaciones, 200, { ...sesion, path: { id: otro } }), { observaciones: [] });
+  await decidir(id, docente, 'INTERVENCION', 'RETIRAR');
+  await decidir(id, dece, 'HISTORIAL', 'RETIRAR');
+  for (const actor of [docente, dece]) {
+    await listar(actor, 403);
+    await crear(actor, 403);
+  }
+  for (const log of logs) assert.ok(!JSON.stringify(log.mock.calls.map(c => c.arguments)).includes(texto));
+});
+
+void test('OH-42 | el chat pide precisión ante una consulta ajena aunque haya una pauta de ruido', async t => {
+  const id = await crearPerfil();
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await admin.query(`INSERT INTO classroom_guidelines (institution_id,student_id,subject,guidance,authorized)
+    SELECT institution_id,id,'Arte','Ruido de prueba',true FROM students WHERE id=$1`, [id]);
+  const preguntar = async (consulta: string) => {
+    const respuesta = await api.enviar('POST', chat, 200, { token: docente.token, path: { id }, body: { consulta } });
+    return z.object({ student_id: z.literal(id), respuesta: z.string() }).parse(respuesta).respuesta;
+  };
+  const local = t.mock.method(app.get(MotorPedagogicoLocal), 'analizar');
+  const externo = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const aclaracion = await preguntar('¿Cómo le enseño a sumar?');
+  assert.match(aclaracion, /precisar/i);
+  assert.doesNotMatch(aclaracion, /ruido/i);
+  assert.equal(local.mock.callCount(), 0);
+  assert.match(await preguntar('¿Qué hago si llora?'), /llanto/i);
+  assert.match(await preguntar('cuando cambiamos de actividad'), /cambio/i);
+  assert.equal(externo.mock.callCount(), 0);
+});
+
+void test('OH-40 G2 | chat con dos student_id, respuesta tardía, sin asignación y 403 uniforme', async t => {
+  const a = await crearPerfil();
+  const b = await crearPerfil();
+  for (const [id, pauta] of [[a, 'Ruido en el aula'], [b, 'Anticipar el cambio']] as const) {
+    await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+    await admin.query(`INSERT INTO classroom_guidelines (institution_id,student_id,subject,guidance,authorized)
+      SELECT institution_id,id,'Arte',$2,true FROM students WHERE id=$1`, [id, pauta]);
+  }
+  const body = { consulta: '¿Qué pauta de aula puedo probar?' };
+  const token = docente.token;
+  const preguntar = (id: string, estado = 200) => api.enviar('POST', chat, estado, { token, path: { id }, body });
+  const externo = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const inicio = diferida<void>();
+  const fin = diferida<{ ajuste: string }>();
+  const motor = t.mock.method(app.get(MotorPedagogicoLocal), 'analizar');
+  motor.mock.mockImplementationOnce(() => { inicio.resolve(); return fin.promise; });
+  const primera = preguntar(a);
+  await Promise.race([inicio.promise, primera.then(() => assert.fail('No se invocó el motor'))]);
+  const segunda = await preguntar(b);
+  fin.resolve({ ajuste: 'ESPACIO_TRANQUILO' });
+  z.object({ student_id: z.literal(a), respuesta: z.string().regex(/ruido/) }).parse(await primera);
+  z.object({ student_id: z.literal(b), respuesta: z.string().regex(/cambio/) }).parse(segunda);
+  assert.ok(!JSON.stringify(segunda).includes(a) && !JSON.stringify(segunda).includes('ruido'));
+  assert.deepEqual(motor.mock.calls.map(c => c.arguments[0]), ['AMBIENTE', 'TRANSICIONES']);
+  assert.equal(externo.mock.callCount(), 0);
+  await api.enviar('POST', chat, 400, { token, path: { id: a }, body: { ...body, student_id: b } });
+  await api.enviar('POST', chat, 401, { path: { id: a }, body });
+  await api.enviar('POST', chat, 403, { token: dece.token, path: { id: a }, body });
+  await decidir(b, docente, 'INTERVENCION', 'RETIRAR');
+  await preguntar(b, 403);
+  const fuera = await aprovisionar('DOCENTE');
+  await decidir(a, fuera, 'INTERVENCION', 'ACEPTAR');
+  const denegado = error.parse(await api.enviar('POST', chat, 403, { token: fuera.token, path: { id: a }, body }));
+  assert.equal(denegado.code, 'ACCESO_DENEGADO');
+  assert.equal(denegado.message, error.parse(await preguntar(randomUUID(), 403)).message);
+  assert.equal(motor.mock.callCount(), 2);
+  const inicioRetiro = diferida<void>();
+  const liberar = diferida<{ ajuste: string }>();
+  motor.mock.mockImplementation(() => { inicioRetiro.resolve(); return liberar.promise; });
+  const tardia = preguntar(a, 403);
+  await Promise.race([inicioRetiro.promise, tardia.then(() => assert.fail('Falta la consulta pendiente'))]);
+  await decidir(a, docente, 'INTERVENCION', 'RETIRAR');
+  liberar.resolve({ ajuste: 'ESPACIO_TRANQUILO' });
+  error.parse(await tardia);
+});
+
+void test('OH-40 G3 | solo DECE y expediente autorizado, grados 1–3 editables y salida no clínica', async t => {
+  const id = await contextoAutorizado();
+  const expedienteId = await expediente(id);
+  const path = { id };
+  const token = dece.token;
+  const pedir = (grado: number, estado = 200) => api.enviar('POST', diac, estado, {
+    token, path, body: { grado, expedienteId },
+  });
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const body = { grado: 2, expedienteId };
+  await api.enviar('POST', diac, 401, { path, body });
+  for (const actor of [representante, docente]) await api.enviar('POST', diac, 403, { path, token: actor.token, body });
+  await api.enviar('POST', diac, 404, { path, token, body: { grado: 1, expedienteId: await expediente(await crearPerfil()) } });
+  for (const grado of [0, 1.5, 4]) await pedir(grado, 400);
+  await api.enviar('POST', diac, 400, { path, token, body: { ...body, aprobado: true } });
+  assert.equal(motor.mock.callCount(), 0);
+  const objetivos = new Set<string>();
+  for (const grado of [1, 2, 3]) {
+    const resultado = await pedir(grado);
+    const { campos } = z.object({
+      expedienteId: z.literal(expedienteId), grado: z.literal(grado), editable: z.literal(true), aprobado: z.literal(false),
+      estado: z.literal('PENDIENTE_VALIDACION_HUMANA'), requiereValidacionHumana: z.literal(true),
+      exportable: z.literal(false), campos: z.object({ objetivo: z.string(), apoyo: z.string() }),
+    }).parse(resultado);
+    objetivos.add(campos.objetivo);
+    assert.ok(campos.apoyo.includes('ruido'));
+    for (const dato of [id, 'Contenido reservado', 'LLANTO']) assert.ok(!JSON.stringify(resultado).includes(dato));
+  }
+  assert.equal(objetivos.size, 3);
+  assert.deepEqual(motor.mock.calls.map(c => c.arguments[0]), ['AMBIENTE', 'AMBIENTE', 'AMBIENTE']);
+  motor.mock.mockImplementation(() => Promise.resolve({ ajuste: 'ESPACIO_TRANQUILO', diagnostico: 'clínico' }));
+  await pedir(1, 502);
+  await consentir(id, 'RETIRAR');
+  await pedir(1, 403);
+  assert.equal(motor.mock.callCount(), 4);
+});
+
+void test('OH-19 | expediente sin notas clínicas y validación humana de DIAC con versiones por expediente', async t => {
+  const id = await contextoAutorizado();
+  const path = { id };
+  const sesion = { path, token: dece.token };
+  const expedienteId = await expediente(id);
+  const consulta = { expedienteId, grado: 2 };
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  await api.enviar('GET', expedientes, 401, { path });
+  await api.enviar('GET', expedientes, 403, { token: docente.token, path });
+  assert.deepEqual(await api.enviar('GET', expedientes, 200, sesion), { expedientes: [{ expedienteId }] });
+  const borrador = await api.enviar('POST', diac, 200, { ...sesion, body: consulta });
+  const { campos } = z.object({ expedienteId: z.literal(expedienteId), campos: camposDiac }).parse(borrador);
+  campos.apoyo = 'Revisar con el equipo al final de la actividad.';
+  const body = { ...consulta, campos, aprobado: true };
+  const validar = (estado: number, datos: unknown = body) =>
+    api.enviar('POST', validarDiac, estado, { ...sesion, body: datos });
+  const aprobacion = z.strictObject({
+    expedienteId: z.uuidv4(), grado: z.literal(2), campos: camposDiac,
+    estado: z.literal('VALIDADO_DECE'), version: z.int().positive(), validadoEn: z.iso.datetime(),
+  });
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar');
+  const logs = (['info', 'warn', 'error'] as const).map(m => t.mock.method(console, m));
+  await api.enviar('POST', validarDiac, 401, { path, body });
+  for (const token of [docente.token, representante.token]) {
+    await api.enviar('POST', validarDiac, 403, { token, path, body });
+  }
+  await api.enviar('POST', validarDiac, 403, { token: docente.token, path, body: {} });
+  for (const invalido of [{ ...body, aprobado: false }, { ...body, version: 7 }, { ...body, grado: 4 },
+    { ...body, campos: { ...campos, adjunto: 'dato privado' } }]) {
+    const respuesta = error.parse(await validar(400, invalido));
+    assert.equal(respuesta.code, 'ENTRADA_INVALIDA');
+    assert.ok(!JSON.stringify(respuesta).includes(campos.apoyo));
+  }
+  await validar(404, { ...body, expedienteId: await expediente(await crearPerfil()) });
+  const versiones = (await Promise.all([validar(201), validar(201)])).map(r => aprobacion.parse(r));
+  assert.deepEqual(versiones.map(r => r.version).sort(), [1, 2]);
+  for (const r of versiones) {
+    assert.equal(r.expedienteId, expedienteId);
+    assert.deepEqual(r.campos, campos);
+  }
+  const otro = await expediente(id);
+  const independiente = aprobacion.parse(await validar(201, { ...body, expedienteId: otro }));
+  assert.equal(independiente.expedienteId, otro);
+  assert.equal(independiente.version, 1);
+  await consentir(id, 'RETIRAR');
+  await validar(403);
+  await decidir(id, dece, 'HISTORIAL', 'RETIRAR');
+  await api.enviar('GET', expedientes, 403, sesion);
+  assert.equal(motor.mock.callCount(), 0);
+  for (const log of logs) assert.ok(!JSON.stringify(log.mock.calls.map(c => c.arguments)).includes(campos.apoyo));
+});
+
+void test('OH-40 G4 | motor local indisponible sin segundo intento, tres toques y cierre único', async t => {
+  const id = await contextoAutorizado();
+  const path = { id };
+  const token = docente.token;
+  await decidir(id, docente, 'INTERVENCION', 'ACEPTAR');
+  const microfono = t.mock.method(app.get<VozLocalPort>(VOZ_LOCAL), 'reconocer');
+  const respaldo = t.mock.method(app.get(MotorPedagogicoLocal), 'analizar');
+  const motor = t.mock.method(app.get<MotorAnalisisIAPort>(MOTOR_ANALISIS), 'analizar',
+    () => Promise.reject(new ErrorDominio('indisponible')));
+  const resultado = await api.enviar('POST', diac, 503, { token: dece.token, path,
+    body: { expedienteId: await expediente(id), grado: 3 } });
+  assert.equal(error.parse(resultado).code, 'ANALISIS_NO_DISPONIBLE');
+  assert.equal(motor.mock.callCount(), 1);
+  assert.equal(respaldo.mock.callCount(), 0);
+  const antes = await api.enviar('GET', '/catalogo', 200);
+  assert.deepEqual(await api.enviar('GET', catalogo, 200, { token, path }), antes);
+  const headers = { 'Idempotency-Key': randomUUID() };
+  const body = { ...observado, efectividad: 'NO' };
+  const cerrar = () => api.enviar('PUT', toques, 200, { token, path, headers, body });
+  const [primero, segundo] = await Promise.all([cerrar(), cerrar()]);
+  assert.deepEqual(primero, segundo);
+  const { episodio } = z.object({ episodio: z.object({
+    id: z.uuid(), cerradoEn: z.iso.datetime(), tecnica: z.literal('CIRCULO'), efectividad: z.literal('NO'),
+  }) }).parse(primero);
+  const reenvio = await api.enviar('POST', '/crisis', 201, { token, headers, body: abc(id) });
+  z.object({ episodioId: z.literal(episodio.id) }).parse(reenvio);
+  await api.enviar('PUT', toques, 400, { token, path, body });
+  await api.enviar('PUT', toques, 409, { token, path, headers, body: { ...body, antecedente: 'OTRO' } });
+  await api.enviar('PUT', toques, 409, { token, path, headers, body: { ...body, efectividad: 'SI' } });
+  await api.enviar('PUT', toques, 400, { token, path, headers, body: { ...body, audio: 'rechazar' } });
+  const orden = await api.enviar('GET', catalogo, 200, { token, path });
+  const tecnicas = z.object({ recursos: z.array(z.object({ tecnica: z.string() })) });
+  assert.deepEqual(tecnicas.parse(orden).recursos.map(r => r.tecnica), ['HORIZONTE', 'CIRCULO']);
+  assert.deepEqual(await api.enviar('GET', reporte, 200, { token: dece.token, path }),
+    { total: 4, si: 0, parcial: 0, no: 1, sinValoracion: 3 });
+  const filas = await admin.query(`SELECT antecedente,conducta,consecuencia,efectividad FROM registros_crisis_abc
+    WHERE perfil_id=$1 AND autor_id=$2 AND cerrado_en IS NOT NULL`, [id, docente.id]);
+  assert.deepEqual(filas.rows, [body]);
+  // Retomar también un intento que llegó a registrarse antes de perder la respuesta.
+  const reintento = { 'Idempotency-Key': randomUUID() };
+  const inicio = await api.enviar('POST', '/crisis', 201, { token, body: abc(id), headers: reintento });
+  const abierto = z.object({ episodioId: z.uuid() }).parse(inicio);
+  const final = await api.enviar('PUT', toques, 200, { token, path, body: observado, headers: reintento });
+  z.object({ episodio: z.object({ id: z.literal(abierto.episodioId), efectividad: z.null() }) }).parse(final);
+  await api.enviar('PUT', toques, 401, { path, headers, body });
+  await decidir(id, docente, 'INTERVENCION', 'RETIRAR');
+  await api.enviar('PUT', toques, 403, { token, path, headers, body });
+  assert.deepEqual(await api.enviar('GET', '/catalogo', 200), antes);
+  assert.equal(microfono.mock.callCount(), 0);
+  assert.equal(motor.mock.callCount(), 1);
 });

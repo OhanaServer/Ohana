@@ -16,23 +16,37 @@ type Cuerpo<O extends keyof operations> =
 export type Perfiles = Json<'listarPerfiles', 200>
 export type Perfil = Json<'consultarPerfil', 200>
 export type Historial = Json<'historial', 200>
+export type ReporteBasico = Json<'reporteBasico', 200>
+export type Expedientes = Json<'listarExpedientes', 200>
+export type PedidoDiac = Cuerpo<'prepararDiac'>
+export type GradoDiac = PedidoDiac['grado']
+export type BorradorDiac = Json<'prepararDiac', 200>
+export type CamposDiac = BorradorDiac['campos']
+export type ValidacionDiac = Cuerpo<'validarDiac'>
+export type DiacValidado = Json<'validarDiac', 201>
 export type NuevaCrisis = Cuerpo<'registrarCrisis'>
 export type CrisisRegistrada = Json<'registrarCrisis', 201>
-export type Efectividad = Cuerpo<'valorar'>['efectividad']
+export type Efectividad = NonNullable<Cuerpo<'cerrarCrisis'>['efectividad']>
 export type Catalogo = Json<'catalogo', 200>
 export type Recurso = Catalogo['recursos'][number]
 export type EstudiantesAsignados = Json<'listarEstudiantesAsignados', 200>
-export type Valoracion = Json<'valorar', 200>
+export type Cierre = Json<'cerrarCrisis', 200>
 /** Paginación del historial: el contrato acepta limite (1–100) y desde (posición inicial). */
 export type PaginaHistorial = { limite?: number; desde?: number }
 export type PautasDeAula = Json<'pautasDeAula', 200>
+export type RespuestaChat = Json<'consultarChatPedagogico', 200>
+export type Dictado = Json<'procesarVozDocente', 200>
+export type SeleccionAbc = Extract<Dictado, { abc: unknown }>['abc']
+export type Observaciones = Json<'listarObservacionesAula', 200>
+export type Observacion = Json<'registrarObservacionAula', 201>
+export type Documento = Json<'subirDocumento', 201>['documento']
 
 /** Estados que puede mostrar la vista. Nunca incluyen el mensaje del servidor ni datos del niño. */
 export type TipoError =
     | 'sin-sesion' // 401
     | 'sin-permiso' // 403
     | 'no-encontrado' // 404
-    | 'datos-invalidos' // 400, 413
+    | 'datos-invalidos' // 400, 413, 422
     | 'conflicto' // 409
     | 'sin-conexion' // fallo de red
     | 'servidor' // 5xx o respuesta inesperada
@@ -40,13 +54,16 @@ export type TipoError =
 export class ErrorApi extends Error {
     readonly tipo: TipoError
     readonly traceId?: string
+    /** Código HTTP, si hubo respuesta: distingue errores del mismo tipo, como 502 y 503. */
+    readonly estado?: number
     /** Un intento anterior de la misma escritura quedó sin respuesta: el servidor pudo haberla guardado. */
     intentoPrevioIncierto = false
-    constructor(tipo: TipoError, traceId?: string) {
+    constructor(tipo: TipoError, traceId?: string, estado?: number) {
         super(MENSAJES[tipo])
         this.name = 'ErrorApi'
         this.tipo = tipo
         this.traceId = traceId
+        this.estado = estado
     }
 }
 
@@ -64,7 +81,7 @@ function tipoPorEstado(estado: number): TipoError {
     if (estado === 401) return 'sin-sesion'
     if (estado === 403) return 'sin-permiso'
     if (estado === 404) return 'no-encontrado'
-    if (estado === 400 || estado === 413) return 'datos-invalidos'
+    if (estado === 400 || estado === 413 || estado === 422) return 'datos-invalidos'
     if (estado === 409) return 'conflicto'
     return 'servidor'
 }
@@ -85,6 +102,8 @@ export const nuevaClave = () => crypto.randomUUID()
 
 /** Igual que el resto del frontend (sesion.ts, consentimiento.ts). */
 export const LIMITE_MS = 15_000
+/** Solo para subir documentos: 5 MiB ocupan casi 7 MB en base64 y con datos móviles tardan cerca de un minuto. */
+export const LIMITE_SUBIDA_MS = 120_000
 
 export type OpcionesCliente = {
     base?: string
@@ -98,8 +117,11 @@ type Peticion = {
     metodo: 'GET' | 'POST' | 'PUT'
     ruta: string
     cuerpo?: unknown
+    /** Dictado en PCM. Se envía tal cual, sin JSON. */
+    audio?: ArrayBuffer
     cabeceras?: Record<string, string>
     senal?: AbortSignal
+    limiteMs?: number
     /** Token fijo para esta petición. Si no se da, se lee la sesión actual. */
     token?: string | null
 }
@@ -121,10 +143,10 @@ function esperarReintento(ms: number, finSesion?: AbortSignal): Promise<void> {
 }
 
 export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesionTerminada, fetch: f = fetch }: OpcionesCliente) {
-    async function pedir<T>({ metodo, ruta, cuerpo, cabeceras, senal, token: fijo }: Peticion): Promise<T> {
+    async function pedir<T>({ metodo, ruta, cuerpo, audio, cabeceras, senal, limiteMs = LIMITE_MS, token: fijo }: Peticion): Promise<T> {
         if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
         const token = fijo === undefined ? obtenerToken() : fijo
-        const limite = AbortSignal.timeout(LIMITE_MS)
+        const limite = AbortSignal.timeout(limiteMs)
         const senales = [limite]
         if (senal) senales.push(senal)
         if (finSesion) senales.push(finSesion)
@@ -139,10 +161,11 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
                 headers: {
                     Accept: 'application/json',
                     ...(cuerpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+                    ...(audio ? { 'Content-Type': 'audio/pcm' } : {}),
                     ...(token ? { Authorization: `Bearer ${token}` } : {}),
                     ...cabeceras,
                 },
-                body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+                body: audio ?? (cuerpo === undefined ? undefined : JSON.stringify(cuerpo)),
             })
         } catch (e) {
             if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
@@ -153,7 +176,7 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
         // Un 401 tardío de otra sesión no puede cerrar la actual.
         if (finSesion?.aborted) throw new ErrorApi('sin-sesion')
         if (r.status === 401 && token && token === obtenerToken()) onSesionTerminada?.()
-        if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r))
+        if (!r.ok) throw new ErrorApi(tipoPorEstado(r.status), await leerTraceId(r), r.status)
         if (r.status === 204) return undefined as T
         try {
             return (await r.json()) as T
@@ -163,6 +186,18 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
     }
 
     const id = (valor: string) => encodeURIComponent(valor)
+
+    /** Una respuesta de otro estudiante no llega a la vista. */
+    function soloDe<T extends { student_id: string }>(perfilId: string, r: T): T {
+        if (r.student_id !== perfilId) throw new ErrorApi('servidor')
+        return r
+    }
+
+    /** Lo mismo para las observaciones, que identifican al estudiante con ninoId. */
+    function observacionesDe(perfilId: string, lista: Observacion[]): Observacion[] {
+        if (lista.some((o) => o.ninoId !== perfilId)) throw new ErrorApi('servidor')
+        return lista
+    }
 
     /**
      * Lecturas con "la última gana": cada consulta nueva cancela la anterior del mismo canal
@@ -204,6 +239,32 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
     pautasDeAula: (perfilId: string, senal?: AbortSignal) =>
       pedir<PautasDeAula>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/pautas`, senal }),
 
+    /** Sugerencia de aula. El servidor no guarda la conversación. */
+    chat: async (perfilId: string, consulta: string, senal?: AbortSignal) =>
+      soloDe(perfilId, await pedir<RespuestaChat>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/chat`, cuerpo: { consulta }, senal })),
+
+    /** Pasa a texto un dictado de hasta 8 s. El texto vuelve editable y no queda registrado. */
+    dictar: async (perfilId: string, audio: ArrayBuffer, senal?: AbortSignal) => {
+      const r = soloDe(perfilId, await pedir<Dictado>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/voz?modo=libre`, audio, senal }))
+      if (!('texto' in r)) throw new ErrorApi('servidor')
+      return r.texto
+    },
+
+    /** Convierte una frase como «ruido llanto pausa» en las tres respuestas. No registra nada. */
+    dictarAbc: async (perfilId: string, audio: ArrayBuffer, senal?: AbortSignal) => {
+      const r = soloDe(perfilId, await pedir<Dictado>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/voz`, audio, senal }))
+      if (!('abc' in r)) throw new ErrorApi('servidor')
+      return r.abc
+    },
+
+    /** Las 25 más recientes primero. */
+    observaciones: async (perfilId: string, senal?: AbortSignal) =>
+      observacionesDe(perfilId, (await pedir<Observaciones>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/observaciones`, senal })).observaciones),
+
+    /** Sin reintento automático: esta ruta no tiene clave de idempotencia y repetir podría duplicar. */
+    registrarObservacion: async (perfilId: string, texto: string) =>
+      observacionesDe(perfilId, [await pedir<Observacion>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/observaciones`, cuerpo: { texto } })])[0],
+
     listarPerfiles: (senal?: AbortSignal) => pedir<Perfiles>({ metodo: 'GET', ruta: '/ninos', senal }),
 
         consultarPerfil: (perfilId: string, senal?: AbortSignal) =>
@@ -215,6 +276,33 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
             if (pagina.desde !== undefined) consulta.set('desde', String(pagina.desde))
             const extra = consulta.size > 0 ? `?${consulta}` : ''
             return pedir<Historial>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/historial${extra}`, senal })
+        },
+
+        /** Conteos de episodios y valoraciones. No depende de la IA. */
+        reporteBasico: (perfilId: string, senal?: AbortSignal) =>
+            pedir<ReporteBasico>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/reporte-basico`, senal }),
+
+        /** DECE_INCLUSION: identificadores de expedientes, sin notas clínicas. */
+        expedientes: (perfilId: string, senal?: AbortSignal) =>
+            pedir<Expedientes>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/expedientes`, senal }),
+
+        /** Borrador DIAC. El servidor no lo guarda. Se descarta si no corresponde a lo pedido. */
+        prepararDiac: async (perfilId: string, pedido: PedidoDiac, senal?: AbortSignal) => {
+            const r = await pedir<BorradorDiac>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/diac`, cuerpo: pedido, senal })
+            if (r.expedienteId !== pedido.expedienteId || r.grado !== pedido.grado || r.estado !== 'PENDIENTE_VALIDACION_HUMANA') throw new ErrorApi('servidor')
+            return r
+        },
+
+        /**
+         * Aprobación humana del DIAC. Cada envío crea otra versión y no hay clave de idempotencia:
+         * se envía una sola vez, sin reintento automático. Navegar a otra vista no la cancela.
+         */
+        validarDiac: async (perfilId: string, datos: ValidacionDiac) => {
+            const r = await pedir<DiacValidado>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/diac/validar`, cuerpo: datos })
+            // Solo cuenta como validado si el servidor lo confirma con su versión y su fecha.
+            if (r?.estado !== 'VALIDADO_DECE' || r.expedienteId !== datos.expedienteId || r.grado !== datos.grado
+                || !(r.version > 0) || Number.isNaN(Date.parse(r.validadoEn)) || !r.campos) throw new ErrorApi('servidor')
+            return r
         },
 
         /**
@@ -249,12 +337,39 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
             }
         },
 
-        valorar: (perfilId: string, episodioId: string, efectividad: Efectividad) =>
-            pedir<Valoracion>({
+        /**
+         * Cierra el episodio una sola vez, con valoración o sin ella (null).
+         * Repetir el mismo cierre no lo duplica; cambiarlo devuelve un conflicto.
+         */
+        cerrar: (perfilId: string, episodioId: string, efectividad: Efectividad | null) =>
+            pedir<Cierre>({
                 metodo: 'PUT',
-                ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/valoracion`,
+                ruta: `/ninos/${id(perfilId)}/crisis/${id(episodioId)}/cierre`,
                 cuerpo: { efectividad },
             }),
+
+        /** DECE_INCLUSION: documentos de un estudiante, sin su contenido. El sha256 permite reconocer uno ya guardado. */
+        documentos: async (perfilId: string, senal?: AbortSignal): Promise<Documento[]> => {
+            const { documentos } = await pedir<Json<'listarDocumentos', 200>>({ metodo: 'GET', ruta: `/documentos?studentId=${id(perfilId)}`, senal })
+            if (!Array.isArray(documentos) || documentos.some((d) => d.studentId !== perfilId)) throw new ErrorApi('servidor')
+            return documentos
+        },
+
+        /**
+         * Guarda un PDF. Se envía una sola vez, sin reintento automático: la ruta no tiene clave de
+         * idempotencia y repetir podría duplicarlo.
+         */
+        subirDocumento: async (perfilId: string, contenidoBase64: string, senal?: AbortSignal): Promise<Documento> => {
+            const r = await pedir<Json<'subirDocumento', 201>>({
+                metodo: 'POST',
+                ruta: '/documentos',
+                cuerpo: { studentId: perfilId, contentType: 'application/pdf', contenidoBase64 },
+                senal,
+                limiteMs: LIMITE_SUBIDA_MS,
+            })
+            if (r?.documento?.studentId !== perfilId) throw new ErrorApi('servidor')
+            return r.documento
+        },
     }
 }
 

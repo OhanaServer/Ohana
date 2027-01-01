@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
-import { crearCliente, ErrorApi, MENSAJES, type EstudiantesAsignados, type PautasDeAula } from '../api/cliente'
+import { crearCliente, ErrorApi, MENSAJES, type ClienteOhana, type EstudiantesAsignados, type PautasDeAula } from '../api/cliente'
 import type { Sesion } from '../api/sesion'
 import { Icono } from '../componentes/Icono'
 import { MarcoEntrada } from '../componentes/MarcoEntrada'
+import { useFocoSeguro } from '../crisis/useFocoSeguro'
+import { Acompanamiento } from './Acompanamiento'
 
 type Estudiante = EstudiantesAsignados['estudiantes'][number]
 type Props = { sesion: Sesion; salir: ReactNode; onSesionTerminada: () => void }
@@ -84,6 +86,8 @@ export function MisEstudiantes({ sesion, salir, onSesionTerminada }: Props) {
   )
 }
 
+type PropsFicha = Props & { cliente: ClienteOhana }
+
 type EstadoFicha =
   | { tipo: 'cargando' }
   | { tipo: 'ficha'; alias: string; curso: string; pautas: PautasDeAula['pautas'] }
@@ -96,14 +100,15 @@ type EstadoFicha =
  * Cada navegación (también con atrás y adelante del navegador) monta una ficha nueva y vacía,
  * así nunca queda a la vista la ficha de otro estudiante ni una ficha anterior.
  */
-export function FichaPautas(props: Props) {
+export function FichaPautas(props: PropsFicha) {
   const { key } = useLocation()
   return <Ficha key={key} {...props} />
 }
 
-function Ficha({ sesion, salir, onSesionTerminada }: Props) {
+function Ficha({ sesion, cliente, salir, onSesionTerminada }: PropsFicha) {
   const { id = '' } = useParams()
-  const cliente = useMemo(() => crearCliente({ obtenerToken: () => sesion.token }), [sesion])
+  // Si se pierde el acceso, el campo con el foco desaparece: el foco pasa al título.
+  const { destino, zona } = useFocoSeguro<HTMLHeadingElement>()
   // Un solo estado: un error reemplaza a la ficha, nunca se muestran juntos.
   const [estado, setEstado] = useState<EstadoFicha>({ tipo: 'cargando' })
   const [intento, setIntento] = useState(0)
@@ -149,7 +154,7 @@ function Ficha({ sesion, salir, onSesionTerminada }: Props) {
 
   return (
     <MarcoEntrada institucion accion={<>{volverLista}{salir}</>}>
-      <h1 tabIndex={-1}>{ficha ? `Pautas de ${ficha.alias}` : 'Pautas de aula'}</h1>
+      <h1 ref={destino} tabIndex={-1}>{ficha ? `Pautas de ${ficha.alias}` : 'Pautas de aula'}</h1>
       {ficha && <p className="entrada-texto">{ficha.curso}</p>}
       <div role="status">
         {estado.tipo === 'cargando' && <p>Cargando…</p>}
@@ -171,6 +176,12 @@ function Ficha({ sesion, salir, onSesionTerminada }: Props) {
           )
       )}
       <p className="pautas-nota">Solo se muestran las pautas de aula aprobadas. Los informes y la historia del estudiante no se ven aquí.</p>
+      {ficha && (
+        <div {...zona}>
+          <Acompanamiento cliente={cliente} estudiante={{ id, alias: ficha.alias }} docenteId={sesion.id}
+            onSinPermiso={(texto = 'No tienes acceso a la ficha de este estudiante.') => setEstado({ tipo: 'error', texto, reintentar: false })} />
+        </div>
+      )}
     </MarcoEntrada>
   )
 }

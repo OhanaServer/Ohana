@@ -1,0 +1,69 @@
+/* Historial ABC, reporte y DIAC (OH-19). En pantalla, todos los colores salen de tokens.css. */
+.historial-abc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e5); margin-top: var(--e5); text-align: left; overflow-wrap: anywhere; }
+.historial-abc > [role='status']:empty { display: none; }
+.historial-abc [role='status'] { font-weight: 700; }
+.historial-seccion { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--e4); padding: min(var(--e5), 5vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); line-height: 1.5; }
+.historial-seccion > * { max-width: 100%; }
+.historial-seccion h2 { color: var(--texto); font-size: min(1.5rem, 6vw * var(--escala)); scroll-margin-block: var(--e5); }
+
+/* Episodios: una columna en celular y una fila de datos en computadora */
+.episodios { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); width: 100%; margin: 0; padding: 0; list-style: none; }
+.episodio { padding-top: var(--e3); border-top: 1px solid var(--borde-control); }
+.episodio .episodio-fecha { margin-bottom: var(--e2); color: var(--texto); font-weight: 700; }
+.episodio dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); gap: var(--e2) var(--e4); margin: 0; }
+.episodio dt { color: var(--texto-suave); font-size: 1rem; }
+.episodio dd { margin: 0; font-weight: 700; }
+.episodio .sin-valoracion { justify-self: start; width: fit-content; padding-inline: var(--e2); border: 2px dashed var(--borde-control); border-radius: var(--radio); }
+
+/* Reporte */
+.historial-acciones { display: flex; flex-wrap: wrap; gap: var(--e3); }
+.seccion-reporte > [role='status']:empty { display: none; }
+.reporte { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); width: 100%; padding: min(var(--e5), 4vw); border: 2px solid var(--borde-control); border-radius: var(--radio); }
+.reporte p { color: var(--texto); }
+.reporte-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); gap: var(--e3) var(--e4); margin: 0; }
+.reporte-datos dt { color: var(--texto-suave); font-size: 1rem; }
+.reporte-datos dd { margin: 0; font-weight: 700; }
+/* .seccion-reporte también es el aviso que la reemplaza mientras se comprueba el permiso: al imprimir solo sale su .solo-impresion. */
+@media screen { .solo-impresion { display: none; } }
+
+/* DIAC */
+.historial-seccion > :is([role='status'], [role='alert']):empty { display: none; }
+.historial-seccion .campo { width: 100%; }
+.historial-seccion .campo :is(select, textarea) { width: 100%; min-height: var(--toque-grande); padding: var(--e2) var(--e3); border: 2px solid var(--borde-control); border-radius: var(--radio); background: var(--superficie); color: var(--texto); font: inherit; scroll-margin-block: var(--e4); }
+.historial-seccion .campo select { font-size: min(1.125rem, 4.5vw * var(--escala)); }
+.historial-seccion .campo textarea { resize: vertical; }
+.historial-seccion .campo textarea[aria-invalid='true'] { border-color: var(--alerta); }
+.historial-seccion .campo textarea[readonly] { border-style: dashed; }
+.diac-borrador, .diac-pregunta { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); width: 100%; }
+.diac-pregunta { padding: min(var(--e4), 4vw); border: 2px solid var(--atencion); border-radius: var(--radio); }
+.diac-borrador ul { display: grid; gap: var(--e2); margin: 0; padding-left: 1.25rem; }
+.diac-borrador summary { min-height: var(--toque); color: var(--marca); font-weight: 700; cursor: pointer; }
+.diac-borrador a { display: inline-block; min-height: var(--toque); padding-block: var(--e3); color: var(--marca); }
+.diac-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--e4); }
+.diac-borrador > :is([role='status'], [role='alert']):empty { display: none; }
+.diac-borrador > .boton { justify-self: start; }
+.diac-borrador dl { display: grid; gap: var(--e3); margin: 0; }
+.diac-borrador dt { color: var(--texto-suave); font-size: 1rem; }
+.diac-borrador dd { margin: 0; white-space: pre-line; }
+
+/* El PDF se ve igual con Modo Calma, A+ o una pantalla de celular: colores, tamaños y columnas propios. Solo sale el reporte. */
+@page reporte { size: A4; margin: 15mm; }
+@media print {
+  :root:root:has(.seccion-reporte) {
+    --escala: 1 !important; /* A+ lo fija en el elemento */
+    --fondo: #FFFFFF; --superficie: #FFFFFF; --texto: #000000; --texto-suave: #333333; --marca: #000000; --borde-control: #666666;
+    font-size: 11pt;
+    page: reporte; /* en toda la página: lo que agregue una extensión no abre otra hoja */
+  }
+  :root:has(.seccion-reporte) > :not(head, body), :root:has(.seccion-reporte) > body > :not(#root) { display: none; }
+  :root:has(.seccion-reporte) :is(.saltar, .ajustes, .circulos, .entrada-cabecera, footer, .entrada-contenido > :not(.historial-abc), .historial-abc > :not(.seccion-reporte), .seccion-reporte > :not(.reporte, .solo-impresion)) { display: none; }
+  :root:has(.seccion-reporte) :is(.entrada, .entrada-contenido, .historial-abc, .seccion-reporte) { display: block; width: auto; min-height: 0; margin: 0; padding: 0; border: 0; }
+  .seccion-reporte .reporte { display: block; padding: 0; border: 0; font-size: 11pt; line-height: 1.4; }
+  .reporte > * { margin-bottom: 4mm; }
+  .reporte h3 { font-size: 18pt; }
+  .reporte :is(dt, dd, p) { font-size: 11pt; }
+  .reporte-datos { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3mm; }
+  .reporte .episodios { display: block; }
+  .reporte .episodio { margin-bottom: 4mm; padding-top: 2mm; break-inside: avoid; }
+  .reporte .episodio dl { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5mm 4mm; }
+}

@@ -1,13 +1,59 @@
 import type { PoolClient } from 'pg';
-import { roles, type Adulto, type Consentimiento, type Pauta, type Perfil } from '../entities/domain';
+import {
+  roles, type Adulto, type CamposDiac, type Consentimiento, type DiacValidado,
+  type Grado, type Observacion, type Pauta, type Perfil,
+} from '../entities/domain';
 import type { PerfilesRepository } from '../ports/output';
 
 const perfil = 'id, familia_id AS "familiaId", alias, edad';
+const observacion = 'id, nino_id AS "ninoId", autor_id AS "autorId", texto, fecha';
 const campos = `perfil_id AS "perfilId", autorizante_id AS "autorizanteId",
   destinatario_id AS "destinatarioId", finalidad, version, decision, momento`;
 
 export class PgPerfiles implements PerfilesRepository {
   constructor(private readonly sql: PoolClient) {}
+
+  async crearObservacion(id: string, texto: string) {
+    return (await this.sql.query<Observacion>(
+      `INSERT INTO observaciones_aula (nino_id, texto) VALUES ($1, $2) RETURNING ${observacion}`, [id, texto],
+    )).rows[0]!;
+  }
+
+  async observaciones(id: string, limite: number, desde: number) {
+    return (await this.sql.query<Observacion>(
+      `SELECT ${observacion} FROM observaciones_aula
+       WHERE nino_id=$1 ORDER BY fecha DESC, id DESC LIMIT $2 OFFSET $3`, [id, limite, desde],
+    )).rows;
+  }
+
+  async expedientes(id: string) {
+    return (await this.sql.query<{ expedienteId: string }>(
+      `SELECT id AS "expedienteId" FROM clinical_records
+       WHERE student_id=$1 AND app_permiso_aula(student_id, false) ORDER BY created_at DESC, id DESC`, [id],
+    )).rows;
+  }
+
+  async validarDiac(id: string, expedienteId: string, grado: Grado, datos: CamposDiac) {
+    // bloquear(id) serializa las aprobaciones antes de consultar la última versión.
+    // Cada validación se agrega sin sobrescribir un documento ya firmado por otro DECE.
+    return (await this.sql.query<DiacValidado>(
+      `INSERT INTO diac_validaciones (nino_id, expediente_id, version, grado, objetivo, estrategia, evaluacion, apoyo)
+       SELECT $1, $2, coalesce(max(version), 0) + 1, $3, $4, $5, $6, $7 FROM diac_validaciones
+       WHERE nino_id=$1 AND expediente_id=$2
+       RETURNING expediente_id AS "expedienteId", grado, estado, version, validado_en AS "validadoEn",
+         json_build_object('objetivo', objetivo, 'estrategia', estrategia,
+           'evaluacion', evaluacion, 'apoyo', apoyo) AS campos`,
+      [id, expedienteId, grado, datos.objetivo, datos.estrategia, datos.evaluacion, datos.apoyo],
+    )).rows[0]!;
+  }
+
+  async tieneExpediente(id: string, expedienteId: string) {
+    // clinical_dece_only y la vinculación al estudiante limitan la consulta. No leer notas.
+    const consulta = await this.sql.query(
+      'SELECT 1 FROM clinical_records WHERE student_id=$1 AND id=$2', [id, expedienteId],
+    );
+    return consulta.rowCount === 1;
+  }
 
   async pautas(id: string) {
     // RLS limita la lectura al curso y materia asignados en esta institución.
