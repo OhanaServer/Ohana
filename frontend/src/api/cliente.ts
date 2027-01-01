@@ -16,7 +16,14 @@ type Cuerpo<O extends keyof operations> =
 export type Perfiles = Json<'listarPerfiles', 200>
 export type Perfil = Json<'consultarPerfil', 200>
 export type Historial = Json<'historial', 200>
+export type ReporteBasico = Json<'reporteBasico', 200>
 export type Expedientes = Json<'listarExpedientes', 200>
+export type PedidoDiac = Cuerpo<'prepararDiac'>
+export type GradoDiac = PedidoDiac['grado']
+export type BorradorDiac = Json<'prepararDiac', 200>
+export type CamposDiac = BorradorDiac['campos']
+export type ValidacionDiac = Cuerpo<'validarDiac'>
+export type DiacValidado = Json<'validarDiac', 201>
 export type NuevaCrisis = Cuerpo<'registrarCrisis'>
 export type CrisisRegistrada = Json<'registrarCrisis', 201>
 export type Efectividad = NonNullable<Cuerpo<'cerrarCrisis'>['efectividad']>
@@ -271,9 +278,32 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
             return pedir<Historial>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/historial${extra}`, senal })
         },
 
+        /** Conteos de episodios y valoraciones. No depende de la IA. */
+        reporteBasico: (perfilId: string, senal?: AbortSignal) =>
+            pedir<ReporteBasico>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/reporte-basico`, senal }),
+
         /** DECE_INCLUSION: identificadores de expedientes, sin notas clínicas. */
         expedientes: (perfilId: string, senal?: AbortSignal) =>
             pedir<Expedientes>({ metodo: 'GET', ruta: `/ninos/${id(perfilId)}/expedientes`, senal }),
+
+        /** Borrador DIAC. El servidor no lo guarda. Se descarta si no corresponde a lo pedido. */
+        prepararDiac: async (perfilId: string, pedido: PedidoDiac, senal?: AbortSignal) => {
+            const r = await pedir<BorradorDiac>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/diac`, cuerpo: pedido, senal })
+            if (r.expedienteId !== pedido.expedienteId || r.grado !== pedido.grado || r.estado !== 'PENDIENTE_VALIDACION_HUMANA') throw new ErrorApi('servidor')
+            return r
+        },
+
+        /**
+         * Aprobación humana del DIAC. Cada envío crea otra versión y no hay clave de idempotencia:
+         * se envía una sola vez, sin reintento automático. Navegar a otra vista no la cancela.
+         */
+        validarDiac: async (perfilId: string, datos: ValidacionDiac) => {
+            const r = await pedir<DiacValidado>({ metodo: 'POST', ruta: `/ninos/${id(perfilId)}/diac/validar`, cuerpo: datos })
+            // Solo cuenta como validado si el servidor lo confirma con su versión y su fecha.
+            if (r?.estado !== 'VALIDADO_DECE' || r.expedienteId !== datos.expedienteId || r.grado !== datos.grado
+                || !(r.version > 0) || Number.isNaN(Date.parse(r.validadoEn)) || !r.campos) throw new ErrorApi('servidor')
+            return r
+        },
 
         /**
          * Registra un episodio. Navegar a otra vista no cancela la escritura.

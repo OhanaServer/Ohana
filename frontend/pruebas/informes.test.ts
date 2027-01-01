@@ -1448,6 +1448,17 @@ for (const [alias, final, aviso, botones] of CASOS) {
   })
 }
 
+test('el historial y el informe de Sol se abren desde su tarjeta, cada uno con su título', async (t) => {
+  const { router, ir } = await entrar(t, 'inclusion@example.test')
+  for (const [enlace, ruta, titulo] of [['Ver historial de Sol', 'historial', 'Historial ABC · Ohana'], ['Agregar informe de Sol', 'informe', 'Informe externo · Ohana']]) {
+    await ir('/inclusion')
+    await esperar('ver el directorio', () => document.querySelector(`[aria-label="${enlace}"]`))
+    await act(async () => document.querySelector<HTMLAnchorElement>(`[aria-label="${enlace}"]`)!.click())
+    assert.equal(router.state.location.pathname, SOL.replace('informe', ruta))
+    assert.equal(document.title, titulo)
+  }
+})
+
 test('modo de prueba: Duna no tiene permiso y el informe no se abre', async (t) => {
   const { ir } = await entrar(t, 'inclusion@example.test')
   await ir(SOL.replace('0111', '0153'))

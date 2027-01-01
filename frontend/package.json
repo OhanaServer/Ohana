@@ -8,7 +8,7 @@
     "dev:prueba": "vite --mode prueba",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --experimental-strip-types --no-warnings --test pruebas/cliente.test.ts pruebas/crisis.test.ts pruebas/acompanamiento.test.ts pruebas/crisis-voz.test.ts pruebas/informes.test.ts",
+    "test": "node --experimental-strip-types --no-warnings --test pruebas/cliente.test.ts pruebas/crisis.test.ts pruebas/acompanamiento.test.ts pruebas/crisis-voz.test.ts pruebas/historial.test.ts pruebas/informes.test.ts",
     "preview": "vite preview",
     "api:tipos": "npx --yes openapi-typescript@7 ../backend/contracts/openapi.v1.json -o src/api/esquema.d.ts"
   },

@@ -64,6 +64,44 @@ En el modo de prueba, entra con `inclusion@example.test`. "Tercero EGB" está va
 
 Para probar sin conexión, entra con `inclusion@example.test`, elige "Offline" en la pestaña Network y cambia de grado.
 
+## Historial, reporte y DIAC (OH-19)
+
+En `/inclusion`, elige "Ver historial" en la tarjeta de un estudiante. Las fechas y horas son siempre de Ecuador.
+
+- **Historial:** se leen todas las páginas de `GET /ninos/{id}/historial`. Un episodio que se repite entre páginas se reconoce por su id.
+- **Reporte en PDF:** usa la impresión del navegador, con "Guardar como PDF". Primero hay que abrir la vista previa: si está cerrada, Ctrl+P solo imprime un aviso. Desactiva "Encabezados y pies de página", porque podría agregar la dirección de la página. Solo se exporta si los episodios leídos coinciden con `GET /ninos/{id}/reporte-basico`. No usa la IA ni incluye el DIAC.
+- **DIAC:** el borrador se corrige en pantalla y se aprueba con una confirmación. `VALIDADO_DECE`, la versión y la fecha salen solo de la respuesta del servidor. Cada envío crea otra versión, así que nunca se reintenta solo.
+- **Permiso retirado:** con un 403 en el DIAC se borran el borrador y el DIAC validado, y se retiran el historial y el reporte hasta que `reporte-basico` confirme el permiso. Si esa comprobación falla, aparece "Reintentar".
+- **Privacidad:** todo queda en memoria. Se borra al cambiar de estudiante, salir, recargar o cerrar sesión.
+
+En el modo de prueba, entra con `inclusion@example.test`. Sol muestra el recorrido completo. Para ver los demás casos, abre el historial de estos estudiantes:
+
+| Estudiante | Imita |
+| --- | --- |
+| Luna | 250 episodios, dos expedientes y un borrador preparado sin la IA externa |
+| Mar | Historial vacío, y 422 al pedir el borrador |
+| Río | 403: no hay acceso al historial |
+| Nube | 500 al leer el historial |
+| Lluvia | 500 en `reporte-basico`: se bloquea solo el PDF |
+| Arena | Los conteos no coinciden: se bloquea solo el PDF |
+| Estrella | No tiene expediente |
+| Colibrí | 403 al pedir el borrador |
+| Cometa | 502 al pedir el borrador |
+| Bosque | 503 al pedir el borrador |
+
+Para ver cada error al aprobar, prepara un borrador con Sol y escribe uno de estos textos en "Objetivo":
+
+| Objetivo | Imita |
+| --- | --- |
+| error respuesta | Se guardó, pero no llegó la respuesta |
+| error servidor | 500: tampoco se puede confirmar |
+| error datos | 400 |
+| error sesion | 401: vuelve al inicio de sesión |
+| error permiso | 403: se borra el borrador |
+| error expediente | 404 |
+
+Para probar sin conexión, elige "Offline" en la pestaña Network antes de reintentar, pedir el borrador o aprobar.
+
 ## Informes externos (OH-41)
 
 En `/inclusion`, elige "Agregar informe" en la tarjeta de un estudiante. Se puede agregar un PDF, fotos y un resumen escrito o dictado. Usa solo datos ficticios.
@@ -140,6 +178,7 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - `src/Login.tsx` y `src/Espacio.tsx`: inicio de sesión y página provisional de cada rol.
 - `src/Paginas.tsx`: ayuda en crisis, recursos e historial.
 - `src/Directorio.tsx`: estudiantes para DECE / Inclusión. Lee los datos con `src/api/directorio.ts`.
+- `src/historial/`: historial ABC, reporte en PDF y DIAC de un estudiante. `prueba.ts` tiene sus datos ficticios. El diseño en pantalla e impreso está en `src/estilos/historial.css`.
 - `src/informes/`: informes externos. `useEnvio.ts` guarda y comprueba, `crearPdf.ts` une las fotos y el resumen, y `prueba.ts` es la simulación. El diseño está en `src/estilos/informes.css`.
 - `src/Consentimiento.tsx`: permisos sobre los datos. Lee el aviso con `src/api/consentimiento.ts`.
 - `src/docente/Acompanamiento.tsx`: chat pedagógico y observaciones de aula, dentro de la ficha del estudiante. `useDictado.ts` maneja el micrófono y `public/captura-pcm.js` entrega el sonido a la página y lo corta a los 8 segundos. No se guarda audio.
@@ -155,5 +194,6 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - **Backend:** `GET /ninos` no devuelve a los niños con el permiso base retirado. Al salir de `/consentimiento` o recargar, la familia ya no puede volver a aceptarlo. Falta una forma de listarlos (OH-30).
 - Elegir a la persona de los permisos opcionales: la API no tiene una ruta para listar docentes ni DECE (OH-30).
 - Validar los textos del aviso y las bases legales antes de producción (OH-30).
+- **Backend:** no hay una ruta para volver a consultar un DIAC aprobado. Al recargar o salir, deja de verse (OH-19).
 - **Backend:** guardar un documento no comprueba el permiso de la familia (OH-41).
 - Registro, voz y videos de la ayuda en crisis (OH-20).

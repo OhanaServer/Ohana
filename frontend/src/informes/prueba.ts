@@ -24,11 +24,9 @@ export function responderVoz({ id, alias }: Alumno): Response {
   return Response.json({ student_id: id, texto: 'Texto de ejemplo: el informe ficticio sugiere pausas cortas.', editable: true, registrado: false })
 }
 
-/** GET /ninos/{id}/expedientes. Duna no tiene permiso y Faro lo pierde cuando se guarda su primer archivo. */
-export function listarExpedientes({ id, alias }: Alumno): Response {
-  if (alias === 'Duna' || (alias === 'Faro' && DOCUMENTOS.some((d) => d.studentId === id))) return error(403)
-  return Response.json({ expedientes: [] })
-}
+/** GET /ninos/{id}/expedientes responde 403 a Duna, que no tiene permiso, y a Faro, que lo pierde cuando se guarda su primer archivo. */
+export const sinHistorial = ({ id, alias }: Alumno) =>
+  alias === 'Duna' || (alias === 'Faro' && DOCUMENTOS.some((d) => d.studentId === id))
 
 /** GET /documentos?studentId= */
 export function listarDocumentos({ id, alias }: Alumno): Response {

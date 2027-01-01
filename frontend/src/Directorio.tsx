@@ -109,6 +109,7 @@ export function Directorio({ sesion, salir, onSesionTerminada }: Props) {
               <li key={e.id} className="tarjeta-estudiante">
                 <h3>{e.alias}</h3>
                 <p>{e.cursoNombre}</p>
+                <Link className="enlace" to={`/inclusion/estudiantes/${e.id}/historial`} aria-label={`Ver historial de ${e.alias}`}>Ver historial<Icono nombre="flecha" /></Link>
                 <Link className="enlace" to={`/inclusion/estudiantes/${e.id}/informe`} aria-label={`Agregar informe de ${e.alias}`}>Agregar informe<Icono nombre="flecha" /></Link>
               </li>
             ))}
