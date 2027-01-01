@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { crearCliente, type ClienteOhana } from './api/cliente'
+import { pedir } from './api/pedir'
 import { cerrarSesion, type Rol, type Sesion } from './api/sesion'
 import { BarraAjustes } from './componentes/BarraAjustes'
 import { Consentimiento } from './Consentimiento'
@@ -10,6 +11,7 @@ import { Espacio } from './Espacio'
 import { Login } from './Login'
 import { Crisis } from './crisis/Crisis'
 import { FichaPautas, MisEstudiantes } from './docente/MisEstudiantes'
+import { HistorialEstudiante } from './historial/HistorialEstudiante'
 import { Historial, Recursos } from './Paginas'
 import { Portada } from './Portada'
 import type { Viaje } from './viaje'
@@ -101,6 +103,8 @@ export function App() {
       },
       finSesion: fin.signal,
       onSesionTerminada: terminarSesion,
+      // Inclusión pasa por pedir.ts, que en el modo de prueba responde con datos ficticios.
+      ...(nueva.rol === 'DECE_INCLUSION' && { base: '', fetch: (ruta, opciones) => pedir(String(ruta).slice(1), opciones ?? {}) }),
     })
     setVencida(false)
     setCerradaEn('')
@@ -144,6 +148,11 @@ export function App() {
     return <Directorio sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
+  function historialEstudiante() {
+    if (!activa || sesion?.rol !== 'DECE_INCLUSION') return espacio('DECE_INCLUSION')
+    return <HistorialEstudiante sesion={sesion} cliente={activa.cliente} salir={botonSalir} onSesionTerminada={terminarSesion} />
+  }
+
   function consentimiento() {
     if (!sesion) return pedirSesion({ elegido: 'REPRESENTANTE', destino: '/consentimiento' })
     // Los otros roles van a su propio espacio, con el mensaje que lo explica.
@@ -152,7 +161,7 @@ export function App() {
   }
 
   useEffect(() => {
-    document.title = TITULOS[pathname] ?? (pathname.startsWith('/docente/estudiantes/') ? 'Pautas de aula · Ohana' : 'Ohana')
+    document.title = TITULOS[pathname] ?? (/^\/inclusion\/estudiantes\/[^/]+\/historial$/.test(pathname) ? 'Historial ABC · Ohana' : pathname.startsWith('/docente/estudiantes/') ? 'Pautas de aula · Ohana' : 'Ohana')
     // Al cambiar de pantalla, la posición la decide esta página y no el navegador.
     if (pathname !== '/') history.scrollRestoration = 'manual'
     // Al cargar la página el foco no se mueve; solo al cambiar de pantalla.
@@ -197,6 +206,7 @@ export function App() {
         <Route path="/docente/estudiantes" element={docente('lista')} />
         <Route path="/docente/estudiantes/:id" element={docente('ficha')} />
         <Route path={RUTAS.DECE_INCLUSION} element={inclusion()} />
+        <Route path="/inclusion/estudiantes/:id/historial" element={historialEstudiante()} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
         <Route path="/consentimiento" element={consentimiento()} />
         <Route path="*" element={<Navigate to="/" replace />} />

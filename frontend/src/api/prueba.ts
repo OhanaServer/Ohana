@@ -1,4 +1,6 @@
 // Modo de prueba (npm run dev:prueba). Datos ficticios que imitan backend/contracts/openapi.v1.json. No entra en la compilación.
+import { responderHistorial } from '../historial/prueba'
+
 const CLAVE = 'ejemplo-ficticio-123'
 const CUENTAS: Record<string, string> = {
   'docente@example.test': 'DOCENTE',
@@ -19,7 +21,7 @@ const SESIONES = new Map<string, string>()
 const CURSOS = [
   ['Ingreso v1', 'INFANTIL', 'Nube'],
   ['Inicial 2', 'INFANTIL', 'Sol', 'Mar', 'Luna'],
-  ['Primero EGB', 'INFANTIL', 'Río', 'Estrella'],
+  ['Primero EGB', 'INFANTIL', 'Río', 'Estrella', 'Lluvia', 'Arena'],
   ['Tercero EGB', 'INFANTIL'],
   ['Cuarto EGB', 'INFANTIL', 'Colibrí'],
   ['Séptimo EGB', 'INFANTIL', 'Bosque', 'Cometa'],
@@ -103,11 +105,23 @@ function responderDirectorio(ruta: string, opciones: RequestInit): Response {
   return Response.json({ estudiantes: ESTUDIANTES.filter((e) => !cursoId || e.cursoId === cursoId) })
 }
 
+/** OH-19: /ninos/{id}/historial y las demás rutas de esa pantalla. */
+function responderFicha(id: string, recurso: string, ruta: string, opciones: RequestInit): Response {
+  const correo = SESIONES.get(new Headers(opciones.headers).get('Authorization')?.slice('Bearer '.length) ?? '')
+  if (!correo) return error(401)
+  const perfil = ESTUDIANTES.find((e) => e.id === id)
+  if (!perfil || (CUENTAS[correo] ?? 'DECE_INCLUSION') !== 'DECE_INCLUSION') return error(403)
+  return responderHistorial(perfil, recurso, new URLSearchParams(ruta.split('?')[1]), AVISO, opciones.body ? JSON.parse(String(opciones.body)) : null)
+}
+
 export async function responderPrueba(ruta: string, opciones: RequestInit): Promise<Response> {
   await new Promise((listo) => setTimeout(listo, 300))
   if (!navigator.onLine) throw new TypeError('Sin conexión')
   if (ruta === 'auth/logout') return new Response(null, { status: 204 })
   if (ruta === 'avisos') return Response.json(AVISO)
+  if (ruta === 'catalogo') return error(500) // la ayuda en crisis usa su copia local
+  const ficha = /^ninos\/([^/?]+)\/(historial|reporte-basico|expedientes|diac|diac\/validar)(?:\?|$)/.exec(ruta)
+  if (ficha) return responderFicha(ficha[1], ficha[2], ruta, opciones)
   if (/^(ninos|consentimientos)\b/.test(ruta)) return responderPermisos(ruta, opciones)
   if (/^(cursos|estudiantes)\b/.test(ruta)) return responderDirectorio(ruta, opciones)
 
