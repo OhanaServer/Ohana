@@ -41,3 +41,44 @@ variable "availability_zone" {
   type        = string
   default     = null
 }
+
+variable "instance_type" {
+  description = "Tipo de instancia EC2 para el prototipo (Opción A en OH-44)."
+  type        = string
+  default     = "t3.small"
+}
+
+variable "root_volume_size_gb" {
+  description = "Tamaño del volumen raíz EBS gp3 cifrado (en GB)."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.root_volume_size_gb >= 20 && var.root_volume_size_gb <= 100
+    error_message = "root_volume_size_gb debe estar entre 20 y 100 GB."
+  }
+}
+
+variable "domain_name" {
+  description = "Dominio principal apuntando a la Elastic IP de la instancia."
+  type        = string
+  default     = "ohana.engineer"
+}
+
+variable "backup_retention_days" {
+  description = "Días de retención de respaldos cifrados en el bucket S3 antes de expirar."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.backup_retention_days >= 7 && var.backup_retention_days <= 365
+    error_message = "backup_retention_days debe estar entre 7 y 365 días."
+  }
+}
+
+variable "backup_bucket_name" {
+  description = "Nombre opcional del bucket S3 de respaldos. Si es null, se genera con el account ID."
+  type        = string
+  default     = null
+}
+

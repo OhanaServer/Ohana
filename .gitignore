@@ -18,3 +18,11 @@ terraform.rc
 .env.*
 !.env.example
 .idea/
+
+# Claves, certificados y respaldos cifrados locales (nunca versionar)
+*.enc
+*.sha256
+*.key
+*.pem
+/backups/
+

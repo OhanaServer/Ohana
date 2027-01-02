@@ -50,3 +50,29 @@ output "data_security_group_id" {
   description = "ID del Security Group de datos (solo tráfico interno desde backend_sg)."
   value       = aws_security_group.data.id
 }
+
+output "ec2_instance_id" {
+  description = "ID de la instancia EC2 de Ohana (acceso vía SSM Session Manager)."
+  value       = aws_instance.app.id
+}
+
+output "elastic_ip" {
+  description = "Elastic IP fija para configurar el registro A de ohana.engineer en name.com."
+  value       = aws_eip.app.public_ip
+}
+
+output "backups_bucket_name" {
+  description = "Nombre del bucket S3 privado para respaldos cifrados."
+  value       = aws_s3_bucket.backups.id
+}
+
+output "ec2_iam_role_arn" {
+  description = "ARN del rol IAM de la instancia EC2 (SSM + acceso mínimo a S3 de respaldos)."
+  value       = aws_iam_role.ec2.arn
+}
+
+output "ssm_connect_command" {
+  description = "Comando AWS CLI para abrir sesión en la EC2 sin puerto 22."
+  value       = "aws ssm start-session --target ${aws_instance.app.id} --region ${var.aws_region}"
+}
+

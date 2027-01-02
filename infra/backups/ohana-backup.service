@@ -1,0 +1,15 @@
+[Unit]
+Description=Ohana encrypted backup (PostgreSQL + MinIO -> S3)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ohana
+EnvironmentFile=/etc/ohana/backup.env
+ExecStart=/opt/ohana/infra/backups/backup.sh
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle
