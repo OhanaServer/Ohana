@@ -200,7 +200,7 @@ export function App() {
         <Route path="/entrada" element={<Entrada />} />
         <Route path="/crisis" element={<Crisis cliente={activa?.cliente ?? clientePublico} docente={sesion?.rol === 'DOCENTE'} vencida={vencida} />} />
         <Route path="/recursos" element={<Recursos />} />
-        <Route path="/historial" element={sesion ? <Historial salir={botonSalir} /> : pedirSesion({ destino: '/historial' })} />
+        <Route path="/historial" element={sesion ? <Historial espacio={RUTAS[sesion.rol]} salir={botonSalir} /> : pedirSesion({ destino: '/historial' })} />
         <Route path="/login" element={sesion ? <Navigate to={viaje.destino === '/historial' || viaje.destino === '/consentimiento' ? viaje.destino : RUTAS[sesion.rol]} replace state={{ elegido: viaje.elegido } satisfies Viaje} /> : <Login vencida={vencida} onEntrar={entrar} />} />
         <Route path={RUTAS.DOCENTE} element={espacio('DOCENTE')} />
         <Route path="/docente/estudiantes" element={docente('lista')} />
