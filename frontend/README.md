@@ -162,6 +162,46 @@ El `docker-compose.yml` no sirve para esto: su `api` es provisional y no abre el
 4. En la terminal del backend, define `MINIO_ENDPOINT=127.0.0.1`, `MINIO_PORT=9000`, `MINIO_USE_SSL=false`, `MINIO_BUCKET=ohana-private-docs`, `MINIO_ACCESS_KEY=ohana_docs_app` y `MINIO_SECRET_KEY=CLAVE_API`. Compila, aplica las migraciones e inicia la API. El espacio se crea con el primer archivo.
 5. Escribe `npm run dev` y entra con una cuenta DECE / Inclusión. Para ver el 503, detén MinIO con `docker stop ohana-minio`.
 
+## Importar estudiantes (OH-46)
+
+En `/inclusion`, elige "Importar estudiantes". Acepta `.csv` y `.xlsx` de hasta 5 MB y 5000 filas. Las columnas son `claveExterna`, `alias`, `edad` y `cursoNombre`; `familiaId` es opcional. Usa alias, no nombres reales. En Excel, guarda el CSV como "CSV UTF-8".
+
+- **Vista previa:** `POST /importaciones/estudiantes/vista-previa`. No guarda nada. El servidor no devuelve el contenido de las filas ni los números de las válidas. Las repetidas y las ya registradas ya están contadas dentro de las filas con error.
+- **Importar:** `POST /importaciones/estudiantes/confirmar`. Se importa todo el archivo o nada, así que no puede haber filas con error.
+- **Sin duplicados:** cada archivo elegido tiene su `Idempotency-Key`. Los reintentos envían la misma clave y los mismos bytes. Si la respuesta trae `reintento: true`, la cantidad importada está en `yaRegistrados`.
+- **Sin respuesta o con un 5xx:** no se sabe si se importó. Nada se reintenta solo: hay que pulsar "Comprobar y reintentar".
+- **409 o 422:** algo cambió después de la vista previa. Hay que pedir otra.
+- **Cursos:** el servidor acepta también los de 8.º en adelante, pero el directorio solo muestra de Inicial a 7.º EGB.
+- **Privacidad:** el archivo queda solo en memoria. Se borra al cancelar, terminar, salir o cerrar sesión. "Volver al directorio" pregunta antes solo si se está importando o no se sabe si se importó. "Cerrar sesión" y el botón Atrás del navegador no preguntan.
+
+En el modo de prueba, entra con `inclusion@example.test` y usa estos archivos ficticios de `pruebas/importar/`. Lo importado aparece en el directorio hasta recargar la página:
+
+| Archivo | Muestra |
+| --- | --- |
+| validos.csv | 3 estudiantes listos. Si lo eliges otra vez, ya están registrados |
+| con-errores.csv | 1 fila lista y 3 con error, una de ellas con tres errores |
+| muchos-errores.csv | 120 filas con error, de 50 en 50 |
+| ya-registrados.csv | No hay nada nuevo que importar |
+| solo-titulos.csv | No tiene estudiantes |
+| sin-columnas.csv | 400: no se puede leer |
+| sin-respuesta.csv | Se importa, pero no llega la respuesta: "Comprobar y reintentar" lo confirma |
+
+**Los `.xlsx` usan una respuesta fija:** el modo de prueba no los lee. Cualquiera da los mismos tres estudiantes ficticios, que después de importarlos ya están registrados. Solo el backend real lee el contenido.
+
+Para ver los demás casos, copia `validos.csv` y cambia su primera `claveExterna` por una de estas:
+
+| Clave | Imita |
+| --- | --- |
+| PRUEBA-PREVIA-401, -403, -413 o -500 | Ese error en la vista previa |
+| PRUEBA-PREVIA-RED | Sin conexión la primera vez |
+| PRUEBA-IMPORTAR-400, -401, -403 o -413 | Ese error al importar |
+| PRUEBA-ERROR-500 | Se importa, pero responde 500 |
+| PRUEBA-SIN-GUARDAR | No llega ni se importa la primera vez |
+| PRUEBA-YA-IMPORTADO | 409: otra persona los importó antes |
+| PRUEBA-CURSO-BORRADO | 422: el curso ya no existe |
+
+Para probar sin conexión, elige "Offline" en la pestaña Network antes de importar.
+
 ## Sin internet
 
 Después de abrir Ohana una vez, siguen funcionando la portada, `/crisis`, el aviso educativo, Modo Calma y A−/A+. Iniciar sesión necesita conexión, y las respuestas de `/api` nunca se guardan.
@@ -180,6 +220,7 @@ Solo funciona en la versión compilada: `npm run build` y luego `npm run preview
 - `src/Directorio.tsx`: estudiantes para DECE / Inclusión. Lee los datos con `src/api/directorio.ts`.
 - `src/historial/`: historial ABC, reporte en PDF y DIAC de un estudiante. `prueba.ts` tiene sus datos ficticios. El diseño en pantalla e impreso está en `src/estilos/historial.css`.
 - `src/informes/`: informes externos. `useEnvio.ts` guarda y comprueba, `crearPdf.ts` une las fotos y el resumen, y `prueba.ts` es la simulación. El diseño está en `src/estilos/informes.css`.
+- `src/importar/`: importar estudiantes. `useImportacion.ts` guarda la clave y el archivo, y `prueba.ts` es la simulación. El diseño está en `src/estilos/importar.css`.
 - `src/Consentimiento.tsx`: permisos sobre los datos. Lee el aviso con `src/api/consentimiento.ts`.
 - `src/docente/Acompanamiento.tsx`: chat pedagógico y observaciones de aula, dentro de la ficha del estudiante. `useDictado.ts` maneja el micrófono y `public/captura-pcm.js` entrega el sonido a la página y lo corta a los 8 segundos. No se guarda audio.
 - `src/api/pedir.ts`: base de todas las llamadas al backend. `src/api/sesion.ts`: inicio y cierre de sesión. `src/api/prueba.ts`: datos ficticios.
