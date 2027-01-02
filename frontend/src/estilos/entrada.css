@@ -54,6 +54,8 @@
 
 /* Permisos y consentimiento */
 .espacio-accion { margin-top: var(--e5); }
+.espacio-accion + .medidor { margin-top: var(--e6); }
+.espacio-accion .boton { max-width: 100%; padding-inline: min(1.625rem, 6vw); } /* "Mis estudiantes" cabe a 320 px y 200 % */
 .permisos { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); max-width: 40rem; margin-inline: auto; text-align: left; }
 .permiso { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--e3); overflow-wrap: break-word; padding: min(var(--e5), 4vw); border: 1px solid var(--borde-control); border-radius: var(--radio-tarjeta); background: var(--superficie); }
 .permisos [tabindex='-1'], .permisos .boton { scroll-margin-block: var(--e5); }
