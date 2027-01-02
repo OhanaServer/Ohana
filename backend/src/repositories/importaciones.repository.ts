@@ -1,4 +1,5 @@
-import type { PoolClient } from 'pg';
+import { DatabaseError, type PoolClient } from 'pg';
+import { ErrorDominio } from '../entities/errores';
 import type { ImportacionesRepository, LoteImportacion } from '../ports/output';
 import { normalizarTextoComparacion } from '../services/importacion-texto';
 
@@ -77,11 +78,20 @@ export class PgImportaciones implements ImportacionesRepository {
        VALUES ($1, $2, $3, $4) RETURNING id`,
       [datos.familiaId, datos.courseId, datos.alias, datos.edad],
     )).rows[0]!;
-    await this.sql.query(
-      `INSERT INTO imported_students_map (external_key, student_id, import_id)
-       VALUES ($1, $2, $3)`,
-      [datos.claveExterna, estudiante.id, datos.importId],
-    );
+    try {
+      await this.sql.query(
+        `INSERT INTO imported_students_map (external_key, student_id, import_id)
+         VALUES ($1, $2, $3)`,
+        [datos.claveExterna, estudiante.id, datos.importId],
+      );
+    } catch (error) {
+      // Dos confirmaciones concurrentes con distinta Idempotency-Key y la misma claveExterna
+      // colisionan en UNIQUE (institution_id, external_key); devolvemos 409 en vez de 500.
+      if (error instanceof DatabaseError && error.code === '23505') {
+        throw new ErrorDominio('conflicto');
+      }
+      throw error;
+    }
     return estudiante.id;
   }
 }

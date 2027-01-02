@@ -1,6 +1,5 @@
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { DatabaseError } from 'pg';
 import {
   TAMANO_MAXIMO_DOCUMENTO,
   tiposDocumentoPermitidos,
@@ -154,10 +153,6 @@ export class DocumentosService {
     } catch (error) {
       // Un PUT sin respuesta también puede haber creado el objeto.
       await this.compensar(objectKey);
-      if (error instanceof DatabaseError && error.code === '42501') throw new ErrorDominio('permiso');
-      if (error instanceof DatabaseError && error.code === '23505') {
-        throw new ErrorDominio('conflicto');
-      }
       throw error;
     }
   }
