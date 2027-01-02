@@ -19,7 +19,7 @@ export function Espacio({ rol, salir }: { rol: Rol; salir: ReactNode }) {
   const { elegido } = (useLocation().state ?? {}) as Viaje
   const otro = elegido !== undefined && elegido !== rol
   return (
-    <MarcoEntrada institucion accion={<><Link className="enlace" to="/"><Icono nombre="volver" />Volver al inicio</Link>{salir}</>}>
+    <MarcoEntrada institucion crisis accion={<><Link className="enlace" to="/"><Icono nombre="volver" />Volver al inicio</Link>{salir}</>}>
       <h1 tabIndex={-1}>{titulo}</h1>
       <Mensaje texto={otro ? `Tu cuenta es ${cuenta}, por eso abrimos el ${titulo}.` : null} />
       <p className="entrada-texto">{texto} Esta página es provisional.</p>

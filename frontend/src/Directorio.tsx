@@ -78,7 +78,7 @@ export function Directorio({ sesion, salir, onSesionTerminada }: Props) {
   const resultado = total === 0 ? `No hay estudiantes${donde}.` : `${total} ${total === 1 ? 'estudiante' : 'estudiantes'}${donde}`
 
   return (
-    <MarcoEntrada institucion accion={<><Link className="enlace" to="/"><Icono nombre="volver" />Volver al inicio</Link>{salir}</>}>
+    <MarcoEntrada institucion crisis accion={<><Link className="enlace" to="/"><Icono nombre="volver" />Volver al inicio</Link>{salir}</>}>
       <h1 tabIndex={-1}>Espacio de Inclusión</h1>
       <Mensaje texto={elegido && elegido !== 'DECE_INCLUSION' ? 'Tu cuenta es del equipo de Inclusión, por eso abrimos el Espacio de Inclusión.' : null} />
 
