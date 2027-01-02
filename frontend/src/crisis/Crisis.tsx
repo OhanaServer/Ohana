@@ -15,9 +15,10 @@ import { useFocoSeguro } from './useFocoSeguro'
  *    Se puede dictar en vez de tocar (OH-18); si la voz falla, siguen los tres toques.
  * 3. Si falla la red o termina la sesión, se avisa con texto y la ayuda sigue a la vista (OH-26).
  */
-type Props = { cliente: ClienteOhana; docente: boolean; vencida: boolean }
+/** `espacio`: ruta del espacio de quien tiene la sesión abierta, o null sin sesión. */
+type Props = { cliente: ClienteOhana; docente: boolean; espacio: string | null; vencida: boolean }
 
-export function Crisis({ cliente, docente, vencida }: Props) {
+export function Crisis({ cliente, docente, espacio, vencida }: Props) {
   const [recursos, setRecursos] = useState<Recurso[]>(CATALOGO_LOCAL)
   const [sinServidor, setSinServidor] = useState(false)
   const { destino, zona } = useFocoSeguro<HTMLParagraphElement>()
@@ -44,7 +45,7 @@ export function Crisis({ cliente, docente, vencida }: Props) {
   }, [cliente])
 
   return (
-    <MarcoEntrada accion={<Link className="enlace" to={docente ? '/docente' : '/'}><Icono nombre="volver" />{docente ? 'Volver a mi espacio' : 'Volver al inicio'}</Link>}>
+    <MarcoEntrada accion={<Link className="enlace" to={espacio ?? '/'}><Icono nombre="volver" />{espacio ? 'Volver a mi espacio' : 'Volver al inicio'}</Link>}>
       <h1 tabIndex={-1}>Estoy en una crisis</h1>
       <p className="entrada-texto">Primero la calma. El registro puede esperar.</p>
 
@@ -75,7 +76,9 @@ export function Crisis({ cliente, docente, vencida }: Props) {
         </div>
         {docente
           ? <TresToques cliente={cliente} viendoVideo={viendo !== null} onVerRecurso={(r) => setViendo({ tecnica: r.tecnica, video: r.video, guia: r.guia })} />
-          : <p className="entrada-texto">Para guardar un registro, <Link to="/login">inicia sesión como docente</Link>. La ayuda funciona igual sin registrar.</p>}
+          : espacio
+            ? <p className="entrada-texto">El registro lo hace el docente. La ayuda funciona igual sin registrar.</p>
+            : <p className="entrada-texto">Para guardar un registro, <Link to="/login">inicia sesión como docente</Link>. La ayuda funciona igual sin registrar.</p>}
       </div>
 
       {viendo && <Reproductor recurso={viendo} onSalir={() => setViendo(null)} />}
