@@ -1,5 +1,6 @@
 // Modo de prueba (npm run dev:prueba). Datos ficticios que imitan backend/contracts/openapi.v1.json. No entra en la compilación.
 import { responderHistorial } from '../historial/prueba'
+import { responderImportacion } from '../importar/prueba'
 import { guardarDocumento, listarDocumentos, responderVoz, sinHistorial } from '../informes/prueba'
 
 const CLAVE = 'ejemplo-ficticio-123'
@@ -133,6 +134,17 @@ function responderInforme(ruta: string, opciones: RequestInit): Response | Promi
   return documento ? guardarDocumento(estudiante, documento.contenidoBase64) : listarDocumentos(estudiante)
 }
 
+/** OH-46: vista previa e importación. Los estudiantes importados aparecen en el directorio hasta recargar. */
+function responderImportar(ruta: string, opciones: RequestInit): Response {
+  const correo = SESIONES.get(new Headers(opciones.headers).get('Authorization')?.slice('Bearer '.length) ?? '')
+  if (!correo) return error(401)
+  if ((CUENTAS[correo] ?? 'DECE_INCLUSION') !== 'DECE_INCLUSION') return error(403)
+  return responderImportacion(ruta.endsWith('/confirmar'), opciones, CURSOS, (nuevos) => {
+    ESTUDIANTES.push(...nuevos)
+    ESTUDIANTES.sort((a, b) => a.alias.localeCompare(b.alias, 'es'))
+  })
+}
+
 export async function responderPrueba(ruta: string, opciones: RequestInit): Promise<Response> {
   await new Promise((listo) => setTimeout(listo, 300))
   if (!navigator.onLine) throw new TypeError('Sin conexión')
@@ -142,6 +154,7 @@ export async function responderPrueba(ruta: string, opciones: RequestInit): Prom
   const ficha = /^ninos\/([^/?]+)\/(historial|reporte-basico|expedientes|diac|diac\/validar)(?:\?|$)/.exec(ruta)
   if (ficha) return responderFicha(ficha[1], ficha[2], ruta, opciones)
   if (/^(ninos\/[^/?]+\/voz\?modo=libre$|documentos\b)/.test(ruta)) return responderInforme(ruta, opciones)
+  if (ruta.startsWith('importaciones/')) return responderImportar(ruta, opciones)
   if (/^(ninos|consentimientos)\b/.test(ruta)) return responderPermisos(ruta, opciones)
   if (/^(cursos|estudiantes)\b/.test(ruta)) return responderDirectorio(ruta, opciones)
 
