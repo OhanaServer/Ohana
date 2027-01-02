@@ -1,0 +1,168 @@
+# Pipeline básico de Integración Continua (OH-9).
+# Valida tres unidades independientes:
+# 1. api      -> backend/ (NestJS + TypeScript + PostgreSQL 16 temporal)
+# 2. frontend -> frontend/ (se ejecuta cuando exista la carpeta; si no, avisa explícitamente)
+# 3. infra    -> infra/terraform/ (formato y sintaxis sin requerir credenciales de AWS)
+name: CI Ohana
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+# Principio de mínimo privilegio: el workflow solo necesita leer el repositorio.
+permissions:
+  contents: read
+
+# Si llegan dos commits seguidos a la misma rama/PR, cancela la ejecución anterior.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+
+    # PostgreSQL 16 efímero exclusivo para correr pruebas e2e en GitHub Actions.
+    # Se destruye al finalizar el job; no usa datos reales ni credenciales externas.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ohana_ci
+          POSTGRES_PASSWORD: ohana_ci_ephemeral_password
+          POSTGRES_DB: ohana_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ohana_ci -d ohana_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Configurar Node.js 22 (alineado con backend/package.json)
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependencias bloqueadas
+        run: npm ci --ignore-scripts
+
+      - name: Ejecutar lint
+        run: npm run lint
+
+      - name: Obtener la referencia OpenAPI anterior, si ya estaba publicada
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            git cat-file -e "$BASE^{commit}"
+            if git cat-file -e "$BASE:backend/contracts/openapi.v1.json" 2>/dev/null; then
+              git show "$BASE:backend/contracts/openapi.v1.json" > "$RUNNER_TEMP/base-v1.json"
+              echo "OPENAPI_BASE=$RUNNER_TEMP/base-v1.json" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Separar el propietario de las migraciones y el usuario de la API
+        env:
+          TEST_DATABASE_URL: postgresql://ohana_ci:ohana_ci_ephemeral_password@127.0.0.1:5432/ohana_test
+        run: |
+          set -euo pipefail
+          clave="$(openssl rand -hex 24)"
+          echo "::add-mask::$clave"
+          psql -X -v ON_ERROR_STOP=1 "$TEST_DATABASE_URL" <<SQL
+          CREATE ROLE ohana_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '$clave';
+          SQL
+          echo "TEST_DATABASE_URL=$TEST_DATABASE_URL" >> "$GITHUB_ENV"
+          echo "TEST_APP_DATABASE_URL=postgresql://ohana_app:$clave@127.0.0.1:5432/ohana_test" >> "$GITHUB_ENV"
+
+      - name: Compilar TypeScript y validar el contrato OpenAPI v1
+        run: npm run test:contract
+
+      # test:contract ya compiló las cuatro suites. Ejecutar las restantes una sola vez.
+      - name: Ejecutar pruebas unitarias, ABC e instituciones con RLS
+        run: node --test dist/test/unit.test.js dist/test/abc.e2e.test.js dist/test/instituciones.e2e.test.js
+
+  frontend:
+    name: Web (frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Detectar si existe frontend/package.json
+        id: check
+        run: |
+          if [ -f "frontend/package.json" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Frontend pendiente::La carpeta frontend/ aún no existe en esta rama; se omiten lint, build y pruebas web hasta que se integre."
+          fi
+
+      - name: Configurar Node.js 22
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependencias bloqueadas (frontend)
+        if: steps.check.outputs.exists == 'true'
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+
+      - name: Ejecutar lint, build y pruebas (frontend)
+        if: steps.check.outputs.exists == 'true'
+        working-directory: frontend
+        run: |
+          npm run lint --if-present
+          npm run build --if-present
+          npm test --if-present
+
+  infra:
+    name: Infraestructura (Terraform)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Verificar formato HCL
+        run: terraform fmt -check -recursive
+
+      - name: Inicializar sin backend ni credenciales AWS
+        run: terraform init -backend=false
+
+      - name: Validar sintaxis y referencias
+        run: terraform validate

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily timer for Ohana encrypted backups (03:00 ECT / 08:00 UTC)
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 UTC
+Persistent=true
+RandomizedDelaySec=15m
+Unit=ohana-backup.service
+
+[Install]
+WantedBy=timers.target
