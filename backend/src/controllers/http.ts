@@ -7,6 +7,7 @@ import type { IncomingMessage } from 'node:http';
 import type { ZodType } from 'zod';
 import type { Adulto, ContextoAutenticado } from '../entities/domain';
 import { IdentidadService } from '../services/identidad.service';
+import type { AuditoriaPort, EntradaAuditoria } from '../ports/output';
 
 export const Publico = () => SetMetadata('publico', true);
 export function esPostVoz(req: IncomingMessage) {
@@ -38,4 +39,16 @@ export function validar<T>(schema: ZodType<T>, valor: unknown): T {
   const parsed = schema.safeParse(valor);
   if (!parsed.success) throw new BadRequestException();
   return parsed.data;
+}
+
+export async function registrarAuditoriaSeguro(
+  auditoria: AuditoriaPort,
+  entrada: EntradaAuditoria,
+): Promise<string | undefined> {
+  try {
+    return await auditoria.registrar(entrada);
+  } catch {
+    console.warn({ evento: 'AUDITORIA_ERROR', accion: entrada.accion, resultado: entrada.resultado });
+    return undefined;
+  }
 }

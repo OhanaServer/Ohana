@@ -1,15 +1,19 @@
-import { Body, Controller, Get, Headers, HttpException, Param, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpException, Inject, Param, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { ServerResponse } from 'node:http';
 import { cierre, pagina, seleccion, sinParametros, tresToques, uuid, valoracion } from '../dtos/requests';
 import type { Adulto } from '../entities/domain';
+import { AUDITORIA, type AuditoriaPort } from '../ports/output';
 import { CrisisService } from '../services/crisis.service';
 import { aviso } from '../services/perfiles.service';
 import { catalogoHttp, episodioHttp, recursoHttp } from './crisis.mapper';
-import { Publico, Sesion, validar } from './http';
+import { Publico, registrarAuditoriaSeguro, Sesion, validar } from './http';
 
 @Controller()
 export class CrisisController {
-  constructor(private readonly crisis: CrisisService) {}
+  constructor(
+    private readonly crisis: CrisisService,
+    @Inject(AUDITORIA) private readonly auditoria: AuditoriaPort,
+  ) {}
 
   @Publico() @Get('catalogo')
   ayuda() { return catalogoHttp(this.crisis.ayuda()); }
@@ -57,6 +61,7 @@ export class CrisisController {
     const limite = Number(datos.limite ?? 25);
     const desde = Number(datos.desde ?? 0);
     const episodios = await this.crisis.historial(adulto, validar(uuid, id), { limite, desde });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_HISTORIAL', resultado: 'PERMITIDO', actor: adulto });
     return { episodios: episodios.map(episodioHttp), limite, desde, aviso };
   }
 

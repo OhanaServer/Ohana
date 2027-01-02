@@ -1,8 +1,9 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Inject } from '@nestjs/common';
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Inject, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AccionAuditoria, ContextoAutenticado } from '../entities/domain';
 import { ErrorDominio, type Motivo } from '../entities/errores';
-import { ES_ERROR_BD, MOTOR_ANALISIS, type MotorConfigurado } from '../ports/output';
+import { AUDITORIA, ES_ERROR_BD, MOTOR_ANALISIS, type AuditoriaPort, type MotorConfigurado } from '../ports/output';
 import { esPostVoz } from './http';
 
 // Lista cerrada compartida con OpenAPI. Nunca interpolar mensajes de excepciones.
@@ -48,18 +49,65 @@ function tipoInterno(error: unknown) {
   return error instanceof Error ? 'Error' : 'Unknown';
 }
 
+function accionDeUrl(method: string | undefined, url: string | undefined): AccionAuditoria {
+  const ruta = (url ?? '').split('?')[0] ?? '';
+  if (/^\/api\/v1\/ninos\/[^/]+\/historial\/?$/i.test(ruta)) return 'ACCESO_HISTORIAL';
+  if (/^\/api\/v1\/ninos\/[^/]+\/supresion-arco\/?$/i.test(ruta)) return 'SUPRESION_ARCO';
+  if (/^\/api\/v1\/ninos\/[^/]+\/consentimiento-analisis/i.test(ruta)) return 'DECISION_ANALISIS';
+  if (/^\/api\/v1\/ninos\/[^/]+\/analisis\/?$/i.test(ruta)) return 'ACCESO_ANALISIS';
+  if (/^\/api\/v1\/ninos\/[^/]+\/diac/i.test(ruta)) return 'ACCESO_DIAC';
+  if (/^\/api\/v1\/documentos(?:\/|$)/i.test(ruta)) return 'ACCESO_DOCUMENTOS';
+  if (method === 'POST' && /^\/api\/v1\/consentimientos\/?$/i.test(ruta)) return 'DECISION_CONSENTIMIENTO';
+  if (/^\/api\/v1\/ninos\/[^/]+\/?$/i.test(ruta)) return 'ACCESO_PERFIL';
+  return 'ACCESO_HTTP';
+}
+
+export class LimitadorAuditoriaError {
+  private inicioVentana = 0;
+  private conteoVentana = 0;
+  private enVuelo = 0;
+
+  constructor(
+    private readonly ventanaMs = 1000,
+    private readonly maxPorVentana = 60,
+    private readonly maxEnVuelo = 4,
+  ) {}
+
+  admitir(ahora = Date.now()): boolean {
+    if (this.enVuelo >= this.maxEnVuelo) return false;
+    if (ahora - this.inicioVentana >= this.ventanaMs) {
+      this.inicioVentana = ahora;
+      this.conteoVentana = 0;
+    }
+    if (this.conteoVentana >= this.maxPorVentana) return false;
+    this.enVuelo++;
+    this.conteoVentana++;
+    return true;
+  }
+
+  liberar(): void {
+    this.enVuelo = Math.max(0, this.enVuelo - 1);
+  }
+}
+
 @Catch()
 export class ErroresHttp implements ExceptionFilter {
+  private readonly limitador: LimitadorAuditoriaError;
+
   constructor(
     @Inject(MOTOR_ANALISIS) private readonly motor: MotorConfigurado,
     @Inject(ES_ERROR_BD) private readonly esErrorBD: (error: unknown) => boolean,
-  ) {}
+    @Inject(AUDITORIA) private readonly auditoria: AuditoriaPort,
+    @Optional() limitador?: LimitadorAuditoriaError,
+  ) {
+    this.limitador = limitador ?? new LimitadorAuditoriaError();
+  }
 
-  catch(error: unknown, host: ArgumentsHost) {
+  async catch(error: unknown, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<ServerResponse>();
     const status = estado(error);
     const [code, message] = errores[status];
-    const req = host.switchToHttp().getRequest<IncomingMessage>();
+    const req = host.switchToHttp().getRequest<IncomingMessage & { auth?: ContextoAutenticado }>();
     // También cubre el rechazo del guard y los errores del lector JSON previo al controlador.
     if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/analisis\/?(?:\?|$)/i.test(req.url ?? '')) {
       console.info({ evento: this.motor.finalidad, resultado: code });
@@ -68,6 +116,26 @@ export class ErroresHttp implements ExceptionFilter {
       console.info({ evento: 'DIAC', resultado: code });
     }
     const traceId = randomUUID();
+    if (status === 401 || status === 403) {
+      if (!this.limitador.admitir()) {
+        console.warn({ evento: 'AUDITORIA_RECHAZO_OMITIDA', motivo: 'LIMITE_TASA' });
+      } else {
+        const actor = status === 403 && req.auth ? { id: req.auth.userId, rol: req.auth.role } : undefined;
+        const accion = accionDeUrl(req.method, req.url);
+        try {
+          await this.auditoria.registrar({
+            accion,
+            resultado: status === 401 ? 'RECHAZADO_401' : 'RECHAZADO_403',
+            referenciaAuditoria: traceId,
+            actor,
+          });
+        } catch {
+          console.warn({ evento: 'AUDITORIA_ERROR', accion });
+        } finally {
+          this.limitador.liberar();
+        }
+      }
+    }
     if (status === 500) console.error({ code, traceId, exceptionName: this.esErrorBD(error) ? 'DatabaseError' : tipoInterno(error) });
     if (esPostVoz(req)) {
       // Connection: close hace que Node finalice el socket al enviar la respuesta.

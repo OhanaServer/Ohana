@@ -102,3 +102,28 @@ export const resultadoImportacion = {
   aceptados: 1,
   yaRegistrados: 0,
 };
+export const registroAuditoria = {
+  id: '00000000-0000-4000-8000-000000000011',
+  fecha: '2026-01-10T11:30:00.000Z',
+  accion: 'ACCESO_HISTORIAL',
+  resultado: 'PERMITIDO',
+  referenciaAuditoria: traceId,
+  actorId: adulto.id,
+  rol: 'FAMILIA',
+};
+export const resultadoSupresionArco = {
+  suprimido: true,
+  referenciaAuditoria: traceId,
+  eliminados: {
+    diacValidaciones: 1,
+    expedientesClinicos: 1,
+    pautasAula: 1,
+    observacionesAula: 1,
+    episodiosAbc: 3,
+    documentos: 1,
+    importacionesMapa: 0,
+    consentimientos: 4,
+    perfiles: 1,
+    objetosMinio: 1,
+  },
+};

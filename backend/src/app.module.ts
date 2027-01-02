@@ -5,6 +5,7 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { configurarJwt, JwtStrategy } from './auth/jwt.strategy';
 import { AnalisisController } from './controllers/analisis.controller';
+import { ArcoController } from './controllers/arco.controller';
 import { CrisisController } from './controllers/crisis.controller';
 import { DirectorioController } from './controllers/directorio.controller';
 import { DocumentosController } from './controllers/documentos.controller';
@@ -16,8 +17,11 @@ import { PerfilesController } from './controllers/perfiles.controller';
 import { OpenApiController } from './controllers/openapi.controller';
 import { VozController } from './controllers/voz.controller';
 import {
-  DOCUMENTOS_STORAGE, IDENTIDAD, MOTOR_ANALISIS, TOKENS, TRANSACCIONES, VIDEOS, VOZ_LOCAL, ES_ERROR_BD, MOTOR_LOCAL, LEER_FILAS, type MotorConfigurado,
+  AUDITORIA, DOCUMENTOS_STORAGE, ES_ERROR_BD, IDENTIDAD, LEER_FILAS, MOTOR_ANALISIS, MOTOR_LOCAL,
+  TOKENS, TRANSACCIONES, VIDEOS, VOZ_LOCAL, type MotorConfigurado,
 } from './ports/output';
+import { PgAuditoria } from './repositories/auditoria.repository';
+import { ArcoService } from './services/arco.service';
 import { VozLocal } from './repositories/voz.local';
 import { VozService } from './services/voz.service';
 import { GeminiApiAdapter, proveedorIA } from './repositories/gemini-api.adapter';
@@ -37,13 +41,14 @@ import { PerfilesService } from './services/perfiles.service';
 @Module({
   imports: [JwtModule.registerAsync({ useFactory: configurarJwt })],
   controllers: [
-    AnalisisController, CrisisController, DirectorioController, DocumentosController,
+    AnalisisController, ArcoController, CrisisController, DirectorioController, DocumentosController,
     IdentidadController, ImportacionesController, PerfilesController, OpenApiController, VozController,
   ],
   providers: [
-    Database, CrisisService, DirectorioService, DocumentosService, IdentidadService,
+    Database, ArcoService, CrisisService, DirectorioService, DocumentosService, IdentidadService,
     ImportacionesService, PerfilesService, AnalisisService,
     MotorPedagogicoLocal, VozService,
+    { provide: AUDITORIA, useClass: PgAuditoria },
     { provide: VOZ_LOCAL, useClass: VozLocal },
     {
       provide: MOTOR_ANALISIS,

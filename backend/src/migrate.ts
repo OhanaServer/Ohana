@@ -15,6 +15,7 @@ const migraciones = [
   { archivo: '009_documentos_privados.sql', revision: 4 },
   { archivo: '010_importaciones_escolares.sql', revision: 2 },
   { archivo: '011_documentos_historial.sql', revision: 1 },
+  { archivo: '012_audit_logs_arco.sql', revision: 1 },
 ];
 
 async function otorgarAcceso(client: PoolClient, rol: string) {
@@ -31,17 +32,18 @@ async function otorgarAcceso(client: PoolClient, rol: string) {
     GRANT EXECUTE ON FUNCTION app_psychologist_consent(uuid, uuid, text) TO ${app.nombre};
     GRANT EXECUTE ON FUNCTION app_permiso_aula(uuid, boolean) TO ${app.nombre};
     GRANT EXECUTE ON FUNCTION app_valid_family_ids(uuid[]) TO ${app.nombre};
+    GRANT EXECUTE ON FUNCTION app_titular_arco(uuid) TO ${app.nombre};
     GRANT SELECT ON institutions, courses, teacher_assignments, directory_teachers TO ${app.nombre};
-    GRANT SELECT, INSERT ON users, consentimientos_lopdp TO ${app.nombre};
-    GRANT SELECT, INSERT, DELETE ON sesiones TO ${app.nombre};
-    GRANT SELECT, INSERT, UPDATE (alias, edad) ON students TO ${app.nombre};
-    GRANT SELECT, INSERT, UPDATE (efectividad, valorada_en, cerrado_en) ON registros_crisis_abc TO ${app.nombre};
+    GRANT SELECT, INSERT ON users, audit_logs, student_imports TO ${app.nombre};
+    GRANT SELECT, INSERT, DELETE ON consentimientos_lopdp, sesiones, private_documents, imported_students_map TO ${app.nombre};
+    GRANT SELECT, INSERT, UPDATE (alias, edad), DELETE ON students TO ${app.nombre};
+    GRANT SELECT, INSERT, UPDATE (efectividad, valorada_en, cerrado_en), DELETE ON registros_crisis_abc TO ${app.nombre};
     GRANT SELECT, INSERT, UPDATE, DELETE ON clinical_records, classroom_guidelines TO ${app.nombre};
-    GRANT SELECT, INSERT (nino_id, texto) ON observaciones_aula TO ${app.nombre};
-    GRANT SELECT, INSERT (nino_id, expediente_id, version, grado, objetivo, estrategia, evaluacion, apoyo)
+    GRANT SELECT, INSERT (nino_id, texto), DELETE ON observaciones_aula TO ${app.nombre};
+    GRANT SELECT, INSERT (nino_id, expediente_id, version, grado, objetivo, estrategia, evaluacion, apoyo), DELETE
       ON diac_validaciones TO ${app.nombre};
-    GRANT SELECT, INSERT ON private_documents, student_imports, imported_students_map TO ${app.nombre};
     GRANT SELECT, INSERT (institution_id), DELETE ON pending_document_uploads TO ${app.nombre};
+    GRANT SELECT, INSERT (object_key) ON arco_pending_cleanups TO ${app.nombre};
   `);
 }
 

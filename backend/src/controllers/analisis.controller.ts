@@ -1,16 +1,21 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
 import {
   analisis, chat, diac, observacion, pagina, permisoAnalisis, sinParametros, uuid, validacionDiac,
 } from '../dtos/requests';
 import type { Adulto } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
+import { AUDITORIA, type AuditoriaPort } from '../ports/output';
 import { AnalisisService } from '../services/analisis.service';
 import { avisoAnalisis, avisoAnalisisExterno, PerfilesService } from '../services/perfiles.service';
-import { Sesion, validar } from './http';
+import { registrarAuditoriaSeguro, Sesion, validar } from './http';
 
 @Controller('ninos/:id')
 export class AnalisisController {
-  constructor(private readonly perfiles: PerfilesService, private readonly servicio: AnalisisService) {}
+  constructor(
+    private readonly perfiles: PerfilesService,
+    private readonly servicio: AnalisisService,
+    @Inject(AUDITORIA) private readonly auditoria: AuditoriaPort,
+  ) {}
 
   @Post('observaciones')
   registrarObservacion(@Sesion() adulto: Adulto, @Param('id') id: string, @Body() body: unknown, @Query() query: unknown) {
@@ -34,10 +39,12 @@ export class AnalisisController {
   }
 
   @Post('diac/validar')
-  validarDiac(@Sesion() adulto: Adulto, @Param('id') id: string, @Body() body: unknown, @Query() query: unknown) {
+  async validarDiac(@Sesion() adulto: Adulto, @Param('id') id: string, @Body() body: unknown, @Query() query: unknown) {
     if (adulto.rol !== 'DECE_INCLUSION') throw new ErrorDominio('permiso');
     validar(sinParametros, query);
-    return this.perfiles.validarDiac(adulto, validar(uuid, id), validar(validacionDiac, body));
+    const resultado = await this.perfiles.validarDiac(adulto, validar(uuid, id), validar(validacionDiac, body));
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_DIAC', resultado: 'PERMITIDO', actor: adulto });
+    return resultado;
   }
 
   @Post('chat') @HttpCode(200)
@@ -52,6 +59,7 @@ export class AnalisisController {
     const { expedienteId, grado } = validar(diac, body);
     const borrador = await this.servicio.diac(adulto, validar(uuid, id), expedienteId, grado);
     console.info({ evento: 'DIAC', resultado: borrador.estado, respaldoLocal: borrador.respaldoLocal });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_DIAC', resultado: 'PERMITIDO', actor: adulto });
     return { ...borrador, expedienteId };
   }
 
@@ -66,6 +74,7 @@ export class AnalisisController {
     const constancia = await this.perfiles.decidirAnalisis(
       adulto, validar(uuid, id), validar(permisoAnalisis, body), 'ANALISIS_LOCAL',
     );
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'DECISION_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
     return { aviso: avisoAnalisis, constancia };
   }
 
@@ -80,6 +89,7 @@ export class AnalisisController {
     const constancia = await this.perfiles.decidirAnalisis(
       adulto, validar(uuid, id), validar(permisoAnalisis, body), 'ANALISIS_EXTERNO_IA',
     );
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'DECISION_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
     return { aviso: avisoAnalisisExterno, constancia };
   }
 
@@ -89,6 +99,7 @@ export class AnalisisController {
     const { ambito } = validar(analisis, body);
     const borrador = await this.servicio.generar(adulto, validar(uuid, id), ambito);
     console.info({ evento: this.servicio.finalidad, resultado: borrador.estado });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
     return borrador;
   }
 }

@@ -11,6 +11,7 @@ import ExcelJS from 'exceljs';
 import { z } from 'zod';
 import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
+import { CLAVE_SEMILLA_DEMO, sembrarDemo, SEMILLAS_DEMO } from '../src/seed';
 import { IdentidadService } from '../src/services/identidad.service';
 import { ErrorDominio } from '../src/entities/errores';
 import { conContexto, Database } from '../src/repositories/database';
@@ -49,6 +50,7 @@ let dece: Cuenta;
 let admin: Pool;
 let perfilId: string;
 const objetosMinio = new Map<string, { body: Buffer; contentType: string }>();
+const fallarDeleteKeys = new Set<string>();
 const bucketsMinio = new Set<string>();
 const firmasMinio: string[] = [];
 const cuenta = z.object({ id: z.uuidv4(), token: z.string() });
@@ -195,6 +197,10 @@ before(async () => {
       return res.end(obj.body);
     }
     if (req.method === 'DELETE') {
+      if (fallarDeleteKeys.has(rutaObj)) {
+        res.statusCode = 500;
+        return res.end();
+      }
       objetosMinio.delete(rutaObj);
       res.statusCode = 204;
       return res.end();
@@ -329,6 +335,11 @@ void test('OH-11 G1 | OpenAPI 3.1 versionado, rutas Nest, ejemplos y respuestas 
   const { campos } = z.object({ campos: camposDiac }).parse(await api.enviar('POST', diac, 200,
     { ...inclusion, body: ficha }));
   await api.enviar('POST', validarDiac, 201, { ...inclusion, body: { ...ficha, campos, aprobado: true } });
+  await api.enviar('GET', '/auditoria', 200, { token: dece.token, query: { limite: '10', desde: '0' } });
+  const temporalArco = await crearPerfil();
+  await api.enviar('POST', '/ninos/{id}/supresion-arco', 200, {
+    token: representante.token, path: { id: temporalArco }, body: { confirmacion: 'SUPRIMIR' },
+  });
   api.verificarCobertura();
 });
 
@@ -1968,6 +1979,320 @@ void test('OH-40 G4 | motor local indisponible sin segundo intento, tres toques 
   assert.deepEqual(await api.enviar('GET', '/catalogo', 200), antes);
   assert.equal(microfono.mock.callCount(), 0);
   assert.equal(motor.mock.callCount(), 1);
+});
+
+void test('OH-45 CA-01 | semillas idempotentes de 2 instituciones y flujo ABC determinista sin Gemini', async t => {
+  const dbSemilla = await postgres();
+  t.after(() => dbSemilla.stop());
+  await migrar(dbSemilla.url, dbSemilla.rol);
+  await sembrarDemo(dbSemilla.url);
+  await sembrarDemo(dbSemilla.url);
+
+  const check = new Pool({ connectionString: dbSemilla.url });
+  t.after(() => check.end());
+  const [instA, instB] = SEMILLAS_DEMO;
+  for (const [tabla, total] of [
+    ['institutions', 2], ['courses', 4], ['users', 10], ['teacher_assignments', 2],
+    ['students', 4], ['clinical_records', 4], ['classroom_guidelines', 4], ['consentimientos_lopdp', 16],
+  ] as const) {
+    const { rows } = await check.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${tabla}`);
+    assert.equal(rows[0]?.n, total, `Conteo idempotente inesperado en ${tabla}`);
+  }
+
+  // Arrancar en modo local (Gemini desconectado / deshabilitado) sobre la base sembrada.
+  const prevDb = process.env.DATABASE_URL;
+  const prevInst = process.env.OHANA_INSTITUTION_ID;
+  const prevProv = process.env.IA_PROVIDER;
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.DATABASE_URL = dbSemilla.appUrl;
+  process.env.OHANA_INSTITUTION_ID = instA.id;
+  process.env.IA_PROVIDER = 'local';
+  delete process.env.GEMINI_API_KEY;
+  const appLocal = await iniciar(0);
+  t.after(async () => {
+    await appLocal.close();
+    if (prevDb === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = prevDb;
+    if (prevInst === undefined) delete process.env.OHANA_INSTITUTION_ID; else process.env.OHANA_INSTITUTION_ID = prevInst;
+    if (prevProv === undefined) delete process.env.IA_PROVIDER; else process.env.IA_PROVIDER = prevProv;
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = prevKey;
+  });
+  const clienteA = new ClienteContrato(await appLocal.getUrl(), api.spec);
+  const sesionRepA = cuenta.parse(await clienteA.enviar('POST', '/auth/institucional', 200, {
+    body: { correo: instA.representante.correo, clave: CLAVE_SEMILLA_DEMO },
+  }));
+  const sesionDeceA = cuenta.parse(await clienteA.enviar('POST', '/auth/institucional', 200, {
+    body: { correo: instA.dece.correo, clave: CLAVE_SEMILLA_DEMO },
+  }));
+
+  // Repetir crisis con las mismas entradas devuelve exactamente la misma alternativa local y persiste ABC.
+  const estId = instA.estudiantes[0].id;
+  const salida = z.object({ episodioId: z.uuid(), tecnica: z.string(), video: z.string(), guia: z.string() });
+  const r1 = salida.parse(await clienteA.enviar('POST', '/crisis', 201, { token: sesionRepA.token, body: abc(estId) }));
+  const r2 = salida.parse(await clienteA.enviar('POST', '/crisis', 201, { token: sesionRepA.token, body: abc(estId) }));
+  assert.equal(r1.tecnica, r2.tecnica);
+  assert.equal(r1.video, r2.video);
+  assert.equal(r1.guia, r2.guia);
+  assert.notEqual(r1.episodioId, r2.episodioId);
+  const hist = z.object({ episodios: z.array(z.object({ id: z.uuid() })) }).parse(
+    await clienteA.enviar('GET', historial, 200, { path: { id: estId }, token: sesionDeceA.token }),
+  );
+  assert.ok(hist.episodios.some(e => e.id === r1.episodioId));
+  assert.ok(hist.episodios.some(e => e.id === r2.episodioId));
+  // Asegurar que la segunda institución sembrada también existe y está aislada.
+  const docsInstB = await check.query<{ n: number }>(
+    'SELECT count(*)::int AS n FROM students WHERE institution_id=$1', [instB.id],
+  );
+  assert.equal(docsInstB.rows[0]?.n, 2);
+});
+
+void test('OH-45 CA-02 | audit_logs registra accesos autorizados y rechazados (401/403) sin contenido sensible', async () => {
+  const id = await crearPerfil();
+  const notaPrivada = 'Nota clínica confidencial OH-45 CA-02';
+  await admin.query(
+    `INSERT INTO clinical_records (institution_id, student_id, notes)
+     SELECT institution_id, id, $2 FROM students WHERE id=$1`,
+    [id, notaPrivada],
+  );
+  // Acceso autorizado.
+  await api.enviar('GET', historial, 200, { path: { id }, token: representante.token });
+  // Accesos rechazados (401 y 403).
+  const err401 = error.parse(await api.enviar('GET', historial, 401, { path: { id } }));
+  const err403 = error.parse(await api.enviar('GET', historial, 403, { path: { id }, token: otra.token }));
+
+  // Solo DECE_INCLUSION puede consultar /auditoria.
+  await api.enviar('GET', '/auditoria', 403, { token: representante.token });
+  await api.enviar('GET', '/auditoria', 403, { token: docente.token });
+
+  const auditoriaSchema = z.object({
+    registros: z.array(z.strictObject({
+      id: z.uuid(),
+      fecha: z.iso.datetime(),
+      accion: z.string(),
+      resultado: z.string(),
+      referenciaAuditoria: z.uuid(),
+      actorId: z.uuid().nullable(),
+      rol: z.string().nullable(),
+    })),
+    limite: z.int(),
+    desde: z.int(),
+  });
+  const filtro401 = auditoriaSchema.parse(await api.enviar('GET', '/auditoria', 200, {
+    token: dece.token, query: { referencia: err401.traceId },
+  }));
+  assert.equal(filtro401.registros.length, 1);
+  assert.equal(filtro401.registros[0]?.accion, 'ACCESO_HISTORIAL');
+  assert.equal(filtro401.registros[0]?.resultado, 'RECHAZADO_401');
+  assert.equal(filtro401.registros[0]?.referenciaAuditoria, err401.traceId);
+  assert.equal(filtro401.registros[0]?.actorId, null);
+
+  const filtro403 = auditoriaSchema.parse(await api.enviar('GET', '/auditoria', 200, {
+    token: dece.token, query: { referencia: err403.traceId },
+  }));
+  assert.equal(filtro403.registros.length, 1);
+  assert.equal(filtro403.registros[0]?.accion, 'ACCESO_HISTORIAL');
+  assert.equal(filtro403.registros[0]?.resultado, 'RECHAZADO_403');
+  assert.equal(filtro403.registros[0]?.referenciaAuditoria, err403.traceId);
+  assert.equal(filtro403.registros[0]?.actorId, otra.id);
+
+  const todos = auditoriaSchema.parse(await api.enviar('GET', '/auditoria', 200, {
+    token: dece.token, query: { limite: '50', desde: '0' },
+  }));
+  assert.ok(todos.registros.some(r => r.accion === 'ACCESO_HISTORIAL' && r.resultado === 'PERMITIDO'));
+  // Cero PII, audio, documentos ni notas clínicas en audit_logs.
+  const serializado = JSON.stringify(todos.registros);
+  for (const secreto of [notaPrivada, 'Sol', 'LLANTO', 'PAUSA', 'RUIDO', 'audio', 'objectKey']) {
+    assert.ok(!serializado.includes(secreto), `audit_logs filtró: ${secreto}`);
+  }
+});
+
+void test('OH-45 CA-03 | supresión ARCO elimina perfil y referencias (PG + MinIO) manteniendo intactos perfiles de control', async t => {
+  // Segunda institución para verificar aislamiento del perfil de control interinstitucional.
+  const instB = randomUUID();
+  const cursoB = randomUUID();
+  await admin.query("INSERT INTO institutions (id,name) VALUES ($1,'Institución Control ARCO B')", [instB]);
+  await admin.query(`INSERT INTO courses (institution_id,id,name,age_segment,intake)
+    VALUES ($1,$2,'Inicial Control B','INFANTIL',true)`, [instB, cursoB]);
+  const previaInst = process.env.OHANA_INSTITUTION_ID;
+  process.env.OHANA_INSTITUTION_ID = instB;
+  const appB = await iniciar(0);
+  if (previaInst === undefined) delete process.env.OHANA_INSTITUTION_ID; else process.env.OHANA_INSTITUTION_ID = previaInst;
+  t.after(() => appB.close());
+  const apiB = new ClienteContrato(await appB.getUrl(), api.spec);
+  const repB = await aprovisionar('REPRESENTANTE', apiB);
+  const perfilControlB = z.object({ perfil: z.object({ id: z.uuidv4() }) }).parse(
+    await apiB.enviar('POST', '/ninos', 201, { token: repB.token, body: { alias: 'Control B', edad: 6, consentimiento: aceptacion } }),
+  ).perfil.id;
+  await apiB.enviar('POST', '/crisis', 201, { token: repB.token, body: abc(perfilControlB) });
+
+  // Perfil objetivo y perfil de control en la institución A.
+  const objetivo = await crearPerfil();
+  const controlA = await crearPerfil();
+  await decidir(objetivo, docente, 'INTERVENCION', 'ACEPTAR');
+  await decidir(objetivo, dece, 'HISTORIAL', 'ACEPTAR');
+  await consentir(objetivo);
+  await decidir(controlA, dece, 'HISTORIAL', 'ACEPTAR');
+  const expObj = await expediente(objetivo);
+  await expediente(controlA);
+  await admin.query(`INSERT INTO classroom_guidelines (institution_id, student_id, subject, guidance, authorized)
+    SELECT institution_id, id, 'Arte', 'Pauta objetivo', true FROM students WHERE id=$1`, [objetivo]);
+  await admin.query(`INSERT INTO classroom_guidelines (institution_id, student_id, subject, guidance, authorized)
+    SELECT institution_id, id, 'Arte', 'Pauta control A', true FROM students WHERE id=$1`, [controlA]);
+  await api.enviar('POST', '/crisis', 201, { token: representante.token, body: abc(objetivo) });
+  await api.enviar('POST', '/crisis', 201, { token: representante.token, body: abc(controlA) });
+  await api.enviar('POST', observaciones, 201, {
+    path: { id: objetivo }, token: docente.token, body: { texto: 'Observación objetivo ARCO' },
+  });
+  await api.enviar('POST', observaciones, 201, {
+    path: { id: controlA }, token: dece.token, body: { texto: 'Observación control A' },
+  });
+  await api.enviar('POST', validarDiac, 201, {
+    path: { id: objetivo }, token: dece.token,
+    body: {
+      expedienteId: expObj, grado: 2, aprobado: true,
+      campos: { objetivo: 'Obj', estrategia: 'Est', evaluacion: 'Eva', apoyo: 'Apo' },
+    },
+  });
+  const pdf = Buffer.from('%PDF-1.4\n%arco-test\n%%EOF\n', 'ascii');
+  const docObj = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
+    await api.enviar('POST', '/documentos', 201, {
+      token: dece.token,
+      body: { studentId: objetivo, contentType: 'application/pdf', contenidoBase64: pdf.toString('base64') },
+    }),
+  ).documento.id;
+  const docControlA = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
+    await api.enviar('POST', '/documentos', 201, {
+      token: dece.token,
+      body: { studentId: controlA, contentType: 'application/pdf', contenidoBase64: pdf.toString('base64') },
+    }),
+  ).documento.id;
+  const keyObj = (await admin.query<{ object_key: string }>(
+    'SELECT object_key FROM private_documents WHERE id=$1', [docObj],
+  )).rows[0]!.object_key;
+  const keyControlA = (await admin.query<{ object_key: string }>(
+    'SELECT object_key FROM private_documents WHERE id=$1', [docControlA],
+  )).rows[0]!.object_key;
+
+  // Actores no autorizados no pueden suprimir el perfil objetivo.
+  const bodyArco = { confirmacion: 'SUPRIMIR' };
+  const rutaArco = '/ninos/{id}/supresion-arco';
+  await api.enviar('POST', rutaArco, 401, { path: { id: objetivo }, body: bodyArco });
+  for (const noTitular of [docente, dece, otra]) {
+    await api.enviar('POST', rutaArco, 403, { token: noTitular.token, path: { id: objetivo }, body: bodyArco });
+  }
+  await apiB.enviar('POST', rutaArco, 403, { token: repB.token, path: { id: objetivo }, body: bodyArco });
+  // Retirar REGISTRO_ABC antes de la supresión no impide que el titular ejerza su derecho ARCO.
+  await api.enviar('POST', '/consentimientos', 201, {
+    token: representante.token,
+    body: { perfilId: objetivo, destinatarioId: representante.id, finalidad: 'REGISTRO_ABC', decision: 'RETIRAR', version },
+  });
+
+  // Ejecutar supresión ARCO autorizada.
+  const resArco = z.object({
+    suprimido: z.literal(true),
+    referenciaAuditoria: z.uuid(),
+    eliminados: z.object({
+      diacValidaciones: z.literal(1),
+      expedientesClinicos: z.literal(1),
+      pautasAula: z.literal(1),
+      observacionesAula: z.literal(1),
+      episodiosAbc: z.literal(1),
+      documentos: z.literal(1),
+      consentimientos: z.int().positive(),
+      perfiles: z.literal(1),
+      objetosMinio: z.literal(1),
+    }),
+  }).parse(await api.enviar('POST', rutaArco, 200, {
+    token: representante.token, path: { id: objetivo }, body: bodyArco,
+  }));
+
+  // Verificar eliminación total en PostgreSQL y MinIO para el perfil objetivo.
+  for (const [tabla, col] of [
+    ['students', 'id'], ['clinical_records', 'student_id'], ['classroom_guidelines', 'student_id'],
+    ['observaciones_aula', 'nino_id'], ['diac_validaciones', 'nino_id'],
+    ['registros_crisis_abc', 'perfil_id'], ['private_documents', 'student_id'],
+    ['consentimientos_lopdp', 'perfil_id'],
+  ] as const) {
+    assert.equal((await admin.query(`SELECT 1 FROM ${tabla} WHERE ${col}=$1`, [objetivo])).rowCount, 0, tabla);
+  }
+  assert.equal(objetosMinio.has(`ohana-private-docs/${keyObj}`), false);
+
+  // Verificar auditoría de supresión sin contenido sensible.
+  const aud = z.object({ registros: z.array(z.object({ accion: z.string(), resultado: z.string() })) }).parse(
+    await api.enviar('GET', '/auditoria', 200, {
+      token: dece.token, query: { referencia: resArco.referenciaAuditoria },
+    }),
+  );
+  assert.deepEqual(aud.registros, [{ accion: 'SUPRESION_ARCO', resultado: 'COMPLETADO' }]);
+
+  // Verificar que el perfil de control en A y el perfil de control en B permanecen 100 % intactos.
+  assert.equal((await admin.query('SELECT 1 FROM students WHERE id=$1', [controlA])).rowCount, 1);
+  assert.equal((await admin.query('SELECT 1 FROM clinical_records WHERE student_id=$1', [controlA])).rowCount, 1);
+  assert.equal((await admin.query('SELECT 1 FROM observaciones_aula WHERE nino_id=$1', [controlA])).rowCount, 1);
+  assert.equal((await admin.query('SELECT 1 FROM registros_crisis_abc WHERE perfil_id=$1', [controlA])).rowCount, 1);
+  assert.equal((await admin.query('SELECT 1 FROM private_documents WHERE id=$1', [docControlA])).rowCount, 1);
+  assert.equal(objetosMinio.has(`ohana-private-docs/${keyControlA}`), true);
+  await api.enviar('GET', historial, 200, { path: { id: controlA }, token: representante.token });
+  assert.equal((await admin.query('SELECT 1 FROM students WHERE id=$1', [perfilControlB])).rowCount, 1);
+  assert.equal((await admin.query('SELECT 1 FROM registros_crisis_abc WHERE perfil_id=$1', [perfilControlB])).rowCount, 1);
+  await apiB.enviar('GET', historial, 200, { path: { id: perfilControlB }, token: repB.token });
+
+  // Si MinIO falla en DELETE durante la supresión ARCO, no se pierde el objectKey:
+  // se encola en pending_document_uploads, se registra advertencia con objectKey y se audita PARCIAL.
+  const objetivoFalloMinio = await crearPerfil();
+  await decidir(objetivoFalloMinio, dece, 'HISTORIAL', 'ACEPTAR');
+  const docFallo = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
+    await api.enviar('POST', '/documentos', 201, {
+      token: dece.token,
+      body: { studentId: objetivoFalloMinio, contentType: 'application/pdf', contenidoBase64: pdf.toString('base64') },
+    }),
+  ).documento.id;
+  const keyFallo = (await admin.query<{ object_key: string }>(
+    'SELECT object_key FROM private_documents WHERE id=$1', [docFallo],
+  )).rows[0]!.object_key;
+  const rutaMinioFallo = `ohana-private-docs/${keyFallo}`;
+  fallarDeleteKeys.add(rutaMinioFallo);
+  const warnArco = t.mock.method(console, 'warn', () => undefined);
+  try {
+    const resParcial = z.object({
+      suprimido: z.literal(true),
+      referenciaAuditoria: z.uuid(),
+      eliminados: z.object({ documentos: z.literal(1), objetosMinio: z.literal(0), perfiles: z.literal(1) }),
+    }).parse(await api.enviar('POST', rutaArco, 200, {
+      token: representante.token, path: { id: objetivoFalloMinio }, body: bodyArco,
+    }));
+    const audParcial = z.object({ registros: z.array(z.object({ accion: z.string(), resultado: z.string() })) }).parse(
+      await api.enviar('GET', '/auditoria', 200, {
+        token: dece.token, query: { referencia: resParcial.referenciaAuditoria },
+      }),
+    );
+    assert.deepEqual(audParcial.registros, [{ accion: 'SUPRESION_ARCO', resultado: 'PARCIAL' }]);
+    assert.equal(
+      (await admin.query('SELECT 1 FROM pending_document_uploads WHERE object_key=$1', [keyFallo])).rowCount,
+      1,
+    );
+    assert.ok(warnArco.mock.calls.some(c => {
+      const arg = c.arguments[0] as Record<string, unknown> | undefined;
+      return arg?.evento === 'ARCO_MINIO_LIMPIEZA_PENDIENTE' && arg?.objectKey === keyFallo;
+    }));
+    assert.equal(objetosMinio.has(rutaMinioFallo), true);
+  } finally {
+    fallarDeleteKeys.delete(rutaMinioFallo);
+    warnArco.mock.restore();
+  }
+  // Al restablecer MinIO y vencer la reserva, una nueva carga autorizada limpia el objeto huérfano.
+  await admin.query(
+    "UPDATE pending_document_uploads SET created_at=now()-interval '16 minutes' WHERE object_key=$1",
+    [keyFallo],
+  );
+  await api.enviar('POST', '/documentos', 201, {
+    token: dece.token,
+    body: { studentId: controlA, contentType: 'application/pdf', contenidoBase64: pdf.toString('base64') },
+  });
+  assert.equal(objetosMinio.has(rutaMinioFallo), false);
+  assert.equal(
+    (await admin.query('SELECT 1 FROM pending_document_uploads WHERE object_key=$1', [keyFallo])).rowCount,
+    0,
+  );
 });
 
 void test('OH-31 CA-03 | revisión LOPDP 2 instituciones × 3 roles: permisos, retiro, supresión/auditoría y errores uniformes', async t => {

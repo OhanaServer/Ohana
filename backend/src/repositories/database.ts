@@ -9,6 +9,7 @@ import { PgCrisis } from './crisis.repository';
 import { PgDirectorio } from './directorio.repository';
 import { PgDocumentos } from './documentos.repository';
 import { PgImportaciones } from './importaciones.repository';
+import { PgArco } from './arco.repository';
 
 export function conexion(connectionString = process.env.DATABASE_URL) {
   if (!connectionString) throw new Error('Configura DATABASE_URL');
@@ -40,7 +41,8 @@ export async function conContexto<T>(pool: Pool, contexto: Contexto, fn: (c: Poo
               set_config('app.current_role', $3, true),
               set_config('app.session_hash', $4, true),
               set_config('app.login_email', $5, true),
-              set_config('app.lookup_user_id', '', true)
+              set_config('app.lookup_user_id', '', true),
+              set_config('app.arco_student_id', '', true)
        FROM pg_roles r, pg_class t WHERE r.rolname=current_user AND t.oid='users'::regclass`,
       [institucion, actor?.id ?? '', actor?.rol ?? '', huella ?? '', correo ?? ''],
     );
@@ -84,6 +86,7 @@ export class PgTransacciones implements Transacciones {
         directorio: new PgDirectorio(client),
         documentos: new PgDocumentos(client),
         importaciones: new PgImportaciones(client),
+        arco: new PgArco(client),
       }));
   }
 }

@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
 import {
-  analisis, chat, cierre, consultaVoz, diac, nuevoPerfil, observacion, seleccion, tresToques, validacionDiac, valoracion,
+  analisis, chat, cierre, consultaAuditoria, consultaVoz, diac, nuevoPerfil, observacion, seleccion,
+  supresionArco, tresToques, validacionDiac, valoracion,
 } from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { CrisisService, priorizar } from '../src/services/crisis.service';
@@ -29,7 +30,14 @@ import ExcelJS from 'exceljs';
 import { ErrorDominio } from '../src/entities/errores';
 import { configurarMinio, firmarSolicitudS3, MinioS3Adapter, validarClaveOpaca } from '../src/repositories/minio-s3.adapter';
 import { decodificarBase64Estricto, DocumentosService, validarContenidoDocumento } from '../src/services/documentos.service';
-import type { CrisisRepository, DocumentosRepository, MotorConfigurado, PerfilesRepository, Repositorios, Transacciones } from '../src/ports/output';
+import type {
+  ArcoRepository, AuditoriaPort, CrisisRepository, DocumentosRepository, MotorConfigurado,
+  PerfilesRepository, Repositorios, Transacciones,
+} from '../src/ports/output';
+import { ArcoService } from '../src/services/arco.service';
+import { ErroresHttp, LimitadorAuditoriaError } from '../src/controllers/errores';
+import { registrarAuditoriaSeguro } from '../src/controllers/http';
+import { sembrarDemo, validarEntornoSemilla } from '../src/seed';
 import { leerFilasImportacion, type MapeadorColumnas } from '../src/repositories/importacion-parser';
 import { evaluarImportacion } from '../src/services/importaciones.service';
 import { validarZipXlsx } from '../src/services/zip-validator';
@@ -927,6 +935,207 @@ void test('OH-40 G4 | las tres selecciones bastan sin audio, IA o valoración', 
   }
 });
 
+void test('OH-45 | DTOs ARCO/auditoría, ArcoService, cola MinIO, limitador, guardia seed y auditoría segura', async () => {
+  // DTOs estrictos.
+  assert.deepEqual(supresionArco.parse({ confirmacion: 'SUPRIMIR' }), { confirmacion: 'SUPRIMIR' });
+  for (const invalido of [{}, { confirmacion: 'BORRAR' }, { confirmacion: 'SUPRIMIR', extra: 1 }]) {
+    assert.equal(supresionArco.safeParse(invalido).success, false);
+  }
+  const ref = randomUUID();
+  assert.deepEqual(consultaAuditoria.parse({ limite: '10', desde: '0', referencia: ref }), {
+    limite: '10', desde: '0', referencia: ref,
+  });
+  assert.equal(consultaAuditoria.safeParse({ referencia: 'no-uuid' }).success, false);
+
+  // ArcoService exige titular, limpia MinIO vía puerto, encola si falla y audita COMPLETADO o PARCIAL sin PII.
+  const titular: Adulto = { id: randomUUID(), rol: 'REPRESENTANTE' };
+  const otroTitular: Adulto = { id: randomUUID(), rol: 'FAMILIA' };
+  const dece: Adulto = { id: randomUUID(), rol: 'DECE_INCLUSION' };
+  const eliminacionesStorage: string[] = [];
+  const encolados: string[] = [];
+  const eventosAuditoria: { accion: string; resultado: string; referenciaAuditoria?: string; actor?: Adulto }[] = [];
+  let fallarStorage = false;
+  let fallarEncolado = false;
+  let fallarAuditoria = false;
+  const fakeArco: ArcoRepository = {
+    suprimirPerfil: () => Promise.resolve({
+      objectKeys: ['inst/a/1'],
+      eliminados: {
+        diacValidaciones: 1, expedientesClinicos: 1, pautasAula: 1, observacionesAula: 1,
+        episodiosAbc: 3, documentos: 1, importacionesMapa: 0, consentimientos: 4, perfiles: 1,
+      },
+    }),
+    encolarLimpiezaMinio: (clave: string) => {
+      if (fallarEncolado) return Promise.reject(new Error('queue down'));
+      encolados.push(clave);
+      return Promise.resolve();
+    },
+  };
+  const fakeDb: Transacciones = {
+    ejecutar: op => op({
+      perfiles: { bloquear: (id: string) => Promise.resolve({ id, familiaId: titular.id, alias: 'Sol', edad: 5 }) },
+      arco: fakeArco,
+    } as unknown as Repositorios),
+  };
+  const fakeStorage = {
+    guardar: () => Promise.resolve(),
+    leer: () => Promise.resolve(undefined),
+    eliminar: (clave: string) => {
+      if (fallarStorage) return Promise.reject(new Error('minio down'));
+      eliminacionesStorage.push(clave);
+      return Promise.resolve();
+    },
+  };
+  const fakeAuditoria: AuditoriaPort = {
+    registrar: entrada => {
+      if (fallarAuditoria) return Promise.reject(new Error('audit down'));
+      eventosAuditoria.push(entrada);
+      return Promise.resolve(ref);
+    },
+    listar: () => Promise.resolve([]),
+  };
+  const svc = new ArcoService(fakeDb, fakeStorage, fakeAuditoria);
+  await assert.rejects(svc.suprimir(dece, perfil.id), { motivo: 'permiso' });
+  await assert.rejects(svc.suprimir(otroTitular, perfil.id), { motivo: 'permiso' });
+  assert.throws(() => svc.listarAuditoria(titular, { limite: 10, desde: 0 }), { motivo: 'permiso' });
+
+  const ok = await svc.suprimir(titular, perfil.id);
+  assert.equal(ok.suprimido, true);
+  assert.equal(ok.referenciaAuditoria, eventosAuditoria[0]?.referenciaAuditoria);
+  assert.equal(ok.eliminados.objetosMinio, 1);
+  assert.deepEqual(eliminacionesStorage, ['inst/a/1']);
+  assert.equal(eventosAuditoria[0]?.resultado, 'COMPLETADO');
+
+  // Si falla storage.eliminar(), encola el objectKey opaco y emite advertencia con objectKey.
+  fallarStorage = true;
+  const warnings: unknown[] = [];
+  const warnOrig = console.warn;
+  console.warn = (msg: unknown) => { warnings.push(msg); };
+  try {
+    const parcial = await svc.suprimir(titular, perfil.id);
+    assert.equal(parcial.eliminados.objetosMinio, 0);
+    assert.equal(eventosAuditoria[1]?.resultado, 'PARCIAL');
+    assert.deepEqual(encolados, ['inst/a/1']);
+    assert.deepEqual(warnings.at(-1), { evento: 'ARCO_MINIO_LIMPIEZA_PENDIENTE', objectKey: 'inst/a/1' });
+
+    // Si también falla el encolado y la auditoría posterior, completa con PARCIAL y conserva objectKey en log.
+    fallarEncolado = true;
+    fallarAuditoria = true;
+    const respaldo = await svc.suprimir(titular, perfil.id);
+    assert.equal(respaldo.suprimido, true);
+    assert.equal(respaldo.eliminados.objetosMinio, 0);
+    assert.ok(warnings.some(w =>
+      typeof w === 'object' && w !== null && 'evento' in w && w.evento === 'ARCO_MINIO_LIMPIEZA_PENDIENTE'
+      && 'objectKey' in w && w.objectKey === 'inst/a/1'));
+    assert.ok(warnings.some(w =>
+      typeof w === 'object' && w !== null && 'evento' in w && w.evento === 'AUDITORIA_ERROR'
+      && 'accion' in w && w.accion === 'SUPRESION_ARCO'));
+
+    // registrarAuditoriaSeguro aísla fallos de auditoría sin lanzar excepción ni filtrar PII.
+    const resSeguro = await registrarAuditoriaSeguro(fakeAuditoria, {
+      accion: 'ACCESO_HISTORIAL', resultado: 'PERMITIDO', actor: dece,
+    });
+    assert.equal(resSeguro, undefined);
+    assert.deepEqual(warnings.at(-1), {
+      evento: 'AUDITORIA_ERROR', accion: 'ACCESO_HISTORIAL', resultado: 'PERMITIDO',
+    });
+  } finally {
+    console.warn = warnOrig;
+  }
+
+  // Guardia de producción en seed.ts.
+  assert.throws(() => validarEntornoSemilla({ NODE_ENV: 'production' }), /OHANA_ALLOW_DEMO_SEED/);
+  assert.throws(() => validarEntornoSemilla({ NODE_ENV: 'production', OHANA_ALLOW_DEMO_SEED: 'false' }), /OHANA_ALLOW_DEMO_SEED/);
+  assert.doesNotThrow(() => validarEntornoSemilla({ NODE_ENV: 'production', OHANA_ALLOW_DEMO_SEED: 'true' }));
+  assert.doesNotThrow(() => validarEntornoSemilla({ NODE_ENV: 'test' }));
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevAllowSeed = process.env.OHANA_ALLOW_DEMO_SEED;
+  process.env.NODE_ENV = 'production';
+  delete process.env.OHANA_ALLOW_DEMO_SEED;
+  try {
+    await assert.rejects(() => sembrarDemo('postgres://invalid'), /OHANA_ALLOW_DEMO_SEED/);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevNodeEnv;
+    if (prevAllowSeed === undefined) delete process.env.OHANA_ALLOW_DEMO_SEED; else process.env.OHANA_ALLOW_DEMO_SEED = prevAllowSeed;
+  }
+
+  // LimitadorAuditoriaError + ErroresHttp ante ráfagas 401/403 y fallo de escritura.
+  const limitador = new LimitadorAuditoriaError(1000, 2, 1);
+  assert.equal(limitador.admitir(100), true);
+  assert.equal(limitador.admitir(101), false); // enVuelo >= maxEnVuelo
+  limitador.liberar();
+  assert.equal(limitador.admitir(200), true);
+  limitador.liberar();
+  assert.equal(limitador.admitir(300), false); // conteoVentana >= maxPorVentana
+  assert.equal(limitador.admitir(1100), true); // nueva ventana
+  limitador.liberar();
+
+  let intentosRegistro = 0;
+  const audError = {
+    registrar: () => {
+      intentosRegistro++;
+      return Promise.reject(new Error('pool saturated'));
+    },
+    listar: () => Promise.resolve([]),
+  };
+  const motorFake: MotorConfigurado = {
+    finalidad: 'ANALISIS_LOCAL', timeoutMs: 1000, analizar: () => Promise.resolve({}),
+  };
+  const limitadorHttp = new LimitadorAuditoriaError(1000, 1, 1);
+  const filtro = new ErroresHttp(motorFake, () => false, audError, limitadorHttp);
+  const ejecutarFiltro = async () => {
+    let statusCode = 0;
+    let body = '';
+    const res = {
+      headersSent: false,
+      setHeader: () => undefined,
+      end: (chunk?: string) => { body = chunk ?? ''; },
+      set statusCode(val: number) { statusCode = val; },
+      get statusCode() { return statusCode; },
+    };
+    const req = { method: 'GET', url: '/api/v1/ninos/' + perfil.id + '/historial' };
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => res,
+        getRequest: () => req,
+      }),
+    };
+    await filtro.catch(new ErrorDominio('sesion'), host as never);
+    return { statusCode, body };
+  };
+  const warnHttp: unknown[] = [];
+  console.warn = (msg: unknown) => { warnHttp.push(msg); };
+  try {
+    const r1 = await ejecutarFiltro();
+    const r2 = await ejecutarFiltro();
+    assert.equal(r1.statusCode, 401);
+    assert.equal(r2.statusCode, 401);
+    assert.equal(intentosRegistro, 1);
+    assert.equal((JSON.parse(r1.body) as { code: string }).code, 'NO_AUTENTICADO');
+    assert.equal((JSON.parse(r2.body) as { code: string }).code, 'NO_AUTENTICADO');
+    assert.ok(warnHttp.some(w => typeof w === 'object' && w !== null && 'evento' in w && w.evento === 'AUDITORIA_ERROR'));
+    assert.ok(warnHttp.some(w => typeof w === 'object' && w !== null && 'evento' in w && w.evento === 'AUDITORIA_RECHAZO_OMITIDA'));
+  } finally {
+    console.warn = warnOrig;
+  }
+
+  // Arquitectura: cero imports de infraestructura en los nuevos servicio y controlador.
+  const raiz = path.resolve(__dirname, '../..');
+  for (const rel of ['src/services/arco.service.ts', 'src/controllers/arco.controller.ts']) {
+    const src = fs.readFileSync(path.join(raiz, rel), 'utf8');
+    assert.doesNotMatch(src, /from\s+['"]\.{1,2}\/repositories\//);
+    assert.doesNotMatch(src, /from\s+['"](?:pg|exceljs|koffi|mespeak)['"]/);
+    assert.doesNotMatch(src, /\bfetch\s*\(/);
+  }
+  // Pureza SQL de la migración 012.
+  const sql012 = fs.readFileSync(path.join(raiz, 'migrations/012_audit_logs_arco.sql'), 'utf8')
+    .replace(/--.*$/gm, '');
+  assert.doesNotMatch(sql012, /\bCREATE\s+TRIGGER\b/i);
+  assert.doesNotMatch(sql012, /\bCREATE\s+(?:OR\s+REPLACE\s+)?PROCEDURE\b/i);
+  assert.doesNotMatch(sql012, /\bLANGUAGE\s+plpgsql\b/i);
+  assert.doesNotMatch(sql012, /\bSECURITY\s+DEFINER\b/i);
+});
+
 void test('OH-31 CA-02 | dominio ABC y respaldo local operan con adaptador de prueba simulando Gemini caído', async () => {
   let llamadasExternas = 0;
   let modoExterno: 'caido503' | 'timeout' = 'caido503';
@@ -1008,7 +1217,7 @@ void test('OH-31 CA-02 | dominio ABC y respaldo local operan con adaptador de pr
     { total: 3, si: 1, parcial: 1, no: 0, sinValoracion: 1 });
 });
 
-void test('OH-31 CA-04 | fronteras de contexto, cero infraestructura en servicios/controladores y cero reglas de negocio en SQL (001-011)', () => {
+void test('OH-31 CA-04 | fronteras de contexto, cero infraestructura en servicios/controladores y cero reglas de negocio en SQL (001-012)', () => {
   const raizBackend = path.resolve(__dirname, '../..');
   const leerArchivosTs = (subcarpeta: string) => {
     const dir = path.join(raizBackend, 'src', subcarpeta);
@@ -1034,6 +1243,12 @@ void test('OH-31 CA-04 | fronteras de contexto, cero infraestructura en servicio
     'directorio.repository.ts': ['courses', 'directory_teachers', 'students', 'teacher_assignments'],
     'documentos.repository.ts': ['private_documents', 'pending_document_uploads'],
     'importaciones.repository.ts': ['courses', 'imported_students_map', 'student_imports', 'students'],
+    'auditoria.repository.ts': ['audit_logs'],
+    'arco.repository.ts': [
+      'diac_validaciones', 'clinical_records', 'classroom_guidelines', 'observaciones_aula',
+      'registros_crisis_abc', 'private_documents', 'imported_students_map', 'consentimientos_lopdp',
+      'students', 'arco_pending_cleanups',
+    ],
     'perfiles.repository.ts': [
       'students', 'courses', 'users', 'consentimientos_lopdp',
       'classroom_guidelines', 'observaciones_aula', 'clinical_records', 'diac_validaciones',
@@ -1056,14 +1271,14 @@ void test('OH-31 CA-04 | fronteras de contexto, cero infraestructura en servicio
     assert.deepEqual(noPermitidas, [], `${archivo} referencia tablas fuera de su contexto: ${noPermitidas.join(', ')}`);
   }
 
-  // Migraciones 001..011: solo DDL, RLS, índices y los 9 helpers LANGUAGE sql STABLE (sin triggers ni procedimientos).
+  // Migraciones 001..012: solo DDL, RLS, índices y los 11 helpers LANGUAGE sql STABLE (sin triggers ni procedimientos).
   const dirMigraciones = path.join(raizBackend, 'migrations');
   const archivosSql = fs.readdirSync(dirMigraciones).filter(f => f.endsWith('.sql')).sort();
   assert.deepEqual(archivosSql, [
     '001_core.sql', '002_institutions.sql', '003_rls.sql', '004_directorio.sql',
     '005_cierre.sql', '006_analisis_local.sql', '007_analisis_externo.sql',
     '008_aula_diac.sql', '009_documentos_privados.sql', '010_importaciones_escolares.sql',
-    '011_documentos_historial.sql',
+    '011_documentos_historial.sql', '012_audit_logs_arco.sql',
   ]);
   const migrateTs = fs.readFileSync(path.join(raizBackend, 'src', 'migrate.ts'), 'utf8');
   for (const archivo of archivosSql) {
@@ -1072,6 +1287,7 @@ void test('OH-31 CA-04 | fronteras de contexto, cero infraestructura en servicio
   const helpersPermitidos = new Set([
     'app_institution_id', 'app_user_id', 'app_role', 'app_session_hash', 'app_login_email',
     'app_is_member', 'app_psychologist_consent', 'app_permiso_aula', 'app_valid_family_ids',
+    'app_arco_student_id', 'app_titular_arco',
   ]);
   const funcionesEncontradas: string[] = [];
   for (const archivo of archivosSql) {

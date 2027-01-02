@@ -127,3 +127,38 @@ export interface DiacValidado {
 export interface ReporteBasico { total: number; si: number; parcial: number; no: number; sinValoracion: number }
 export type Seleccion = ABC & Pick<Episodio, 'perfilId'>;
 export type Paginacion = { limite: number; desde: number };
+
+export const accionesAuditoria = [
+  'ACCESO_HISTORIAL', 'ACCESO_PERFIL', 'ACCESO_DOCUMENTOS', 'ACCESO_ANALISIS',
+  'ACCESO_DIAC', 'DECISION_CONSENTIMIENTO', 'DECISION_ANALISIS', 'SUPRESION_ARCO', 'ACCESO_HTTP',
+] as const;
+export const resultadosAuditoria = [
+  'PERMITIDO', 'RECHAZADO_401', 'RECHAZADO_403', 'COMPLETADO', 'PARCIAL', 'ERROR',
+] as const;
+export type AccionAuditoria = typeof accionesAuditoria[number];
+export type ResultadoAuditoria = typeof resultadosAuditoria[number];
+export interface RegistroAuditoria {
+  id: string;
+  fecha: Date;
+  accion: AccionAuditoria;
+  resultado: ResultadoAuditoria;
+  referenciaAuditoria: string;
+  actorId: string | null;
+  rol: Rol | null;
+}
+export interface ConteoEliminacionArco {
+  diacValidaciones: number;
+  expedientesClinicos: number;
+  pautasAula: number;
+  observacionesAula: number;
+  episodiosAbc: number;
+  documentos: number;
+  importacionesMapa: number;
+  consentimientos: number;
+  perfiles: number;
+}
+export interface ResultadoSupresionArco {
+  suprimido: true;
+  referenciaAuditoria: string;
+  eliminados: ConteoEliminacionArco & { objetosMinio: number };
+}
