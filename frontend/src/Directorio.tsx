@@ -84,6 +84,7 @@ export function Directorio({ sesion, salir, onSesionTerminada }: Props) {
 
       <div className="directorio">
         <h2 ref={titulo} tabIndex={-1}>Estudiantes de Inicial a 7.º EGB</h2>
+        <Link className="enlace" to="/inclusion/importar">Importar estudiantes<Icono nombre="flecha" /></Link>
         <div className="campo">
           <label htmlFor="grado">Grado</label>
           <select id="grado" value={grado} onChange={(e) => filtrar(e.target.value)}>

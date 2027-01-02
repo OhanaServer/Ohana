@@ -12,6 +12,7 @@ import { Login } from './Login'
 import { Crisis } from './crisis/Crisis'
 import { FichaPautas, MisEstudiantes } from './docente/MisEstudiantes'
 import { HistorialEstudiante } from './historial/HistorialEstudiante'
+import { ImportarEstudiantes } from './importar/ImportarEstudiantes'
 import { SubirInforme } from './informes/SubirInforme'
 import { Historial, Recursos } from './Paginas'
 import { Portada } from './Portada'
@@ -35,6 +36,7 @@ const TITULOS: Record<string, string> = {
   '/docente': 'Espacio docente · Ohana',
   '/docente/estudiantes': 'Mis estudiantes · Ohana',
   '/inclusion': 'Espacio de Inclusión · Ohana',
+  '/inclusion/importar': 'Importar estudiantes · Ohana',
   '/consentimiento': 'Permisos sobre los datos · Ohana',
   '/familia': 'Espacio familiar · Ohana',
 }
@@ -143,10 +145,11 @@ export function App() {
       : <FichaPautas sesion={sesion} cliente={activa.cliente} salir={botonSalir} onSesionTerminada={terminarSesion} />
   }
 
-  function inclusion(pagina: 'directorio' | 'historial' | 'informe') {
+  function inclusion(pagina: 'directorio' | 'importar' | 'historial' | 'informe') {
     // Sin sesión o con otro rol, no se abre ni pide datos.
     if (!activa || sesion?.rol !== 'DECE_INCLUSION') return espacio('DECE_INCLUSION')
     if (pagina === 'directorio') return <Directorio sesion={sesion} salir={botonSalir} onSesionTerminada={terminarSesion} />
+    if (pagina === 'importar') return <ImportarEstudiantes cliente={activa.cliente} salir={botonSalir} />
     return pagina === 'historial'
       ? <HistorialEstudiante sesion={sesion} cliente={activa.cliente} salir={botonSalir} onSesionTerminada={terminarSesion} />
       : <SubirInforme sesion={sesion} cliente={activa.cliente} salir={botonSalir} onSesionTerminada={terminarSesion} />
@@ -206,6 +209,7 @@ export function App() {
         <Route path="/docente/estudiantes" element={docente('lista')} />
         <Route path="/docente/estudiantes/:id" element={docente('ficha')} />
         <Route path={RUTAS.DECE_INCLUSION} element={inclusion('directorio')} />
+        <Route path="/inclusion/importar" element={inclusion('importar')} />
         <Route path="/inclusion/estudiantes/:id/historial" element={inclusion('historial')} />
         <Route path="/inclusion/estudiantes/:id/informe" element={inclusion('informe')} />
         <Route path={RUTAS.REPRESENTANTE} element={espacio('REPRESENTANTE')} />
