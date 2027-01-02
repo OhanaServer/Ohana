@@ -40,6 +40,9 @@ export type SeleccionAbc = Extract<Dictado, { abc: unknown }>['abc']
 export type Observaciones = Json<'listarObservacionesAula', 200>
 export type Observacion = Json<'registrarObservacionAula', 201>
 export type Documento = Json<'subirDocumento', 201>['documento']
+export type ArchivoImportacion = Cuerpo<'previsualizarImportacion'>
+export type VistaImportacion = Json<'previsualizarImportacion', 200>
+export type ResultadoImportacion = Json<'confirmarImportacion', 201>
 
 /** Estados que puede mostrar la vista. Nunca incluyen el mensaje del servidor ni datos del niño. */
 export type TipoError =
@@ -102,8 +105,19 @@ export const nuevaClave = () => crypto.randomUUID()
 
 /** Igual que el resto del frontend (sesion.ts, consentimiento.ts). */
 export const LIMITE_MS = 15_000
-/** Solo para subir documentos: 5 MiB ocupan casi 7 MB en base64 y con datos móviles tardan cerca de un minuto. */
+/** Solo para subir archivos: 5 MiB ocupan casi 7 MB en base64 y con datos móviles tardan cerca de un minuto. */
 export const LIMITE_SUBIDA_MS = 120_000
+
+const esCantidad = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0
+
+/** Una fila puede traer varios errores: las inválidas se comparan con las filas distintas, no con los errores. */
+function esVistaImportacion(v: VistaImportacion | null): v is VistaImportacion {
+    return [v?.totalFilas, v?.validas, v?.invalidas, v?.duplicadasEnArchivo, v?.yaRegistradas].every(esCantidad)
+        && Array.isArray(v!.errores)
+        && v!.errores.every((e) => esCantidad(e?.fila) && typeof e.campo === 'string' && typeof e.codigo === 'string' && typeof e.mensaje === 'string')
+        && v!.validas + v!.invalidas === v!.totalFilas
+        && new Set(v!.errores.map((e) => e.fila)).size === v!.invalidas
+}
 
 export type OpcionesCliente = {
     base?: string
@@ -369,6 +383,35 @@ export function crearCliente({ base = '/api/v1', obtenerToken, finSesion, onSesi
             })
             if (r?.documento?.studentId !== perfilId) throw new ErrorApi('servidor')
             return r.documento
+        },
+
+        /** DECE_INCLUSION: revisa un archivo de estudiantes. No guarda nada. */
+        previsualizarImportacion: async (archivo: ArchivoImportacion, senal?: AbortSignal): Promise<VistaImportacion> => {
+            const r = await pedir<VistaImportacion | null>({
+                metodo: 'POST',
+                ruta: '/importaciones/estudiantes/vista-previa',
+                cuerpo: archivo,
+                senal,
+                limiteMs: LIMITE_SUBIDA_MS,
+            })
+            if (!esVistaImportacion(r)) throw new ErrorApi('servidor')
+            return r
+        },
+
+        /**
+         * Importa todo el archivo o nada. Se envía una sola vez, sin reintento automático: la vista conserva
+         * la clave y los bytes, y con ellos la persona puede repetir sin duplicar. Navegar no la cancela.
+         */
+        confirmarImportacion: async (archivo: ArchivoImportacion, clave: string): Promise<ResultadoImportacion> => {
+            const r = await pedir<ResultadoImportacion | null>({
+                metodo: 'POST',
+                ruta: '/importaciones/estudiantes/confirmar',
+                cuerpo: archivo,
+                cabeceras: { 'Idempotency-Key': clave },
+                limiteMs: LIMITE_SUBIDA_MS,
+            })
+            if (typeof r?.reintento !== 'boolean' || !esCantidad(r.aceptados) || !esCantidad(r.yaRegistrados)) throw new ErrorApi('servidor')
+            return r
         },
     }
 }
