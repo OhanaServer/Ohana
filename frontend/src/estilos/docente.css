@@ -1,4 +1,6 @@
 /* Mis estudiantes y pautas de aula (OH-17). Todos los colores salen de tokens.css. */
+.aviso-docente { max-width: 40rem; margin: var(--e5) auto 0; text-align: left; }
+.aviso-docente .boton { max-width: 100%; }
 .curso { max-width: 40rem; margin: var(--e6) auto 0; text-align: left; }
 .curso h2 { margin-bottom: var(--e3); font-size: 1.25rem; color: var(--texto-suave); }
 .estudiantes { display: grid; gap: var(--e3); margin: 0; padding: 0; list-style: none; }
