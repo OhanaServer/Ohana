@@ -620,3 +620,135 @@ test('el audio se convierte a PCM de 16 bits little-endian y nunca pasa de 8 seg
   assert.equal(aPcm16([new Float32Array(8000)], 8000).byteLength, 32000)
   assert.equal(aPcm16([], 48000).byteLength, 0)
 })
+
+// OH-23: reintentar, mensajes, ayuda en crisis y textos vacíos
+const LISTA = 'GET /api/v1/docentes/me/estudiantes'
+const PAUTAS = 'GET ' + API + 'pautas'
+const PANTALLAS = [
+  { nombre: 'Mis estudiantes', ruta: '/docente/estudiantes', peticion: LISTA, bien: () => Response.json({ estudiantes: [LUNA] }), vacio: () => Response.json({ estudiantes: [] }), aviso: /Todavía no tienes estudiantes asignados\. Pídelo al equipo de Inclusión/, titulo: 'Mis estudiantes', negado: /No tienes permiso para ver esto/ },
+  { nombre: 'la ficha', ruta: '/docente/estudiantes/p5', peticion: PAUTAS, bien: () => Response.json({ pautas: [{ materia: null, pauta: 'Avisar antes' }] }), vacio: () => Response.json({ pautas: [] }), aviso: /Todavía no hay pautas aprobadas/, titulo: 'Pautas de Nico', negado: /No tienes acceso a la ficha/ },
+]
+const alerta = () => document.querySelector('main .login-error')
+const enlace = (texto: string) => Array.from(document.querySelectorAll('a')).find(a => a.textContent === texto)
+
+/** Abre la sesión y va a la ruta. Las respuestas a medida solo valen desde que se llega a ella. */
+async function abrirEn(t: TestContext, ruta: string, aMedida: AMedida = {}, rol = 'DOCENTE') {
+  const propias: AMedida = {
+    'POST /api/v1/auth/institucional': () => Response.json({ id: DOCENTE, rol, token: 'ficticio', vence: new Date(Date.now() + 60000).toISOString() }),
+    'GET /api/v1/cursos': () => Response.json([]),
+    'GET /api/v1/estudiantes': () => Response.json([]),
+  }
+  const abierta = await abrir(t, propias)
+  await act(async () => abierta.router.navigate('/'))
+  abierta.llamadas.length = 0
+  Object.assign(propias, aMedida)
+  await act(async () => abierta.router.navigate(ruta))
+  return abierta
+}
+
+for (const p of PANTALLAS) {
+  for (const [caso, falla, texto] of [
+    ['sin conexión', sinRed, /No hay conexión con Ohana\. Revisa tu internet y pulsa Reintentar\./],
+    ['con 500', fallo(500), /Algo salió mal/],
+  ] as const) {
+    test(`OH-23: ${p.nombre} ${caso}: Reintentar conserva el foco y al terminar bien pasa al título`, async t => {
+      const tercera = Promise.withResolvers<Response>()
+      const segunda = Promise.withResolvers<Response>()
+      const { cuantas } = await abrirEn(t, p.ruta, { [p.peticion]: n => n === 1 ? falla() : n === 2 ? segunda.promise : tercera.promise })
+      assert.match(alerta()!.textContent!, texto)
+      assert.doesNotMatch(pagina(), /Lo intentaremos de nuevo/)
+      assert.ok(alerta()!.querySelector('svg.icono'))
+      const b = boton('Reintentar')!
+      b.focus()
+      await act(async () => { b.click(); b.click() })
+      await act(async () => b.click())
+      assert.equal(cuantas(p.peticion), 2)
+      assert.equal(document.activeElement, b)
+      assert.equal(b.getAttribute('aria-disabled'), 'true')
+      assert.equal(b.textContent, 'Cargando…')
+      assert.equal(alerta()!.querySelector('[role=alert]')!.textContent, '')
+      // Vuelve a fallar: el mismo botón sigue con el foco y el error se anuncia otra vez.
+      await act(async () => segunda.resolve(fallo(500)()))
+      assert.equal(document.activeElement, b)
+      assert.equal(b.textContent, 'Reintentar')
+      assert.match(alerta()!.querySelector('[role=alert]')!.textContent!, /Algo salió mal/)
+      await act(async () => b.click())
+      await act(async () => tercera.resolve(p.bien()))
+      assert.equal(alerta(), null)
+      assert.equal(document.activeElement?.tagName, 'H1')
+      assert.equal(document.activeElement?.textContent, p.titulo)
+    })
+  }
+
+  test(`OH-23: ${p.nombre}: si se pierde el permiso al reintentar, el foco pasa al título y no hay datos`, async t => {
+    await abrirEn(t, p.ruta, { [p.peticion]: n => n === 1 ? sinRed() : fallo(403)() })
+    boton('Reintentar')!.focus()
+    await pulsar('Reintentar')
+    assert.match(alerta()!.textContent!, p.negado)
+    assert.equal(boton('Reintentar'), undefined)
+    assert.equal(document.activeElement?.tagName, 'H1')
+    assert.doesNotMatch(pagina(), /Nico|Luna|Avisar antes/)
+  })
+
+  test(`OH-23: ${p.nombre} sin datos lo dice en la región que se anuncia`, async t => {
+    await abrirEn(t, p.ruta, { [p.peticion]: p.vacio })
+    assert.match(document.querySelector('main [role=status]')!.textContent!, p.aviso)
+    assert.equal(alerta(), null)
+  })
+}
+
+test('OH-23: si el reintento termina después de cambiar de estudiante, no aparece nada del anterior', async t => {
+  const tarde = Promise.withResolvers<Response>()
+  const { ir, router } = await abrirEn(t, '/docente/estudiantes/p5', { [PAUTAS]: n => n === 1 ? sinRed() : tarde.promise })
+  await pulsar('Reintentar')
+  await ir('p6')
+  await act(async () => tarde.resolve(Response.json({ pautas: [{ materia: null, pauta: 'Pauta de Nico' }] })))
+  assert.match(pagina(), /Pautas de Luna/)
+  assert.doesNotMatch(pagina() + document.title, /Nico/)
+  await act(async () => router.navigate(-1))
+  assert.doesNotMatch(pagina() + document.title, /Luna/)
+})
+
+for (const [rol, rutas] of Object.entries({
+  DOCENTE: ['/docente', '/docente/estudiantes', '/docente/estudiantes/p5'], REPRESENTANTE: ['/familia'], DECE_INCLUSION: ['/inclusion'],
+})) for (const ruta of rutas) for (const red of [true, false]) {
+  test(`OH-23: ${ruta} abre la ayuda en crisis ${red ? 'con' : 'sin'} conexión y conserva la sesión`, async t => {
+    const sinNada: AMedida = { [LISTA]: sinRed, 'GET /api/v1/cursos': sinRed, 'GET /api/v1/estudiantes': sinRed }
+    const { router } = await abrirEn(t, ruta, { 'GET /api/v1/catalogo': sinRed, ...(!red && sinNada) }, rol)
+    assert.equal(router.state.location.pathname, ruta)
+    const ayuda = enlace('Ayuda en crisis')!
+    assert.ok(ayuda.classList.contains('boton-crisis'))
+    await act(async () => ayuda.click())
+    assert.equal(router.state.location.pathname, '/crisis')
+    assert.ok(boton('Mostrar video al niño'))
+    await act(async () => router.navigate(-1))
+    assert.equal(router.state.location.pathname, ruta)
+  })
+}
+
+test('OH-23: historial e informe no tienen el enlace, porque puede haber un borrador', async t => {
+  const { router } = await abrirEn(t, '/inclusion/estudiantes/p5/historial', {
+    ['GET ' + API + 'historial?limite=100']: fallo(403), ['GET ' + API + 'historial']: fallo(403), ['GET ' + API + 'expedientes']: fallo(403),
+  }, 'DECE_INCLUSION')
+  for (const pantalla of ['historial', 'informe']) {
+    await act(async () => router.navigate('/inclusion/estudiantes/p5/' + pantalla))
+    assert.ok(enlace('Volver al directorio'))
+    assert.equal(enlace('Ayuda en crisis'), undefined)
+  }
+})
+
+test('OH-23: recursos lleva a los videos que ya existen, sin decir cuántos son', async t => {
+  const { router } = await abrirEn(t, '/recursos', { 'GET /api/v1/catalogo': sinRed })
+  assert.doesNotMatch(document.querySelector('main')!.textContent!, /llegarán|pronto|\d/)
+  await act(async () => enlace('Ver los videos')!.click())
+  assert.equal(router.state.location.pathname, '/crisis')
+})
+
+for (const [rol, ruta] of [['DOCENTE', '/docente'], ['REPRESENTANTE', '/familia'], ['DECE_INCLUSION', '/inclusion']]) {
+  test(`OH-23: /historial dice que no está disponible y lleva a ${ruta}`, async t => {
+    const { router } = await abrirEn(t, '/historial', {}, rol)
+    assert.match(pagina(), /Esta página todavía no está disponible/)
+    await act(async () => enlace('Ir a mi espacio')!.click())
+    assert.equal(router.state.location.pathname, ruta)
+  })
+}
