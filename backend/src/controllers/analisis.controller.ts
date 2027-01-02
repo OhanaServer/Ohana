@@ -7,7 +7,7 @@ import { ErrorDominio } from '../entities/errores';
 import { AUDITORIA, type AuditoriaPort } from '../ports/output';
 import { AnalisisService } from '../services/analisis.service';
 import { avisoAnalisis, avisoAnalisisExterno, PerfilesService } from '../services/perfiles.service';
-import { Sesion, validar } from './http';
+import { registrarAuditoriaSeguro, Sesion, validar } from './http';
 
 @Controller('ninos/:id')
 export class AnalisisController {
@@ -43,7 +43,7 @@ export class AnalisisController {
     if (adulto.rol !== 'DECE_INCLUSION') throw new ErrorDominio('permiso');
     validar(sinParametros, query);
     const resultado = await this.perfiles.validarDiac(adulto, validar(uuid, id), validar(validacionDiac, body));
-    await this.auditoria.registrar({ accion: 'ACCESO_DIAC', resultado: 'PERMITIDO', actor: adulto });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_DIAC', resultado: 'PERMITIDO', actor: adulto });
     return resultado;
   }
 
@@ -59,7 +59,7 @@ export class AnalisisController {
     const { expedienteId, grado } = validar(diac, body);
     const borrador = await this.servicio.diac(adulto, validar(uuid, id), expedienteId, grado);
     console.info({ evento: 'DIAC', resultado: borrador.estado, respaldoLocal: borrador.respaldoLocal });
-    await this.auditoria.registrar({ accion: 'ACCESO_DIAC', resultado: 'PERMITIDO', actor: adulto });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_DIAC', resultado: 'PERMITIDO', actor: adulto });
     return { ...borrador, expedienteId };
   }
 
@@ -74,7 +74,7 @@ export class AnalisisController {
     const constancia = await this.perfiles.decidirAnalisis(
       adulto, validar(uuid, id), validar(permisoAnalisis, body), 'ANALISIS_LOCAL',
     );
-    await this.auditoria.registrar({ accion: 'DECISION_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'DECISION_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
     return { aviso: avisoAnalisis, constancia };
   }
 
@@ -89,7 +89,7 @@ export class AnalisisController {
     const constancia = await this.perfiles.decidirAnalisis(
       adulto, validar(uuid, id), validar(permisoAnalisis, body), 'ANALISIS_EXTERNO_IA',
     );
-    await this.auditoria.registrar({ accion: 'DECISION_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'DECISION_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
     return { aviso: avisoAnalisisExterno, constancia };
   }
 
@@ -99,7 +99,7 @@ export class AnalisisController {
     const { ambito } = validar(analisis, body);
     const borrador = await this.servicio.generar(adulto, validar(uuid, id), ambito);
     console.info({ evento: this.servicio.finalidad, resultado: borrador.estado });
-    await this.auditoria.registrar({ accion: 'ACCESO_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_ANALISIS', resultado: 'PERMITIDO', actor: adulto });
     return borrador;
   }
 }

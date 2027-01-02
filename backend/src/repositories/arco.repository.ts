@@ -39,4 +39,15 @@ export class PgArco implements ArcoRepository {
       await this.sql.query("SELECT set_config('app.arco_student_id', '', true)");
     }
   }
+
+  async encolarLimpiezaMinio(objectKey: string): Promise<void> {
+    await this.sql.query(
+      `INSERT INTO arco_pending_cleanups (object_key)
+       SELECT $1
+       WHERE NOT EXISTS (
+         SELECT 1 FROM arco_pending_cleanups WHERE object_key = $1
+       )`,
+      [objectKey],
+    );
+  }
 }

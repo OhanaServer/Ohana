@@ -3,7 +3,7 @@ import { consentimiento, consultaPerfil, nuevoPerfil, perfil, uuid } from '../dt
 import type { Adulto } from '../entities/domain';
 import { AUDITORIA, type AuditoriaPort } from '../ports/output';
 import { aviso, PerfilesService } from '../services/perfiles.service';
-import { Publico, Sesion, validar } from './http';
+import { Publico, registrarAuditoriaSeguro, Sesion, validar } from './http';
 
 @Controller()
 export class PerfilesController {
@@ -28,7 +28,7 @@ export class PerfilesController {
   @Get('ninos/:id')
   async consultar(@Sesion() adulto: Adulto, @Param('id') id: string) {
     const ficha = await this.perfiles.consultar(adulto, validar(uuid, id));
-    await this.auditoria.registrar({ accion: 'ACCESO_PERFIL', resultado: 'PERMITIDO', actor: adulto });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_PERFIL', resultado: 'PERMITIDO', actor: adulto });
     return { perfil: ficha, aviso };
   }
 
@@ -57,7 +57,7 @@ export class PerfilesController {
   @Post('consentimientos')
   async decidir(@Sesion() adulto: Adulto, @Body() body: unknown) {
     const constancia = await this.perfiles.decidir(adulto, validar(consentimiento, body));
-    await this.auditoria.registrar({ accion: 'DECISION_CONSENTIMIENTO', resultado: 'PERMITIDO', actor: adulto });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'DECISION_CONSENTIMIENTO', resultado: 'PERMITIDO', actor: adulto });
     return { constancia, aviso };
   }
 }

@@ -1,5 +1,6 @@
-import type { PoolClient } from 'pg';
+import { DatabaseError, type PoolClient } from 'pg';
 import type { DocumentoAlmacenado, DocumentoPrivado, TipoDocumento } from '../entities/domain';
+import { ErrorDominio } from '../entities/errores';
 import type { DocumentosRepository } from '../ports/output';
 
 const columnasPublicas = `id, student_id AS "studentId", content_type AS "contentType",
@@ -48,12 +49,18 @@ export class PgDocumentos implements DocumentosRepository {
     sha256: string;
     uploadedBy: string;
   }): Promise<DocumentoPrivado> {
-    return (await this.sql.query<DocumentoPrivado>(
-      `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING ${columnasPublicas}`,
-      [datos.studentId, datos.objectKey, datos.contentType, datos.sizeBytes, datos.sha256, datos.uploadedBy],
-    )).rows[0]!;
+    try {
+      return (await this.sql.query<DocumentoPrivado>(
+        `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING ${columnasPublicas}`,
+        [datos.studentId, datos.objectKey, datos.contentType, datos.sizeBytes, datos.sha256, datos.uploadedBy],
+      )).rows[0]!;
+    } catch (error) {
+      if (error instanceof DatabaseError && error.code === '42501') throw new ErrorDominio('permiso');
+      if (error instanceof DatabaseError && error.code === '23505') throw new ErrorDominio('conflicto');
+      throw error;
+    }
   }
 
   async listar(studentId?: string): Promise<DocumentoPrivado[]> {

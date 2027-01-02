@@ -43,6 +43,7 @@ async function otorgarAcceso(client: PoolClient, rol: string) {
     GRANT SELECT, INSERT (nino_id, expediente_id, version, grado, objetivo, estrategia, evaluacion, apoyo), DELETE
       ON diac_validaciones TO ${app.nombre};
     GRANT SELECT, INSERT (institution_id), DELETE ON pending_document_uploads TO ${app.nombre};
+    GRANT SELECT, INSERT (object_key) ON arco_pending_cleanups TO ${app.nombre};
   `);
 }
 

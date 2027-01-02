@@ -6,7 +6,7 @@ import { AUDITORIA, type AuditoriaPort } from '../ports/output';
 import { CrisisService } from '../services/crisis.service';
 import { aviso } from '../services/perfiles.service';
 import { catalogoHttp, episodioHttp, recursoHttp } from './crisis.mapper';
-import { Publico, Sesion, validar } from './http';
+import { Publico, registrarAuditoriaSeguro, Sesion, validar } from './http';
 
 @Controller()
 export class CrisisController {
@@ -61,7 +61,7 @@ export class CrisisController {
     const limite = Number(datos.limite ?? 25);
     const desde = Number(datos.desde ?? 0);
     const episodios = await this.crisis.historial(adulto, validar(uuid, id), { limite, desde });
-    await this.auditoria.registrar({ accion: 'ACCESO_HISTORIAL', resultado: 'PERMITIDO', actor: adulto });
+    await registrarAuditoriaSeguro(this.auditoria, { accion: 'ACCESO_HISTORIAL', resultado: 'PERMITIDO', actor: adulto });
     return { episodios: episodios.map(episodioHttp), limite, desde, aviso };
   }
 

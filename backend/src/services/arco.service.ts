@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { Adulto, Paginacion, RegistroAuditoria, ResultadoSupresionArco } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
 import {
@@ -43,15 +44,27 @@ export class ArcoService {
         objetosMinio++;
       } catch {
         falloMinio = true;
-        console.error({ evento: 'ARCO_MINIO_LIMPIEZA_PENDIENTE' });
+        try {
+          await this.db.ejecutar(({ arco }) => arco.encolarLimpiezaMinio(objectKey));
+        } catch {
+          // Si el encolado también falla, el log de advertencia conserva el objectKey opaco.
+        }
+        console.warn({ evento: 'ARCO_MINIO_LIMPIEZA_PENDIENTE', objectKey });
       }
     }
 
-    const referenciaAuditoria = await this.auditoria.registrar({
-      accion: 'SUPRESION_ARCO',
-      resultado: falloMinio ? 'PARCIAL' : 'COMPLETADO',
-      actor: adulto,
-    });
+    const referenciaAuditoria = randomUUID();
+    const resultadoAuditoria = falloMinio ? 'PARCIAL' : 'COMPLETADO';
+    try {
+      await this.auditoria.registrar({
+        accion: 'SUPRESION_ARCO',
+        resultado: resultadoAuditoria,
+        referenciaAuditoria,
+        actor: adulto,
+      });
+    } catch {
+      console.warn({ evento: 'AUDITORIA_ERROR', accion: 'SUPRESION_ARCO', resultado: resultadoAuditoria });
+    }
 
     return {
       suprimido: true,

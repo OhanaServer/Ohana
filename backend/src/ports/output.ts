@@ -1,8 +1,8 @@
 import type {
   ABC, AccionAuditoria, Adulto, Categoria, Consentimiento, Conteo, ConteoEliminacionArco, ContextoAutenticado,
   Cuenta, Curso, Docente, CamposDiac, DiacValidado, DocumentoAlmacenado, DocumentoPrivado, Efectividad,
-  Episodio, Estudiante, Grado, Observacion, Paginacion, Pauta, Perfil, Recurso, RegistroAuditoria,
-  ReporteBasico, ResultadoAuditoria, Rol, TipoDocumento,
+  Episodio, Estudiante, FinalidadAnalisis, TipoImportacion, Grado, Observacion, Paginacion, Pauta, Perfil,
+  Recurso, RegistroAuditoria, ReporteBasico, ResultadoAuditoria, Rol, TipoDocumento,
 } from '../entities/domain';
 
 export const IDENTIDAD = Symbol('IdentidadRepository');
@@ -33,6 +33,7 @@ export interface ResultadoEliminacionArco {
 
 export interface ArcoRepository {
   suprimirPerfil(perfilId: string): Promise<ResultadoEliminacionArco>;
+  encolarLimpiezaMinio(objectKey: string): Promise<void>;
 }
 
 export interface VozLocalPort {
@@ -42,6 +43,25 @@ export interface VozLocalPort {
 export interface MotorAnalisisIAPort {
   analizar(categoria: Categoria, cancelacion: AbortSignal): Promise<unknown>;
 }
+
+export const MOTOR_LOCAL = Symbol('MotorLocal');
+export const ES_ERROR_BD = Symbol('EsErrorBD');
+export const LEER_FILAS = Symbol('LeerFilasImportacion');
+
+export interface MotorConfigurado extends MotorAnalisisIAPort {
+  readonly finalidad: FinalidadAnalisis;
+  readonly timeoutMs: number;
+}
+
+export interface FilaMapeada {
+  fila: number;
+  claveExterna: string;
+  alias: string;
+  edadTexto: string;
+  cursoNombre: string;
+  familiaIdTexto: string;
+}
+export type LeerFilas = (contenido: Buffer, formato: TipoImportacion) => Promise<FilaMapeada[]>;
 
 export interface Tokens {
   emitir(contexto: ContextoAutenticado): Promise<{ token: string; vence: Date }>;

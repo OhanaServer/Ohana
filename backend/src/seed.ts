@@ -76,8 +76,18 @@ function derivarClaveDemo(): Promise<string> {
   });
 }
 
+export function validarEntornoSemilla(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.NODE_ENV === 'production' && env.OHANA_ALLOW_DEMO_SEED !== 'true') {
+    throw new Error(
+      'Ejecución de semillas demo bloqueada en NODE_ENV=production. ' +
+      'Define OHANA_ALLOW_DEMO_SEED=true solo si necesitas cargar datos ficticios explícitamente.',
+    );
+  }
+}
+
 // Carga idempotente de 2 instituciones ficticias. Usa el propietario (no el rol restringido de la API).
 export async function sembrarDemo(url = process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL) {
+  validarEntornoSemilla();
   const claveHash = await derivarClaveDemo();
   const pool = conexion(url);
   try {
@@ -177,8 +187,11 @@ export async function sembrarDemo(url = process.env.MIGRATION_DATABASE_URL ?? pr
 if (require.main === module) {
   sembrarDemo()
     .then(() => console.log('Semillas demo verificadas para 2 instituciones ficticias.'))
-    .catch(() => {
-      console.error('No se pudieron cargar las semillas. Revisa MIGRATION_DATABASE_URL y permisos.');
+    .catch((error: unknown) => {
+      const msg = error instanceof Error && error.message.includes('OHANA_ALLOW_DEMO_SEED')
+        ? error.message
+        : 'No se pudieron cargar las semillas. Revisa MIGRATION_DATABASE_URL y permisos.';
+      console.error(msg);
       process.exitCode = 1;
     });
 }

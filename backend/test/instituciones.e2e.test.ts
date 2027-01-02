@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
 import { CatalogoLocal } from '../src/repositories/catalogo.local';
+import { PgArco } from '../src/repositories/arco.repository';
 import { PgCrisis } from '../src/repositories/crisis.repository';
 import { PgDocumentos } from '../src/repositories/documentos.repository';
 import { conContexto, type ActorInstitucional } from '../src/repositories/database';
@@ -857,4 +858,35 @@ void test('OH-45 RLS | audit_logs es append-only por institución y DELETE ARCO 
   });
   assert.equal((await admin.query('SELECT 1 FROM students WHERE id=$1', [a.estudiante])).rowCount, 1);
   assert.equal((await admin.query('SELECT 1 FROM students WHERE id=$1', [a.otroEstudiante])).rowCount, 1);
+
+  // Vista arco_pending_cleanups: solo FAMILIA/REPRESENTANTE encola object_key de su institución;
+  // DECE recupera la entrada vencida vía pending_document_uploads sin ampliar permisos INSERT directos.
+  const keyPendiente = `inst/${a.id}/${randomUUID().toLowerCase()}`;
+  const keyOtraInst = `inst/${b.id}/${randomUUID().toLowerCase()}`;
+  await sesion(a, a.familia, sql => new PgArco(sql).encolarLimpiezaMinio(keyPendiente));
+  await sesion(a, a.familia, sql => new PgArco(sql).encolarLimpiezaMinio(keyPendiente)); // idempotente
+  await assert.rejects(
+    sesion(a, a.familia, sql => new PgArco(sql).encolarLimpiezaMinio(keyOtraInst)),
+    { code: /^(44000|42501)$/ },
+  );
+  assert.equal(
+    (await admin.query('SELECT 1 FROM pending_document_uploads WHERE object_key=$1', [keyOtraInst])).rowCount,
+    0,
+  );
+  for (const [institucion, actor] of [[a, a.dece], [a, a.docente], [a, a.externo], [b, a.familia]] as const) {
+    await assert.rejects(
+      sesion(institucion, actor, sql => new PgArco(sql).encolarLimpiezaMinio(`inst/${institucion.id}/${randomUUID().toLowerCase()}`)),
+      { code: /^(44000|42501)$/ },
+    );
+  }
+  const encolada = await admin.query<{ object_key: string }>(
+    'SELECT object_key FROM pending_document_uploads WHERE object_key=$1', [keyPendiente],
+  );
+  assert.equal(encolada.rowCount, 1);
+  await admin.query(
+    "UPDATE pending_document_uploads SET created_at=now()-interval '16 minutes' WHERE object_key=$1",
+    [keyPendiente],
+  );
+  assert.equal(await sesion(b, b.dece, sql => new PgDocumentos(sql).tomarCargaVencida()), undefined);
+  assert.equal(await sesion(a, a.dece, sql => new PgDocumentos(sql).tomarCargaVencida()), keyPendiente);
 });

@@ -1,25 +1,18 @@
 import ExcelJS from 'exceljs';
 import type { TipoImportacion } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
-import { validarContenidoDocumento } from './documentos.service';
-import { normalizarEncabezado, normalizarTextoComparacion } from './importacion-texto';
+import type { FilaMapeada } from '../ports/output';
+import { validarContenidoDocumento } from '../services/documentos.service';
+import { normalizarEncabezado, normalizarTextoComparacion } from '../services/importacion-texto';
 
 export { normalizarEncabezado, normalizarTextoComparacion };
+export type { FilaMapeada };
 
 // Tope de filas por lote para acotar memoria y tiempo de validación (también mitiga hojas XLSX infladas).
 export const MAX_FILAS_IMPORTACION = 5000;
 const utf8Fatal = new TextDecoder('utf-8', { fatal: true });
 
 export type FilaCruda = Record<string, string>;
-
-export interface FilaMapeada {
-  fila: number;
-  claveExterna: string;
-  alias: string;
-  edadTexto: string;
-  cursoNombre: string;
-  familiaIdTexto: string;
-}
 
 // Puerto desacoplado de mapeo: al recibir la plantilla real de la escuela solo se reemplaza esta implementación.
 export interface MapeadorColumnas {

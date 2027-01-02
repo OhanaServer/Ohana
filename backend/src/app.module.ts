@@ -1,3 +1,5 @@
+import { DatabaseError } from 'pg';
+import { leerFilasImportacion } from './repositories/importacion-parser';
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
@@ -15,8 +17,8 @@ import { PerfilesController } from './controllers/perfiles.controller';
 import { OpenApiController } from './controllers/openapi.controller';
 import { VozController } from './controllers/voz.controller';
 import {
-  AUDITORIA, DOCUMENTOS_STORAGE, IDENTIDAD, MOTOR_ANALISIS, TOKENS, TRANSACCIONES, VIDEOS, VOZ_LOCAL,
-  type MotorAnalisisIAPort,
+  AUDITORIA, DOCUMENTOS_STORAGE, ES_ERROR_BD, IDENTIDAD, LEER_FILAS, MOTOR_ANALISIS, MOTOR_LOCAL,
+  TOKENS, TRANSACCIONES, VIDEOS, VOZ_LOCAL, type MotorConfigurado,
 } from './ports/output';
 import { PgAuditoria } from './repositories/auditoria.repository';
 import { ArcoService } from './services/arco.service';
@@ -50,9 +52,12 @@ import { PerfilesService } from './services/perfiles.service';
     { provide: VOZ_LOCAL, useClass: VozLocal },
     {
       provide: MOTOR_ANALISIS,
-      useFactory: (): MotorAnalisisIAPort =>
+      useFactory: (): MotorConfigurado =>
         proveedorIA() === 'gemini' ? new GeminiApiAdapter() : new MotorPedagogicoLocal(),
     },
+    { provide: MOTOR_LOCAL, useExisting: MotorPedagogicoLocal },
+    { provide: ES_ERROR_BD, useValue: (error: unknown) => error instanceof DatabaseError },
+    { provide: LEER_FILAS, useValue: leerFilasImportacion },
     // Se instancia vía factory para evitar que Nest intente resolver la interfaz opcional MinioConfig por DI.
     { provide: DOCUMENTOS_STORAGE, useFactory: () => new MinioS3Adapter() },
     { provide: IDENTIDAD, useClass: PgIdentidad },

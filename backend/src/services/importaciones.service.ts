@@ -1,6 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { DatabaseError } from 'pg';
 import { z } from 'zod';
 import type {
   Adulto,
@@ -10,14 +9,15 @@ import type {
   VistaPreviaImportacion,
 } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
-import { TRANSACCIONES, type ImportacionesRepository, type Transacciones } from '../ports/output';
-import { decodificarBase64Estricto } from './documentos.service';
 import {
-  leerFilasImportacion,
-  mapeadorCanonicoPorDefecto,
+  LEER_FILAS,
+  TRANSACCIONES,
   type FilaMapeada,
-  type MapeadorColumnas,
-} from './importacion-parser';
+  type ImportacionesRepository,
+  type LeerFilas,
+  type Transacciones,
+} from '../ports/output';
+import { decodificarBase64Estricto } from './documentos.service';
 import { normalizarTextoComparacion } from './importacion-texto';
 
 const CLAVE_EXTERNA_RE = /^[\p{L}\p{N}_.:-]+$/u;
@@ -183,9 +183,10 @@ export async function evaluarImportacion(
 
 @Injectable()
 export class ImportacionesService {
-  private readonly mapeador: MapeadorColumnas = mapeadorCanonicoPorDefecto;
-
-  constructor(@Inject(TRANSACCIONES) private readonly db: Transacciones) {}
+  constructor(
+    @Inject(TRANSACCIONES) private readonly db: Transacciones,
+    @Inject(LEER_FILAS) private readonly leerFilas: LeerFilas,
+  ) {}
 
   private exigirDece(adulto: Adulto): void {
     if (adulto.rol !== 'DECE_INCLUSION') throw new ErrorDominio('permiso');
@@ -195,7 +196,7 @@ export class ImportacionesService {
   async previsualizar(adulto: Adulto, entrada: EntradaImportacion): Promise<VistaPreviaImportacion> {
     this.exigirDece(adulto);
     const contenido = decodificarBase64Estricto(entrada.contenidoBase64);
-    const filas = await leerFilasImportacion(contenido, entrada.formato, this.mapeador);
+    const filas = await this.leerFilas(contenido, entrada.formato);
     return this.db.ejecutar(async ({ importaciones }) => (await evaluarImportacion(filas, importaciones)).vistaPrevia);
   }
 
@@ -207,7 +208,7 @@ export class ImportacionesService {
     this.exigirDece(adulto);
     const contenido = decodificarBase64Estricto(entrada.contenidoBase64);
     const contentSha256 = createHash('sha256').update(contenido).digest('hex');
-    const filas = await leerFilasImportacion(contenido, entrada.formato, this.mapeador);
+    const filas = await this.leerFilas(contenido, entrada.formato);
 
     return this.db.ejecutar(async ({ importaciones }) => {
       // Misma Idempotency-Key + mismo SHA-256 responde reintento sin duplicar; payload distinto devuelve 409.
@@ -249,24 +250,15 @@ export class ImportacionesService {
         };
       }
 
-      try {
-        for (const fila of evaluacion.validas) {
-          await importaciones.insertarEstudianteImportado({
-            importId: lote.id,
-            claveExterna: fila.claveExterna,
-            alias: fila.alias,
-            edad: fila.edad,
-            courseId: fila.courseId,
-            familiaId: fila.familiaId,
-          });
-        }
-      } catch (error) {
-        // Dos confirmaciones concurrentes con distinta Idempotency-Key y la misma claveExterna
-        // colisionan en UNIQUE (institution_id, external_key); devolvemos 409 en vez de 500.
-        if (error instanceof DatabaseError && error.code === '23505') {
-          throw new ErrorDominio('conflicto');
-        }
-        throw error;
+      for (const fila of evaluacion.validas) {
+        await importaciones.insertarEstudianteImportado({
+          importId: lote.id,
+          claveExterna: fila.claveExterna,
+          alias: fila.alias,
+          edad: fila.edad,
+          courseId: fila.courseId,
+          familiaId: fila.familiaId,
+        });
       }
 
       return {

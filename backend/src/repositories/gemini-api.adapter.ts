@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Categoria } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
-import type { MotorAnalisisIAPort } from '../ports/output';
+import type { MotorConfigurado } from '../ports/output';
 
 export type ProveedorIA = 'local' | 'gemini';
 
@@ -79,7 +79,8 @@ function construirEndpoint(baseUrl: string, model: string): string {
 // Adaptador HTTP hacia Gemini usando fetch nativo. Solo envía la categoría anonimizada.
 // Nunca incluye la clave en la URL ni registra cuerpos, claves o errores crudos.
 @Injectable()
-export class GeminiApiAdapter implements MotorAnalisisIAPort {
+export class GeminiApiAdapter implements MotorConfigurado {
+  readonly finalidad = 'ANALISIS_EXTERNO_IA';
   constructor(private readonly config: GeminiConfig = configurarGemini()) {}
 
   get timeoutMs(): number {

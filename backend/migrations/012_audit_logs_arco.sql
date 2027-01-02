@@ -154,3 +154,35 @@ CREATE POLICY imported_map_arco_delete ON imported_students_map FOR DELETE
   USING (institution_id = app_institution_id() AND app_titular_arco(student_id));
 CREATE POLICY imported_map_arco_delete_restrict ON imported_students_map AS RESTRICTIVE FOR DELETE
   USING (institution_id = app_institution_id() AND app_titular_arco(student_id));
+
+-- Vista de propietario con FORCE RLS (mismo patrón que directory_teachers en 004_directorio.sql)
+-- para encolar object_key opacos de MinIO pendientes tras una supresión ARCO sin ampliar el
+-- permiso INSERT (institution_id) de DECE_INCLUSION sobre pending_document_uploads.
+DROP POLICY IF EXISTS pending_document_arco_select ON pending_document_uploads;
+DROP POLICY IF EXISTS pending_document_arco_insert ON pending_document_uploads;
+CREATE POLICY pending_document_arco_select ON pending_document_uploads
+  FOR SELECT TO CURRENT_USER
+  USING (
+    institution_id = app_institution_id()
+    AND app_role() IN ('FAMILIA', 'REPRESENTANTE')
+    AND app_is_member()
+  );
+CREATE POLICY pending_document_arco_insert ON pending_document_uploads
+  FOR INSERT TO CURRENT_USER
+  WITH CHECK (
+    institution_id = app_institution_id()
+    AND app_role() IN ('FAMILIA', 'REPRESENTANTE')
+    AND app_is_member()
+    AND object_key ~ '^inst/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    AND split_part(object_key, '/', 2) = app_institution_id()::text
+  );
+
+CREATE OR REPLACE VIEW arco_pending_cleanups
+  WITH (security_barrier = true, check_option = cascaded) AS
+  SELECT institution_id, object_key, created_at
+  FROM pending_document_uploads
+  WHERE institution_id = app_institution_id()
+    AND app_role() IN ('FAMILIA', 'REPRESENTANTE')
+    AND app_is_member()
+    AND object_key ~ '^inst/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    AND split_part(object_key, '/', 2) = app_institution_id()::text;

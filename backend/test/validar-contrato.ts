@@ -5,29 +5,34 @@ import { MetadataScanner, ModulesContainer, Reflector } from '@nestjs/core';
 import { Ajv2020 } from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { errores } from '../src/controllers/errores';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 
 const archivo = join(__dirname, '../../contracts/openapi.v1.json');
+// Copia de v2.0.0 (7033939), independiente de openapi:export y del diff incremental de CI.
+const publicado = join(__dirname, '../../contracts/baselines/openapi.v1-2.0.0.json');
+const shaPublicado = 'cafb88d799e372823cb9772d8208994196b9e20901c109573a8bf5d0a7b81288';
 const ajv = new Ajv2020({ allErrors: true });
 addFormats(ajv);
 const esquema = z.record(z.string(), z.unknown());
-const medio = z.object({ schema: esquema, example: z.unknown().optional() });
+const medio = z.looseObject({ schema: esquema, example: z.unknown().optional() });
 const contenido = z.record(z.string(), medio);
-const parametro = z.object({
+const parametro = z.looseObject({
   name: z.string(), in: z.enum(['header', 'query', 'path']), required: z.boolean(),
   schema: esquema, example: z.string(),
 });
-const operacion = z.object({
+const operacion = z.looseObject({
   operationId: z.string(), security: z.array(z.strictObject({ bearer: z.array(z.string()) })),
   parameters: z.array(parametro).default([]),
-  requestBody: z.object({ required: z.literal(true), content: contenido }).optional(),
-  responses: z.record(z.string(), z.object({ content: contenido.optional() })),
+  requestBody: z.looseObject({ required: z.literal(true), content: contenido }).optional(),
+  responses: z.record(z.string(), z.looseObject({ content: contenido.optional() })),
 });
-const contrato = z.object({
-  openapi: z.literal('3.1.0'), servers: z.tuple([z.object({ url: z.literal('/api/v1') })]),
-  components: z.object({ securitySchemes: z.object({ bearer: z.object({ type: z.literal('http'), scheme: z.literal('bearer') }) }) }),
+const contrato = z.looseObject({
+  openapi: z.literal('3.1.0'), servers: z.tuple([z.looseObject({ url: z.literal('/api/v1') })]),
+  components: z.looseObject({ securitySchemes: z.looseObject({ bearer: z.looseObject({ type: z.literal('http'), scheme: z.literal('bearer') }) }) }),
   paths: z.record(z.string(), z.record(z.string(), operacion)),
 });
 type Contrato = z.infer<typeof contrato>;
@@ -35,14 +40,25 @@ type Operacion = z.infer<typeof operacion>;
 
 // Después de resolver $ref, comparar la superficie publicada incluso si el PR
 // regeneró el JSON. Se admiten rutas nuevas y cambios de ejemplos/documentación.
+// Ignorar únicamente metadatos de documentación, nunca campos del modelo llamados "example".
+function firma(valor: unknown, mapa = false): unknown {
+  if (Array.isArray(valor)) return valor.map((item: unknown) => firma(item));
+  if (!valor || typeof valor !== 'object') return valor;
+  return Object.fromEntries(Object.entries(valor)
+    .filter(([clave]) => mapa || !['example', 'examples', 'description', 'summary', 'tags'].includes(clave))
+    .map(([clave, dato]) => [clave, firma(dato, ['properties', 'headers', 'content', 'responses'].includes(clave))]));
+}
+
 export function compatible(base: Contrato, actual: Contrato) {
+  assert.deepEqual(actual.servers, base.servers, 'Prefijo del contrato v1 alterado');
+  assert.deepEqual(firma(actual.components.securitySchemes.bearer), firma(base.components.securitySchemes.bearer));
+  assert.deepEqual(actual.security, base.security);
   for (const [ruta, metodos] of Object.entries(base.paths)) {
     for (const [metodo, antes] of Object.entries(metodos)) {
       const clave = metodo + ' ' + ruta;
       const despues = actual.paths[ruta]?.[metodo];
       assert.ok(despues, 'Operación eliminada: ' + clave);
-      const firma = (op: Operacion) => JSON.stringify(op, (k, valor: unknown) => k === 'example' ? undefined : valor);
-      assert.deepEqual(JSON.parse(firma(despues)), JSON.parse(firma(antes)), 'Contrato v1 alterado: ' + clave);
+      assert.deepEqual(firma(despues), firma(antes), 'Contrato v1 alterado: ' + clave);
     }
   }
 }
@@ -100,7 +116,10 @@ export async function comprobarDocumento(app: INestApplication) {
   assert.equal(respuesta.status, 200);
   assert.deepEqual(await respuesta.json(), JSON.parse(await readFile(archivo, 'utf8')),
     'El documento publicado difiere de contracts/openapi.v1.json');
+  const congelado = (await readFile(publicado, 'utf8')).replace(/\r\n/g, '\n');
+  assert.equal(createHash('sha256').update(congelado).digest('hex'), shaPublicado, 'Se modificó la línea base publicada');
   const spec = await leer(archivo);
+  compatible(await leer(publicado), spec);
   if (process.env.OPENAPI_BASE) compatible(await leer(process.env.OPENAPI_BASE), spec);
   const rutas = ['GET /openapi.json publico'];
   for (const [ruta, metodos] of Object.entries(spec.paths)) {
@@ -170,6 +189,12 @@ export class ClienteContrato {
       return Buffer.from(bytes);
     }
     const dato: unknown = await res.json();
+    if (estado >= 400) {
+      const par = errores[estado as keyof typeof errores];
+      assert.ok(par);
+      z.strictObject({ code: z.literal(par[0]), message: z.literal(par[1]), traceId: z.uuidv4() }).parse(dato);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+    }
     validar(doc.content[tipo].schema, dato, op.operationId + ' ' + estado);
     return dato;
   }

@@ -50,6 +50,7 @@ let dece: Cuenta;
 let admin: Pool;
 let perfilId: string;
 const objetosMinio = new Map<string, { body: Buffer; contentType: string }>();
+const fallarDeleteKeys = new Set<string>();
 const bucketsMinio = new Set<string>();
 const firmasMinio: string[] = [];
 const cuenta = z.object({ id: z.uuidv4(), token: z.string() });
@@ -196,6 +197,10 @@ before(async () => {
       return res.end(obj.body);
     }
     if (req.method === 'DELETE') {
+      if (fallarDeleteKeys.has(rutaObj)) {
+        res.statusCode = 500;
+        return res.end();
+      }
       objetosMinio.delete(rutaObj);
       res.statusCode = 204;
       return res.end();
@@ -352,6 +357,34 @@ void test('OH-11 G1 | el control rechaza cambios de ruta, campo, autorización o
   const sinRespuesta = modificado();
   delete sinRespuesta.paths[historial]!.get!.responses['403'];
   assert.throws(() => compatible(api.spec, sinRespuesta), /Contrato v1 alterado/);
+});
+
+void test('OH-31 CA-01 | el congelamiento cubre seis flujos, errores, parámetros y operaciones nuevas', () => {
+  for (const [ruta, verbo] of [
+    ['/crisis', 'post'], [historial, 'get'], ['/consentimientos', 'post'],
+    ['/importaciones/estudiantes/vista-previa', 'post'], ['/importaciones/estudiantes/confirmar', 'post'],
+    [chat, 'post'], [diac, 'post'], [validarDiac, 'post'],
+  ] as const) {
+    const copia = structuredClone(api.spec);
+    const op = copia.paths[ruta]![verbo]!;
+    delete op.responses['403'];
+    assert.throws(() => compatible(api.spec, copia), /Contrato v1 alterado/);
+  }
+  const alterado = structuredClone(api.spec);
+  alterado.paths['/importaciones/estudiantes/confirmar']!.post!.parameters = [];
+  assert.throws(() => compatible(api.spec, alterado), /Contrato v1 alterado/);
+  const ampliado = structuredClone(api.spec);
+  ampliado.paths['/futura'] = ampliado.paths['/crisis']!;
+  compatible(api.spec, ampliado);
+  const sinPrefijo = structuredClone(api.spec);
+  sinPrefijo.servers = [{ url: '/api/v2' as '/api/v1' }];
+  assert.throws(() => compatible(api.spec, sinPrefijo), /Prefijo del contrato v1 alterado/);
+  // Alterar el esquema de error uniforme { code, message, traceId } en Error403 rompe compatibilidad.
+  const errorAlterado = structuredClone(api.spec);
+  const resp403 = errorAlterado.paths[historial]!.get!.responses['403']!;
+  const schema403 = resp403.content!['application/json']!.schema as { required?: string[] };
+  schema403.required = ['code'];
+  assert.throws(() => compatible(api.spec, errorAlterado), /Contrato v1 alterado/);
 });
 
 void test('OH-11 G2 | 400 y 404 uniformes sin reflejar parámetros, cuerpo o identificadores', async t => {
@@ -989,6 +1022,18 @@ void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y
     { total: 4, si: 1, parcial: 0, no: 0, sinValoracion: 3 });
   const errTimeout = error.parse(await pendiente);
   assert.equal(errTimeout.code, 'ANALISIS_NO_DISPONIBLE');
+  // OH-31 CA-02. El mismo despliegue con el adaptador HTTP caído atiende ABC localmente.
+  const llamadasABC = peticiones.length;
+  modo = 'error503';
+  const local = z.object({ video: z.string(), guia: z.string() });
+  const intervenciones = [];
+  for (let intento = 0; intento < 2; intento++) {
+    intervenciones.push(local.parse(await clienteGemini.enviar('POST', '/crisis', 201,
+      { token: representante.token, body: abc(id) })));
+  }
+  assert.deepEqual(intervenciones[0], intervenciones[1]);
+  assert.match(intervenciones[0]!.video, /^\/api\/v1\/videos\//);
+  assert.equal(peticiones.length, llamadasABC);
 
   // OH-40. Con el proveedor realmente conectado al doble HTTP, validar ambos fallos y el retiro.
   const ficha = await expediente(id);
@@ -1023,7 +1068,7 @@ void test('OH-35 Gemini | integración E2E con servidor local cubre G1, G2, G3 y
     body: { perfilId: id, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA' },
   });
   assert.deepEqual(await clienteGemini.enviar('GET', reporte, 200, { path: { id }, token: representante.token }),
-    { total: 5, si: 1, parcial: 0, no: 0, sinValoracion: 4 });
+    { total: 7, si: 1, parcial: 0, no: 0, sinValoracion: 6 });
   await analizar(id, 200);
 });
 
@@ -2190,4 +2235,305 @@ void test('OH-45 CA-03 | supresión ARCO elimina perfil y referencias (PG + MinI
   assert.equal((await admin.query('SELECT 1 FROM students WHERE id=$1', [perfilControlB])).rowCount, 1);
   assert.equal((await admin.query('SELECT 1 FROM registros_crisis_abc WHERE perfil_id=$1', [perfilControlB])).rowCount, 1);
   await apiB.enviar('GET', historial, 200, { path: { id: perfilControlB }, token: repB.token });
+
+  // Si MinIO falla en DELETE durante la supresión ARCO, no se pierde el objectKey:
+  // se encola en pending_document_uploads, se registra advertencia con objectKey y se audita PARCIAL.
+  const objetivoFalloMinio = await crearPerfil();
+  await decidir(objetivoFalloMinio, dece, 'HISTORIAL', 'ACEPTAR');
+  const docFallo = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
+    await api.enviar('POST', '/documentos', 201, {
+      token: dece.token,
+      body: { studentId: objetivoFalloMinio, contentType: 'application/pdf', contenidoBase64: pdf.toString('base64') },
+    }),
+  ).documento.id;
+  const keyFallo = (await admin.query<{ object_key: string }>(
+    'SELECT object_key FROM private_documents WHERE id=$1', [docFallo],
+  )).rows[0]!.object_key;
+  const rutaMinioFallo = `ohana-private-docs/${keyFallo}`;
+  fallarDeleteKeys.add(rutaMinioFallo);
+  const warnArco = t.mock.method(console, 'warn', () => undefined);
+  try {
+    const resParcial = z.object({
+      suprimido: z.literal(true),
+      referenciaAuditoria: z.uuid(),
+      eliminados: z.object({ documentos: z.literal(1), objetosMinio: z.literal(0), perfiles: z.literal(1) }),
+    }).parse(await api.enviar('POST', rutaArco, 200, {
+      token: representante.token, path: { id: objetivoFalloMinio }, body: bodyArco,
+    }));
+    const audParcial = z.object({ registros: z.array(z.object({ accion: z.string(), resultado: z.string() })) }).parse(
+      await api.enviar('GET', '/auditoria', 200, {
+        token: dece.token, query: { referencia: resParcial.referenciaAuditoria },
+      }),
+    );
+    assert.deepEqual(audParcial.registros, [{ accion: 'SUPRESION_ARCO', resultado: 'PARCIAL' }]);
+    assert.equal(
+      (await admin.query('SELECT 1 FROM pending_document_uploads WHERE object_key=$1', [keyFallo])).rowCount,
+      1,
+    );
+    assert.ok(warnArco.mock.calls.some(c => {
+      const arg = c.arguments[0] as Record<string, unknown> | undefined;
+      return arg?.evento === 'ARCO_MINIO_LIMPIEZA_PENDIENTE' && arg?.objectKey === keyFallo;
+    }));
+    assert.equal(objetosMinio.has(rutaMinioFallo), true);
+  } finally {
+    fallarDeleteKeys.delete(rutaMinioFallo);
+    warnArco.mock.restore();
+  }
+  // Al restablecer MinIO y vencer la reserva, una nueva carga autorizada limpia el objeto huérfano.
+  await admin.query(
+    "UPDATE pending_document_uploads SET created_at=now()-interval '16 minutes' WHERE object_key=$1",
+    [keyFallo],
+  );
+  await api.enviar('POST', '/documentos', 201, {
+    token: dece.token,
+    body: { studentId: controlA, contentType: 'application/pdf', contenidoBase64: pdf.toString('base64') },
+  });
+  assert.equal(objetosMinio.has(rutaMinioFallo), false);
+  assert.equal(
+    (await admin.query('SELECT 1 FROM pending_document_uploads WHERE object_key=$1', [keyFallo])).rowCount,
+    0,
+  );
+});
+
+void test('OH-31 CA-03 | revisión LOPDP 2 instituciones × 3 roles: permisos, retiro, supresión/auditoría y errores uniformes', async t => {
+  const instB = randomUUID();
+  const cursoB = randomUUID();
+  await admin.query("INSERT INTO institutions (id,name) VALUES ($1,'Institución LOPDP B')", [instB]);
+  await admin.query(`INSERT INTO courses (institution_id,id,name,age_segment,intake)
+    VALUES ($1,$2,'Inicial LOPDP B','INFANTIL',true)`, [instB, cursoB]);
+
+  const previaInst = process.env.OHANA_INSTITUTION_ID;
+  process.env.OHANA_INSTITUTION_ID = instB;
+  const appB = await iniciar(0);
+  if (previaInst === undefined) delete process.env.OHANA_INSTITUTION_ID;
+  else process.env.OHANA_INSTITUTION_ID = previaInst;
+  t.after(() => appB.close());
+  const apiB = new ClienteContrato(await appB.getUrl(), api.spec);
+
+  const registrarCorreo = async (rol: 'REPRESENTANTE' | 'DOCENTE' | 'DECE_INCLUSION', cliente: ClienteContrato) => {
+    const correo = `lopdp-${rol.toLowerCase()}-${randomUUID()}@example.test`;
+    const clave = randomUUID();
+    const alta = await cliente.enviar('POST', '/auth/registro', 201, { body: { correo, clave, rol: 'FAMILIA' } });
+    const { id } = z.object({ id: z.uuid() }).parse(alta);
+    await admin.query('UPDATE users SET role=$1 WHERE id=$2', [rol, id]);
+    const res = await cliente.enviar('POST', '/auth/institucional', 200, { body: { correo, clave } });
+    return { ...cuenta.extend({ id: z.literal(id), rol: z.literal(rol) }).parse(res), correo };
+  };
+
+  // 2 instituciones × 3 roles (FAMILIA/REPRESENTANTE, DOCENTE, DECE_INCLUSION)
+  const famA = await registrarCorreo('REPRESENTANTE', api);
+  const docA = await registrarCorreo('DOCENTE', api);
+  const deceA = await registrarCorreo('DECE_INCLUSION', api);
+  const famB = await registrarCorreo('REPRESENTANTE', apiB);
+  const docB = await registrarCorreo('DOCENTE', apiB);
+  const deceB = await registrarCorreo('DECE_INCLUSION', apiB);
+
+  await admin.query(`INSERT INTO teacher_assignments (institution_id,teacher_id,course_id,subject)
+    SELECT institution_id,$1,id,'Arte' FROM courses WHERE intake AND institution_id=$2`,
+  [docA.id, '00000000-0000-4000-8000-000000000001']);
+  await admin.query(`INSERT INTO teacher_assignments (institution_id,teacher_id,course_id,subject)
+    VALUES ($1,$2,$3,'Arte')`, [instB, docB.id, cursoB]);
+
+  const aliasA = 'Nube Sintetica A';
+  const aliasB = 'Brisa Sintetica B';
+  const notaA = 'Nota clinica sintetica secreta A';
+  const notaB = 'Nota clinica sintetica secreta B';
+  const pdfMinimo = Buffer.from('%PDF-1.4\n%ohana-lopdp-sintetico\n%%EOF\n', 'ascii');
+  const csvMinimo = Buffer.from('claveExterna,alias,edad,cursoNombre\nLOPDP-1,Hoja,5,Ingreso v1\n', 'utf8');
+
+  const altaA = await api.enviar('POST', '/ninos', 201, {
+    token: famA.token, body: { alias: aliasA, edad: 5, consentimiento: aceptacion },
+  });
+  const perfilA = z.object({ perfil: z.object({ id: z.uuidv4() }) }).parse(altaA).perfil.id;
+  const altaB = await apiB.enviar('POST', '/ninos', 201, {
+    token: famB.token, body: { alias: aliasB, edad: 6, consentimiento: aceptacion },
+  });
+  const perfilB = z.object({ perfil: z.object({ id: z.uuidv4() }) }).parse(altaB).perfil.id;
+
+  const expA = (await admin.query<{ id: string }>(
+    `INSERT INTO clinical_records (institution_id,student_id,notes)
+     SELECT institution_id,id,$2 FROM students WHERE id=$1 RETURNING id`, [perfilA, notaA],
+  )).rows[0]!.id;
+  await admin.query(
+    `INSERT INTO clinical_records (institution_id,student_id,notes)
+     SELECT institution_id,id,$2 FROM students WHERE id=$1`, [perfilB, notaB],
+  );
+
+  // Delegaciones explícitas en A.
+  await decidir(perfilA, docA, 'INTERVENCION', 'ACEPTAR', famA);
+  await decidir(perfilA, deceA, 'HISTORIAL', 'ACEPTAR', famA);
+  await api.enviar('POST', permisoLocal, 201, {
+    path: { id: perfilA }, token: famA.token,
+    body: { destinatarioId: deceA.id, version: '1.0.0', decision: 'ACEPTAR' },
+  });
+  for (let i = 0; i < 3; i++) {
+    await api.enviar('POST', '/crisis', 201, { token: famA.token, body: abc(perfilA) });
+  }
+  await api.enviar('POST', observaciones, 201, {
+    path: { id: perfilA }, token: docA.token, body: { texto: 'Observación de aula sintética.' },
+  });
+  const docSubido = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
+    await api.enviar('POST', '/documentos', 201, {
+      token: deceA.token,
+      body: { studentId: perfilA, contentType: 'application/pdf', contenidoBase64: pdfMinimo.toString('base64') },
+    }),
+  ).documento.id;
+
+  const infoCalls = t.mock.method(console, 'info', () => undefined);
+  const warnCalls = t.mock.method(console, 'warn', () => undefined);
+  const errorCalls = t.mock.method(console, 'error', () => undefined);
+  const pathA = { id: perfilA };
+  const pathB = { id: perfilB };
+  const cuerpoDiac = { expedienteId: expA, grado: 2 };
+  const respuestasTexto: string[] = [];
+  const guardar = (dato: unknown) => {
+    respuestasTexto.push(JSON.stringify(dato));
+    return dato;
+  };
+
+  // Permisos propios de los 3 roles en A y bloqueo cruzado contra B y contra roles ajenos.
+  // El alias propio de famA en GET /ninos/{id} es esperado; notas clínicas, correos y SQL nunca deben aparecer.
+  const fichaTitular = JSON.stringify(await api.enviar('GET', '/ninos/{id}', 200, { path: pathA, token: famA.token }));
+  assert.ok(fichaTitular.includes(aliasA));
+  for (const secretoTitular of [aliasB, notaA, notaB, famA.correo, docA.correo, deceA.correo, famB.correo, docB.correo, deceB.correo, 'SELECT ', 'pg_', '42501', '23505']) {
+    assert.ok(!fichaTitular.includes(secretoTitular), `Filtración detectada en ficha titular (${secretoTitular})`);
+  }
+  guardar(await api.enviar('GET', historial, 200, { path: pathA, token: famA.token }));
+  guardar(await api.enviar('GET', '/consentimientos', 200, { token: famA.token, query: { perfilId: perfilA } }));
+  for (const ruta of ['/cursos', '/documentos']) {
+    guardar(await api.enviar('GET', ruta, 403, { token: famA.token }));
+    guardar(await api.enviar('GET', ruta, 403, { token: docA.token }));
+  }
+  guardar(await api.enviar('GET', expedientes, 403, { path: pathA, token: famA.token }));
+  guardar(await api.enviar('POST', diac, 403, { path: pathA, token: famA.token, body: cuerpoDiac }));
+  guardar(await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 403, {
+    token: famA.token, body: { formato: 'CSV', contenidoBase64: csvMinimo.toString('base64') },
+  }));
+
+  guardar(await api.enviar('GET', pautas, 200, { path: pathA, token: docA.token }));
+  guardar(await api.enviar('GET', observaciones, 200, { path: pathA, token: docA.token }));
+  guardar(await api.enviar('POST', chat, 200, { path: pathA, token: docA.token, body: { consulta: 'Mucho ruido en aula' } }));
+  const estudiantesDocA = JSON.stringify(await api.enviar('GET', '/docentes/me/estudiantes', 200, { token: docA.token }));
+  assert.ok(estudiantesDocA.includes(aliasA));
+  for (const secretoDoc of [aliasB, notaA, notaB, famA.correo, docA.correo, deceA.correo, famB.correo, docB.correo, deceB.correo, 'SELECT ', 'pg_', '42501', '23505']) {
+    assert.ok(!estudiantesDocA.includes(secretoDoc), `Filtración detectada en estudiantes docente (${secretoDoc})`);
+  }
+  for (const ruta of [historial, reporte, expedientes]) {
+    guardar(await api.enviar('GET', ruta, 403, { path: pathA, token: docA.token }));
+  }
+  guardar(await api.enviar('POST', diac, 403, { path: pathA, token: docA.token, body: cuerpoDiac }));
+  guardar(await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 403, {
+    token: docA.token, body: { formato: 'CSV', contenidoBase64: csvMinimo.toString('base64') },
+  }));
+
+  guardar(await api.enviar('GET', historial, 200, { path: pathA, token: deceA.token }));
+  guardar(await api.enviar('GET', reporte, 200, { path: pathA, token: deceA.token }));
+  guardar(await api.enviar('GET', expedientes, 200, { path: pathA, token: deceA.token }));
+  guardar(await api.enviar('POST', analisis, 200, { path: pathA, token: deceA.token, body: { ambito: 'AULA' } }));
+  const borradorDiac = z.object({ campos: camposDiac }).parse(
+    guardar(await api.enviar('POST', diac, 200, { path: pathA, token: deceA.token, body: cuerpoDiac })),
+  );
+  guardar(await api.enviar('POST', validarDiac, 201, {
+    path: pathA, token: deceA.token, body: { ...cuerpoDiac, campos: borradorDiac.campos, aprobado: true },
+  }));
+  guardar(await api.enviar('POST', '/importaciones/estudiantes/vista-previa', 200, {
+    token: deceA.token, body: { formato: 'CSV', contenidoBase64: csvMinimo.toString('base64') },
+  }));
+  guardar(await api.enviar('POST', '/crisis', 403, { token: deceA.token, body: abc(perfilA) }));
+  guardar(await api.enviar('GET', '/ninos/{id}', 403, { path: pathA, token: deceA.token }));
+  guardar(await api.enviar('GET', '/consentimientos', 403, { token: deceA.token, query: { perfilId: perfilA } }));
+  guardar(await api.enviar('GET', pautas, 403, { path: pathA, token: deceA.token }));
+
+  // Aislamiento cruzado entre instituciones A y B (403 en su instancia, 401 con JWT cruzado en la otra).
+  const inexistente = { id: randomUUID() };
+  for (const actorA of [famA, docA, deceA]) {
+    const denegadoB = error.parse(guardar(await api.enviar('GET', historial, 403, { path: pathB, token: actorA.token })));
+    const denegadoInex = error.parse(guardar(await api.enviar('GET', historial, 403, { path: inexistente, token: actorA.token })));
+    assert.equal(denegadoB.code, denegadoInex.code);
+    assert.equal(denegadoB.message, denegadoInex.message);
+    guardar(await apiB.enviar('GET', historial, 401, { path: pathB, token: actorA.token }));
+  }
+  for (const actorB of [famB, docB, deceB]) {
+    guardar(await apiB.enviar('GET', historial, 403, { path: pathA, token: actorB.token }));
+    guardar(await api.enviar('GET', historial, 401, { path: pathA, token: actorB.token }));
+  }
+  guardar(await apiB.enviar('GET', '/documentos/{id}/contenido', 404, { path: { id: docSubido }, token: deceB.token }));
+
+  // Retiro inmediato de consentimiento con el mismo JWT.
+  await decidir(perfilA, docA, 'INTERVENCION', 'RETIRAR', famA);
+  guardar(await api.enviar('POST', '/crisis', 403, { token: docA.token, body: abc(perfilA) }));
+  guardar(await api.enviar('GET', pautas, 403, { path: pathA, token: docA.token }));
+  guardar(await api.enviar('GET', observaciones, 403, { path: pathA, token: docA.token }));
+  guardar(await api.enviar('POST', chat, 403, { path: pathA, token: docA.token, body: { consulta: 'Pausa' } }));
+
+  await api.enviar('POST', permisoLocal, 201, {
+    path: pathA, token: famA.token, body: { destinatarioId: deceA.id, version: '1.0.0', decision: 'RETIRAR' },
+  });
+  guardar(await api.enviar('POST', analisis, 403, { path: pathA, token: deceA.token, body: { ambito: 'AULA' } }));
+  guardar(await api.enviar('POST', diac, 403, { path: pathA, token: deceA.token, body: cuerpoDiac }));
+  guardar(await api.enviar('GET', historial, 200, { path: pathA, token: deceA.token }));
+  guardar(await api.enviar('GET', reporte, 200, { path: pathA, token: deceA.token }));
+
+  await decidir(perfilA, deceA, 'HISTORIAL', 'RETIRAR', famA);
+  guardar(await api.enviar('GET', historial, 403, { path: pathA, token: deceA.token }));
+  guardar(await api.enviar('GET', reporte, 403, { path: pathA, token: deceA.token }));
+  guardar(await api.enviar('GET', expedientes, 403, { path: pathA, token: deceA.token }));
+  guardar(await api.enviar('GET', '/documentos', 403, { token: deceA.token, query: { studentId: perfilA } }));
+  guardar(await api.enviar('GET', '/documentos/{id}/contenido', 404, { path: { id: docSubido }, token: deceA.token }));
+  const docsGenerales = z.object({ documentos: z.array(z.object({ id: z.string() })) }).parse(
+    guardar(await api.enviar('GET', '/documentos', 200, { token: deceA.token })),
+  );
+  assert.ok(!docsGenerales.documentos.some(d => d.id === docSubido));
+
+  // Supresión: OH-31 NO expone ruta pública DELETE (pertenece a OH-45).
+  for (const metodos of Object.values(api.spec.paths)) {
+    assert.equal('delete' in metodos, false, 'OH-31 no debe publicar endpoints DELETE (alcance de OH-45)');
+  }
+  const delRes = await fetch(`${await app.getUrl()}/api/v1/ninos/${perfilA}`, {
+    method: 'DELETE', headers: { Authorization: 'Bearer ' + famA.token },
+  });
+  assert.equal(delRes.status, 404);
+  assert.equal(delRes.headers.get('cache-control'), 'no-store');
+  const delBody = error.parse(await delRes.json());
+  assert.equal(delBody.code, 'NO_ENCONTRADO');
+  respuestasTexto.push(JSON.stringify(delBody));
+
+  // Retiro del consentimiento base REGISTRO_ABC: bloquea uso y conserva constancia auditable y ayuda local.
+  await api.enviar('POST', '/consentimientos', 201, {
+    token: famA.token, body: { perfilId: perfilA, destinatarioId: famA.id, finalidad: 'REGISTRO_ABC', decision: 'RETIRAR', version },
+  });
+  const perfilesActivos = z.object({ perfiles: z.array(z.object({ id: z.string() })) }).parse(
+    await api.enviar('GET', '/ninos', 200, { token: famA.token }),
+  );
+  assert.ok(!perfilesActivos.perfiles.some(p => p.id === perfilA));
+  guardar(await api.enviar('GET', '/ninos/{id}', 403, { path: pathA, token: famA.token }));
+  guardar(await api.enviar('POST', '/crisis', 403, { token: famA.token, body: abc(perfilA) }));
+  guardar(await api.enviar('GET', '/consentimientos', 200, { token: famA.token, query: { perfilId: perfilA } }));
+  guardar(await api.enviar('GET', '/catalogo', 200));
+  await api.enviar('GET', '/videos/{clave}', 200, { path: { clave: 'circulo.mp4' } });
+
+  // Auditoría y cero filtraciones de PII, notas clínicas, correos ni trazas SQL en logs o respuestas.
+  const eventoAuditoria = z.union([
+    z.strictObject({ evento: z.enum(['ANALISIS_LOCAL', 'DIAC']), resultado: z.string() }),
+    z.strictObject({ evento: z.literal('DIAC'), resultado: z.string(), respaldoLocal: z.boolean() }),
+  ]);
+  assert.ok(infoCalls.mock.calls.length > 0);
+  for (const call of infoCalls.mock.calls) {
+    eventoAuditoria.parse(call.arguments[0]);
+  }
+  const sensibles = [
+    aliasA, aliasB, notaA, notaB,
+    famA.correo, docA.correo, deceA.correo, famB.correo, docB.correo, deceB.correo,
+    'SELECT ', 'pg_', '42501', '23505',
+  ];
+  const todosLogs = [
+    ...infoCalls.mock.calls,
+    ...warnCalls.mock.calls,
+    ...errorCalls.mock.calls,
+  ].map(c => JSON.stringify(c.arguments));
+  for (const texto of [...respuestasTexto, ...todosLogs]) {
+    for (const secreto of sensibles) {
+      assert.ok(!texto.includes(secreto), `Filtración detectada (${secreto})`);
+    }
+  }
 });

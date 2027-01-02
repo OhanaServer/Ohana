@@ -11,11 +11,11 @@ import {
   supresionArco, tresToques, validacionDiac, valoracion,
 } from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
-import { priorizar } from '../src/services/crisis.service';
-import { aviso, avisoAnalisis, avisoAnalisisExterno, permite, permiteAnalisis } from '../src/services/perfiles.service';
+import { CrisisService, priorizar } from '../src/services/crisis.service';
+import { aviso, avisoAnalisis, avisoAnalisisExterno, permite, permiteAnalisis, type PerfilesService } from '../src/services/perfiles.service';
 import { anonimizar } from '../src/services/anonimizacion';
 import { prepararBorrador, prepararDiac } from '../src/services/borrador';
-import { consultarMotor, temaDeAula } from '../src/services/analisis.service';
+import { AnalisisService, consultarMotor, temaDeAula } from '../src/services/analisis.service';
 import { procesarVoz } from '../src/services/voz.service';
 import { VozLocal } from '../src/repositories/voz.local';
 import {
@@ -30,9 +30,15 @@ import ExcelJS from 'exceljs';
 import { ErrorDominio } from '../src/entities/errores';
 import { configurarMinio, firmarSolicitudS3, MinioS3Adapter, validarClaveOpaca } from '../src/repositories/minio-s3.adapter';
 import { decodificarBase64Estricto, DocumentosService, validarContenidoDocumento } from '../src/services/documentos.service';
-import type { ArcoRepository, AuditoriaPort, DocumentosRepository, Repositorios, Transacciones } from '../src/ports/output';
+import type {
+  ArcoRepository, AuditoriaPort, CrisisRepository, DocumentosRepository, MotorConfigurado,
+  PerfilesRepository, Repositorios, Transacciones,
+} from '../src/ports/output';
 import { ArcoService } from '../src/services/arco.service';
-import { leerFilasImportacion, type MapeadorColumnas } from '../src/services/importacion-parser';
+import { ErroresHttp, LimitadorAuditoriaError } from '../src/controllers/errores';
+import { registrarAuditoriaSeguro } from '../src/controllers/http';
+import { sembrarDemo, validarEntornoSemilla } from '../src/seed';
+import { leerFilasImportacion, type MapeadorColumnas } from '../src/repositories/importacion-parser';
 import { evaluarImportacion } from '../src/services/importaciones.service';
 import { validarZipXlsx } from '../src/services/zip-validator';
 
@@ -929,7 +935,7 @@ void test('OH-40 G4 | las tres selecciones bastan sin audio, IA o valoración', 
   }
 });
 
-void test('OH-45 | DTOs ARCO/auditoría, ArcoService y pureza SQL de 012_audit_logs_arco.sql', async () => {
+void test('OH-45 | DTOs ARCO/auditoría, ArcoService, cola MinIO, limitador, guardia seed y auditoría segura', async () => {
   // DTOs estrictos.
   assert.deepEqual(supresionArco.parse({ confirmacion: 'SUPRIMIR' }), { confirmacion: 'SUPRIMIR' });
   for (const invalido of [{}, { confirmacion: 'BORRAR' }, { confirmacion: 'SUPRIMIR', extra: 1 }]) {
@@ -941,13 +947,16 @@ void test('OH-45 | DTOs ARCO/auditoría, ArcoService y pureza SQL de 012_audit_l
   });
   assert.equal(consultaAuditoria.safeParse({ referencia: 'no-uuid' }).success, false);
 
-  // ArcoService exige titular, limpia MinIO vía puerto y audita COMPLETADO o PARCIAL sin PII.
+  // ArcoService exige titular, limpia MinIO vía puerto, encola si falla y audita COMPLETADO o PARCIAL sin PII.
   const titular: Adulto = { id: randomUUID(), rol: 'REPRESENTANTE' };
   const otroTitular: Adulto = { id: randomUUID(), rol: 'FAMILIA' };
   const dece: Adulto = { id: randomUUID(), rol: 'DECE_INCLUSION' };
   const eliminacionesStorage: string[] = [];
-  const eventosAuditoria: { accion: string; resultado: string; actor?: Adulto }[] = [];
+  const encolados: string[] = [];
+  const eventosAuditoria: { accion: string; resultado: string; referenciaAuditoria?: string; actor?: Adulto }[] = [];
   let fallarStorage = false;
+  let fallarEncolado = false;
+  let fallarAuditoria = false;
   const fakeArco: ArcoRepository = {
     suprimirPerfil: () => Promise.resolve({
       objectKeys: ['inst/a/1'],
@@ -956,6 +965,11 @@ void test('OH-45 | DTOs ARCO/auditoría, ArcoService y pureza SQL de 012_audit_l
         episodiosAbc: 3, documentos: 1, importacionesMapa: 0, consentimientos: 4, perfiles: 1,
       },
     }),
+    encolarLimpiezaMinio: (clave: string) => {
+      if (fallarEncolado) return Promise.reject(new Error('queue down'));
+      encolados.push(clave);
+      return Promise.resolve();
+    },
   };
   const fakeDb: Transacciones = {
     ejecutar: op => op({
@@ -974,6 +988,7 @@ void test('OH-45 | DTOs ARCO/auditoría, ArcoService y pureza SQL de 012_audit_l
   };
   const fakeAuditoria: AuditoriaPort = {
     registrar: entrada => {
+      if (fallarAuditoria) return Promise.reject(new Error('audit down'));
       eventosAuditoria.push(entrada);
       return Promise.resolve(ref);
     },
@@ -986,20 +1001,122 @@ void test('OH-45 | DTOs ARCO/auditoría, ArcoService y pureza SQL de 012_audit_l
 
   const ok = await svc.suprimir(titular, perfil.id);
   assert.equal(ok.suprimido, true);
-  assert.equal(ok.referenciaAuditoria, ref);
+  assert.equal(ok.referenciaAuditoria, eventosAuditoria[0]?.referenciaAuditoria);
   assert.equal(ok.eliminados.objetosMinio, 1);
   assert.deepEqual(eliminacionesStorage, ['inst/a/1']);
   assert.equal(eventosAuditoria[0]?.resultado, 'COMPLETADO');
 
+  // Si falla storage.eliminar(), encola el objectKey opaco y emite advertencia con objectKey.
   fallarStorage = true;
-  const errOrig = console.error;
-  console.error = () => undefined;
+  const warnings: unknown[] = [];
+  const warnOrig = console.warn;
+  console.warn = (msg: unknown) => { warnings.push(msg); };
   try {
     const parcial = await svc.suprimir(titular, perfil.id);
     assert.equal(parcial.eliminados.objetosMinio, 0);
     assert.equal(eventosAuditoria[1]?.resultado, 'PARCIAL');
+    assert.deepEqual(encolados, ['inst/a/1']);
+    assert.deepEqual(warnings.at(-1), { evento: 'ARCO_MINIO_LIMPIEZA_PENDIENTE', objectKey: 'inst/a/1' });
+
+    // Si también falla el encolado y la auditoría posterior, completa con PARCIAL y conserva objectKey en log.
+    fallarEncolado = true;
+    fallarAuditoria = true;
+    const respaldo = await svc.suprimir(titular, perfil.id);
+    assert.equal(respaldo.suprimido, true);
+    assert.equal(respaldo.eliminados.objetosMinio, 0);
+    assert.ok(warnings.some(w =>
+      typeof w === 'object' && w !== null && 'evento' in w && w.evento === 'ARCO_MINIO_LIMPIEZA_PENDIENTE'
+      && 'objectKey' in w && w.objectKey === 'inst/a/1'));
+    assert.ok(warnings.some(w =>
+      typeof w === 'object' && w !== null && 'evento' in w && w.evento === 'AUDITORIA_ERROR'
+      && 'accion' in w && w.accion === 'SUPRESION_ARCO'));
+
+    // registrarAuditoriaSeguro aísla fallos de auditoría sin lanzar excepción ni filtrar PII.
+    const resSeguro = await registrarAuditoriaSeguro(fakeAuditoria, {
+      accion: 'ACCESO_HISTORIAL', resultado: 'PERMITIDO', actor: dece,
+    });
+    assert.equal(resSeguro, undefined);
+    assert.deepEqual(warnings.at(-1), {
+      evento: 'AUDITORIA_ERROR', accion: 'ACCESO_HISTORIAL', resultado: 'PERMITIDO',
+    });
   } finally {
-    console.error = errOrig;
+    console.warn = warnOrig;
+  }
+
+  // Guardia de producción en seed.ts.
+  assert.throws(() => validarEntornoSemilla({ NODE_ENV: 'production' }), /OHANA_ALLOW_DEMO_SEED/);
+  assert.throws(() => validarEntornoSemilla({ NODE_ENV: 'production', OHANA_ALLOW_DEMO_SEED: 'false' }), /OHANA_ALLOW_DEMO_SEED/);
+  assert.doesNotThrow(() => validarEntornoSemilla({ NODE_ENV: 'production', OHANA_ALLOW_DEMO_SEED: 'true' }));
+  assert.doesNotThrow(() => validarEntornoSemilla({ NODE_ENV: 'test' }));
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevAllowSeed = process.env.OHANA_ALLOW_DEMO_SEED;
+  process.env.NODE_ENV = 'production';
+  delete process.env.OHANA_ALLOW_DEMO_SEED;
+  try {
+    await assert.rejects(() => sembrarDemo('postgres://invalid'), /OHANA_ALLOW_DEMO_SEED/);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevNodeEnv;
+    if (prevAllowSeed === undefined) delete process.env.OHANA_ALLOW_DEMO_SEED; else process.env.OHANA_ALLOW_DEMO_SEED = prevAllowSeed;
+  }
+
+  // LimitadorAuditoriaError + ErroresHttp ante ráfagas 401/403 y fallo de escritura.
+  const limitador = new LimitadorAuditoriaError(1000, 2, 1);
+  assert.equal(limitador.admitir(100), true);
+  assert.equal(limitador.admitir(101), false); // enVuelo >= maxEnVuelo
+  limitador.liberar();
+  assert.equal(limitador.admitir(200), true);
+  limitador.liberar();
+  assert.equal(limitador.admitir(300), false); // conteoVentana >= maxPorVentana
+  assert.equal(limitador.admitir(1100), true); // nueva ventana
+  limitador.liberar();
+
+  let intentosRegistro = 0;
+  const audError = {
+    registrar: () => {
+      intentosRegistro++;
+      return Promise.reject(new Error('pool saturated'));
+    },
+    listar: () => Promise.resolve([]),
+  };
+  const motorFake: MotorConfigurado = {
+    finalidad: 'ANALISIS_LOCAL', timeoutMs: 1000, analizar: () => Promise.resolve({}),
+  };
+  const limitadorHttp = new LimitadorAuditoriaError(1000, 1, 1);
+  const filtro = new ErroresHttp(motorFake, () => false, audError, limitadorHttp);
+  const ejecutarFiltro = async () => {
+    let statusCode = 0;
+    let body = '';
+    const res = {
+      headersSent: false,
+      setHeader: () => undefined,
+      end: (chunk?: string) => { body = chunk ?? ''; },
+      set statusCode(val: number) { statusCode = val; },
+      get statusCode() { return statusCode; },
+    };
+    const req = { method: 'GET', url: '/api/v1/ninos/' + perfil.id + '/historial' };
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => res,
+        getRequest: () => req,
+      }),
+    };
+    await filtro.catch(new ErrorDominio('sesion'), host as never);
+    return { statusCode, body };
+  };
+  const warnHttp: unknown[] = [];
+  console.warn = (msg: unknown) => { warnHttp.push(msg); };
+  try {
+    const r1 = await ejecutarFiltro();
+    const r2 = await ejecutarFiltro();
+    assert.equal(r1.statusCode, 401);
+    assert.equal(r2.statusCode, 401);
+    assert.equal(intentosRegistro, 1);
+    assert.equal((JSON.parse(r1.body) as { code: string }).code, 'NO_AUTENTICADO');
+    assert.equal((JSON.parse(r2.body) as { code: string }).code, 'NO_AUTENTICADO');
+    assert.ok(warnHttp.some(w => typeof w === 'object' && w !== null && 'evento' in w && w.evento === 'AUDITORIA_ERROR'));
+    assert.ok(warnHttp.some(w => typeof w === 'object' && w !== null && 'evento' in w && w.evento === 'AUDITORIA_RECHAZO_OMITIDA'));
+  } finally {
+    console.warn = warnOrig;
   }
 
   // Arquitectura: cero imports de infraestructura en los nuevos servicio y controlador.
@@ -1017,4 +1134,175 @@ void test('OH-45 | DTOs ARCO/auditoría, ArcoService y pureza SQL de 012_audit_l
   assert.doesNotMatch(sql012, /\bCREATE\s+(?:OR\s+REPLACE\s+)?PROCEDURE\b/i);
   assert.doesNotMatch(sql012, /\bLANGUAGE\s+plpgsql\b/i);
   assert.doesNotMatch(sql012, /\bSECURITY\s+DEFINER\b/i);
+});
+
+void test('OH-31 CA-02 | dominio ABC y respaldo local operan con adaptador de prueba simulando Gemini caído', async () => {
+  let llamadasExternas = 0;
+  let modoExterno: 'caido503' | 'timeout' = 'caido503';
+  const externoCaido: MotorConfigurado = {
+    finalidad: 'ANALISIS_EXTERNO_IA',
+    timeoutMs: 40,
+    analizar: (_categoria, cancelacion) => {
+      llamadasExternas++;
+      if (modoExterno === 'caido503') return Promise.reject(new ErrorDominio('indisponible'));
+      return new Promise<never>((_resolve, reject) => {
+        cancelacion.addEventListener('abort', () => reject(new ErrorDominio('indisponible')), { once: true });
+      });
+    },
+  };
+  const local = new MotorPedagogicoLocal();
+  const crisisRepoDouble: Pick<CrisisRepository, 'antecedentesRecientes' | 'registrar' | 'reenviado' | 'conteos' | 'reporteBasico'> = {
+    antecedentesRecientes: () => Promise.resolve([{ antecedente: 'RUIDO' }, { antecedente: 'RUIDO' }, { antecedente: 'RUIDO' }]),
+    registrar: (perfilId, autorId, abc, recurso) => Promise.resolve({
+      ...abc, perfilId, id: randomUUID(), autorId, momento: new Date(),
+      tecnica: recurso.tecnica, video: recurso.video, efectividad: null, valoradaEn: null, cerradoEn: null,
+    }),
+    reenviado: () => Promise.resolve(undefined),
+    conteos: () => Promise.resolve([]),
+    reporteBasico: () => Promise.resolve({ total: 3, si: 1, parcial: 1, no: 0, sinValoracion: 1 }),
+  };
+  const perfilesRepoDouble: Pick<PerfilesRepository, 'tieneExpediente' | 'pautas'> = {
+    tieneExpediente: () => Promise.resolve(true),
+    pautas: () => Promise.resolve([]),
+  };
+  const perfilesDouble = {
+    conPermisoAnalisis: <T>(_adulto: Adulto, _id: string, fn: (repo: CrisisRepository, perfiles: PerfilesRepository) => Promise<T>) =>
+      fn(crisisRepoDouble as CrisisRepository, perfilesRepoDouble as PerfilesRepository),
+    conDocente: <T>(_adulto: Adulto, _id: string, fn: (repo: PerfilesRepository) => Promise<T>) =>
+      fn(perfilesRepoDouble as PerfilesRepository),
+    autorizado: <T>(_adulto: Adulto, _id: string, _uso: string, fn: (repo: CrisisRepository) => Promise<T>) =>
+      fn(crisisRepoDouble as CrisisRepository),
+  } as unknown as PerfilesService;
+
+  const analisisSvc = new AnalisisService(perfilesDouble, externoCaido, local);
+  assert.equal(analisisSvc.finalidad, 'ANALISIS_EXTERNO_IA');
+  const dece: Adulto = { id: randomUUID(), rol: 'DECE_INCLUSION' };
+  const docente: Adulto = { id: randomUUID(), rol: 'DOCENTE' };
+
+  // generar() propaga indisponible ante 503 y ante timeout sin bloquear el resto del dominio.
+  await assert.rejects(analisisSvc.generar(dece, perfil.id, 'AULA'), { motivo: 'indisponible' });
+  modoExterno = 'timeout';
+  await assert.rejects(analisisSvc.generar(dece, perfil.id, 'AULA'), { motivo: 'indisponible' });
+
+  // diac() activa el respaldo local determinista ante 503 y ante timeout.
+  const expedienteId = randomUUID();
+  modoExterno = 'caido503';
+  const diac503 = await analisisSvc.diac(dece, perfil.id, expedienteId, 2);
+  assert.equal(diac503.respaldoLocal, true);
+  assert.equal(diac503.requiereValidacionHumana, true);
+  assert.equal(diac503.aprobado, false);
+
+  modoExterno = 'timeout';
+  const diacTimeout = await analisisSvc.diac(dece, perfil.id, expedienteId, 1);
+  assert.equal(diacTimeout.respaldoLocal, true);
+  assert.equal(diacTimeout.requiereValidacionHumana, true);
+
+  // chat() opera exclusivamente con el motor local (cero llamadas al adaptador externo).
+  const llamadasAntesChat = llamadasExternas;
+  const respuestaChat = await analisisSvc.chat(docente, perfil.id, '¿Qué hago si hay mucho ruido?');
+  assert.ok(respuestaChat.respuesta.length > 0);
+  assert.equal(llamadasExternas, llamadasAntesChat);
+
+  // CrisisService (ABC, catálogo y reporte básico) no depende de MotorAnalisisIAPort ni red.
+  const crisisSvc = new CrisisService(perfilesDouble, {
+    catalogo: () => base,
+    contenido: () => undefined,
+  });
+  const episodio = await crisisSvc.registrar(docente, {
+    perfilId: perfil.id, antecedente: 'RUIDO', conducta: 'LLANTO', consecuencia: 'PAUSA',
+  });
+  assert.equal(episodio.recurso.tecnica, 'A');
+  assert.deepEqual(await crisisSvc.catalogo(docente, perfil.id), base);
+  assert.deepEqual(await crisisSvc.reporteBasico(dece, perfil.id),
+    { total: 3, si: 1, parcial: 1, no: 0, sinValoracion: 1 });
+});
+
+void test('OH-31 CA-04 | fronteras de contexto, cero infraestructura en servicios/controladores y cero reglas de negocio en SQL (001-012)', () => {
+  const raizBackend = path.resolve(__dirname, '../..');
+  const leerArchivosTs = (subcarpeta: string) => {
+    const dir = path.join(raizBackend, 'src', subcarpeta);
+    return fs.readdirSync(dir)
+      .filter(nombre => nombre.endsWith('.ts'))
+      .map(nombre => ({ nombre, contenido: fs.readFileSync(path.join(dir, nombre), 'utf8') }));
+  };
+
+  // Servicios y controladores no importan repositorios, paquetes de infraestructura ni fetch directo.
+  for (const carpeta of ['services', 'controllers'] as const) {
+    for (const archivo of leerArchivosTs(carpeta)) {
+      const ruta = `${carpeta}/${archivo.nombre}`;
+      assert.doesNotMatch(archivo.contenido, /from\s+['"]\.{1,2}\/repositories\//, `${ruta} importa repositories`);
+      assert.doesNotMatch(archivo.contenido, /from\s+['"](?:pg|exceljs|koffi|mespeak)['"]/, `${ruta} importa paquete de infraestructura`);
+      assert.doesNotMatch(archivo.contenido, /\bfetch\s*\(/, `${ruta} invoca fetch directamente`);
+    }
+  }
+
+  // Lista cerrada de tablas permitidas por repositorio de contexto.
+  const tablasPermitidas: Record<string, string[]> = {
+    'identidad.repository.ts': ['users', 'sesiones'],
+    'crisis.repository.ts': ['registros_crisis_abc'],
+    'directorio.repository.ts': ['courses', 'directory_teachers', 'students', 'teacher_assignments'],
+    'documentos.repository.ts': ['private_documents', 'pending_document_uploads'],
+    'importaciones.repository.ts': ['courses', 'imported_students_map', 'student_imports', 'students'],
+    'auditoria.repository.ts': ['audit_logs'],
+    'arco.repository.ts': [
+      'diac_validaciones', 'clinical_records', 'classroom_guidelines', 'observaciones_aula',
+      'registros_crisis_abc', 'private_documents', 'imported_students_map', 'consentimientos_lopdp',
+      'students', 'arco_pending_cleanups',
+    ],
+    'perfiles.repository.ts': [
+      'students', 'courses', 'users', 'consentimientos_lopdp',
+      'classroom_guidelines', 'observaciones_aula', 'clinical_records', 'diac_validaciones',
+    ],
+  };
+  const palabrasReservadas = new Set(['recientes', 'un', 'otra']);
+  for (const [archivo, permitidas] of Object.entries(tablasPermitidas)) {
+    const contenido = fs.readFileSync(path.join(raizBackend, 'src', 'repositories', archivo), 'utf8');
+    // Ignorar comentarios de línea para no confundir prosa con SQL.
+    const sinComentarios = contenido.replace(/\/\/.*$/gm, '');
+    const encontradas = new Set<string>();
+    for (const match of sinComentarios.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+([a-z_][a-z0-9_]*)\b/gi)) {
+      const tabla = match[1]!.toLowerCase();
+      if (palabrasReservadas.has(tabla)) continue;
+      // Ignorar alias o palabras en literales SQL como "FROM (" o CTEs conocidas.
+      if (tabla === 'pg_roles' || tabla === 'pg_class') continue;
+      encontradas.add(tabla);
+    }
+    const noPermitidas = [...encontradas].filter(t => !permitidas.includes(t));
+    assert.deepEqual(noPermitidas, [], `${archivo} referencia tablas fuera de su contexto: ${noPermitidas.join(', ')}`);
+  }
+
+  // Migraciones 001..012: solo DDL, RLS, índices y los 11 helpers LANGUAGE sql STABLE (sin triggers ni procedimientos).
+  const dirMigraciones = path.join(raizBackend, 'migrations');
+  const archivosSql = fs.readdirSync(dirMigraciones).filter(f => f.endsWith('.sql')).sort();
+  assert.deepEqual(archivosSql, [
+    '001_core.sql', '002_institutions.sql', '003_rls.sql', '004_directorio.sql',
+    '005_cierre.sql', '006_analisis_local.sql', '007_analisis_externo.sql',
+    '008_aula_diac.sql', '009_documentos_privados.sql', '010_importaciones_escolares.sql',
+    '011_documentos_historial.sql', '012_audit_logs_arco.sql',
+  ]);
+  const migrateTs = fs.readFileSync(path.join(raizBackend, 'src', 'migrate.ts'), 'utf8');
+  for (const archivo of archivosSql) {
+    assert.ok(migrateTs.includes(`'${archivo}'`), `migrate.ts omite ${archivo}`);
+  }
+  const helpersPermitidos = new Set([
+    'app_institution_id', 'app_user_id', 'app_role', 'app_session_hash', 'app_login_email',
+    'app_is_member', 'app_psychologist_consent', 'app_permiso_aula', 'app_valid_family_ids',
+    'app_arco_student_id', 'app_titular_arco',
+  ]);
+  const funcionesEncontradas: string[] = [];
+  for (const archivo of archivosSql) {
+    const sql = fs.readFileSync(path.join(dirMigraciones, archivo), 'utf8')
+      .replace(/--.*$/gm, '');
+    assert.doesNotMatch(sql, /\bCREATE\s+TRIGGER\b/i, `${archivo} contiene CREATE TRIGGER`);
+    assert.doesNotMatch(sql, /\bCREATE\s+(?:OR\s+REPLACE\s+)?PROCEDURE\b/i, `${archivo} contiene PROCEDURE`);
+    assert.doesNotMatch(sql, /\bLANGUAGE\s+plpgsql\b/i, `${archivo} usa plpgsql`);
+    assert.doesNotMatch(sql, /\bDO\s+\$\$/i, `${archivo} contiene bloque DO`);
+    for (const fn of sql.matchAll(/\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([a-z_][a-z0-9_]*)\s*\([\s\S]*?(?=;|\bBEGIN\s+ATOMIC\b|\bRETURN\b)/gi)) {
+      const nombre = fn[1]!.toLowerCase();
+      assert.ok(helpersPermitidos.has(nombre), `${archivo} define función no listada: ${nombre}`);
+      assert.match(fn[0], /\bLANGUAGE\s+sql\s+STABLE\b/i, `${archivo}:${nombre} debe ser LANGUAGE sql STABLE`);
+      funcionesEncontradas.push(nombre);
+    }
+  }
+  assert.deepEqual([...new Set(funcionesEncontradas)].sort(), [...helpersPermitidos].sort());
 });
