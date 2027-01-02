@@ -1,0 +1,16 @@
+/* Importar estudiantes (OH-46). Todos los colores salen de tokens.css. */
+.importar { margin-top: var(--e5); }
+/* Líneas de hasta 70 caracteres. Las letras son en promedio más angostas que el 0 con que se mide ch. */
+.importar .permiso p:not(.login-error), .importar .permiso li, .importar .login-error span { max-width: 49ch; }
+.importar .boton { max-width: 100%; }
+.importar-columnas, .importar-errores, .importar-errores ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; font-size: min(1.125rem, 5vw * var(--escala)); line-height: 1.5; }
+.importar-nombre { overflow-wrap: anywhere; }
+.importar-anuncio { font-weight: 700; }
+.importar-anuncio:empty { margin-top: calc(-1 * var(--e4)); }
+.importar-conteos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: var(--e3); width: 100%; margin: 0; }
+.importar-conteos div { padding: var(--e3); border: 1px solid var(--borde-control); border-radius: var(--radio); background: var(--fondo); }
+.importar-conteos dt { font-size: 1rem; line-height: 1.4; }
+.importar-conteos dd { margin: 0; color: var(--texto); font-size: 1.5rem; font-weight: 700; line-height: 1.3; }
+.importar-errores { width: 100%; }
+.importar-errores > li { padding: var(--e3); border: 1px solid var(--borde-control); border-left: 4px solid var(--alerta); border-radius: var(--radio); }
+.importar .boton[aria-disabled='true'] { border-style: dashed; color: var(--texto-suave); background: var(--superficie); cursor: not-allowed; }
