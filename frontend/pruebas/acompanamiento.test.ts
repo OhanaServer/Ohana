@@ -752,3 +752,17 @@ for (const [rol, ruta] of [['DOCENTE', '/docente'], ['REPRESENTANTE', '/familia'
     assert.equal(router.state.location.pathname, ruta)
   })
 }
+
+for (const [rol, ruta, titulo] of [['DECE_INCLUSION', '/inclusion', 'Espacio de Inclusión'], ['REPRESENTANTE', '/familia', 'Espacio familiar']]) {
+  test(`OH-23: con sesión de ${rol}, la ayuda en crisis vuelve a ${ruta} y conserva la sesión`, async t => {
+    const { router, cuantas } = await abrirEn(t, '/crisis', { 'GET /api/v1/catalogo': sinRed }, rol)
+    assert.match(pagina(), /El registro lo hace el docente\. La ayuda funciona igual sin registrar\./)
+    assert.doesNotMatch(pagina(), /inicia sesión como docente|Volver al inicio|Registrar en tres toques/)
+    assert.ok(boton('Mostrar video al niño'))
+    await act(async () => enlace('Volver a mi espacio')!.click())
+    assert.equal(router.state.location.pathname, ruta)
+    assert.equal(document.querySelector('h1')!.textContent, titulo)
+    assert.ok(boton('Cerrar sesión'))
+    assert.equal(cuantas('POST /api/v1/auth/logout'), 0)
+  })
+}
