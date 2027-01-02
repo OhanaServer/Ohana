@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/main.js",
     "migrate": "node dist/src/migrate.js",
+    "seed": "node dist/src/seed.js",
     "openapi:export": "npm run build && node dist/src/openapi/exportar.js",
     "test": "npm run build && node --test dist/test/unit.test.js dist/test/abc.e2e.test.js dist/test/instituciones.e2e.test.js dist/test/contrato.e2e.test.js",
     "test:rls": "npm run build && node --test dist/test/instituciones.e2e.test.js",

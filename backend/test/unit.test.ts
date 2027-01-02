@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
 import {
-  analisis, chat, cierre, consultaVoz, diac, nuevoPerfil, observacion, seleccion, tresToques, validacionDiac, valoracion,
+  analisis, chat, cierre, consultaAuditoria, consultaVoz, diac, nuevoPerfil, observacion, seleccion,
+  supresionArco, tresToques, validacionDiac, valoracion,
 } from '../src/dtos/requests';
 import type { Adulto, Consentimiento, Recurso } from '../src/entities/domain';
 import { priorizar } from '../src/services/crisis.service';
@@ -28,7 +30,8 @@ import ExcelJS from 'exceljs';
 import { ErrorDominio } from '../src/entities/errores';
 import { configurarMinio, firmarSolicitudS3, MinioS3Adapter, validarClaveOpaca } from '../src/repositories/minio-s3.adapter';
 import { decodificarBase64Estricto, DocumentosService, validarContenidoDocumento } from '../src/services/documentos.service';
-import type { DocumentosRepository, Repositorios, Transacciones } from '../src/ports/output';
+import type { ArcoRepository, AuditoriaPort, DocumentosRepository, Repositorios, Transacciones } from '../src/ports/output';
+import { ArcoService } from '../src/services/arco.service';
 import { leerFilasImportacion, type MapeadorColumnas } from '../src/services/importacion-parser';
 import { evaluarImportacion } from '../src/services/importaciones.service';
 import { validarZipXlsx } from '../src/services/zip-validator';
@@ -924,4 +927,94 @@ void test('OH-40 G4 | las tres selecciones bastan sin audio, IA o valoración', 
   for (const extra of [{ audio: [] }, { aprobado: true }, { perfilId: randomUUID() }, { efectividad: 'OTRA' }]) {
     assert.ok(!tresToques.safeParse({ ...abcVoz, ...extra }).success);
   }
+});
+
+void test('OH-45 | DTOs ARCO/auditoría, ArcoService y pureza SQL de 012_audit_logs_arco.sql', async () => {
+  // DTOs estrictos.
+  assert.deepEqual(supresionArco.parse({ confirmacion: 'SUPRIMIR' }), { confirmacion: 'SUPRIMIR' });
+  for (const invalido of [{}, { confirmacion: 'BORRAR' }, { confirmacion: 'SUPRIMIR', extra: 1 }]) {
+    assert.equal(supresionArco.safeParse(invalido).success, false);
+  }
+  const ref = randomUUID();
+  assert.deepEqual(consultaAuditoria.parse({ limite: '10', desde: '0', referencia: ref }), {
+    limite: '10', desde: '0', referencia: ref,
+  });
+  assert.equal(consultaAuditoria.safeParse({ referencia: 'no-uuid' }).success, false);
+
+  // ArcoService exige titular, limpia MinIO vía puerto y audita COMPLETADO o PARCIAL sin PII.
+  const titular: Adulto = { id: randomUUID(), rol: 'REPRESENTANTE' };
+  const otroTitular: Adulto = { id: randomUUID(), rol: 'FAMILIA' };
+  const dece: Adulto = { id: randomUUID(), rol: 'DECE_INCLUSION' };
+  const eliminacionesStorage: string[] = [];
+  const eventosAuditoria: { accion: string; resultado: string; actor?: Adulto }[] = [];
+  let fallarStorage = false;
+  const fakeArco: ArcoRepository = {
+    suprimirPerfil: () => Promise.resolve({
+      objectKeys: ['inst/a/1'],
+      eliminados: {
+        diacValidaciones: 1, expedientesClinicos: 1, pautasAula: 1, observacionesAula: 1,
+        episodiosAbc: 3, documentos: 1, importacionesMapa: 0, consentimientos: 4, perfiles: 1,
+      },
+    }),
+  };
+  const fakeDb: Transacciones = {
+    ejecutar: op => op({
+      perfiles: { bloquear: (id: string) => Promise.resolve({ id, familiaId: titular.id, alias: 'Sol', edad: 5 }) },
+      arco: fakeArco,
+    } as unknown as Repositorios),
+  };
+  const fakeStorage = {
+    guardar: () => Promise.resolve(),
+    leer: () => Promise.resolve(undefined),
+    eliminar: (clave: string) => {
+      if (fallarStorage) return Promise.reject(new Error('minio down'));
+      eliminacionesStorage.push(clave);
+      return Promise.resolve();
+    },
+  };
+  const fakeAuditoria: AuditoriaPort = {
+    registrar: entrada => {
+      eventosAuditoria.push(entrada);
+      return Promise.resolve(ref);
+    },
+    listar: () => Promise.resolve([]),
+  };
+  const svc = new ArcoService(fakeDb, fakeStorage, fakeAuditoria);
+  await assert.rejects(svc.suprimir(dece, perfil.id), { motivo: 'permiso' });
+  await assert.rejects(svc.suprimir(otroTitular, perfil.id), { motivo: 'permiso' });
+  assert.throws(() => svc.listarAuditoria(titular, { limite: 10, desde: 0 }), { motivo: 'permiso' });
+
+  const ok = await svc.suprimir(titular, perfil.id);
+  assert.equal(ok.suprimido, true);
+  assert.equal(ok.referenciaAuditoria, ref);
+  assert.equal(ok.eliminados.objetosMinio, 1);
+  assert.deepEqual(eliminacionesStorage, ['inst/a/1']);
+  assert.equal(eventosAuditoria[0]?.resultado, 'COMPLETADO');
+
+  fallarStorage = true;
+  const errOrig = console.error;
+  console.error = () => undefined;
+  try {
+    const parcial = await svc.suprimir(titular, perfil.id);
+    assert.equal(parcial.eliminados.objetosMinio, 0);
+    assert.equal(eventosAuditoria[1]?.resultado, 'PARCIAL');
+  } finally {
+    console.error = errOrig;
+  }
+
+  // Arquitectura: cero imports de infraestructura en los nuevos servicio y controlador.
+  const raiz = path.resolve(__dirname, '../..');
+  for (const rel of ['src/services/arco.service.ts', 'src/controllers/arco.controller.ts']) {
+    const src = fs.readFileSync(path.join(raiz, rel), 'utf8');
+    assert.doesNotMatch(src, /from\s+['"]\.{1,2}\/repositories\//);
+    assert.doesNotMatch(src, /from\s+['"](?:pg|exceljs|koffi|mespeak)['"]/);
+    assert.doesNotMatch(src, /\bfetch\s*\(/);
+  }
+  // Pureza SQL de la migración 012.
+  const sql012 = fs.readFileSync(path.join(raiz, 'migrations/012_audit_logs_arco.sql'), 'utf8')
+    .replace(/--.*$/gm, '');
+  assert.doesNotMatch(sql012, /\bCREATE\s+TRIGGER\b/i);
+  assert.doesNotMatch(sql012, /\bCREATE\s+(?:OR\s+REPLACE\s+)?PROCEDURE\b/i);
+  assert.doesNotMatch(sql012, /\bLANGUAGE\s+plpgsql\b/i);
+  assert.doesNotMatch(sql012, /\bSECURITY\s+DEFINER\b/i);
 });

@@ -22,7 +22,8 @@ const tablas = ['institutions', 'courses', 'students', 'users', 'teacher_assignm
   'clinical_records', 'classroom_guidelines'];
 const protegidas = [...tablas, 'registros_crisis_abc', 'sesiones', 'consentimientos_lopdp',
   'observaciones_aula', 'diac_validaciones',
-  'private_documents', 'pending_document_uploads', 'student_imports', 'imported_students_map'];
+  'private_documents', 'pending_document_uploads', 'student_imports', 'imported_students_map',
+  'audit_logs'];
 
 function institucion() {
   return {
@@ -110,8 +111,9 @@ void test('OH-10 G1 | migraciones repetibles, RLS, claves compuestas y asignacio
   assert.deepEqual(registro.rows.map(r => r.archivo),
     ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql',
       '006_analisis_local.sql','007_analisis_externo.sql','008_aula_diac.sql',
-      '009_documentos_privados.sql','010_importaciones_escolares.sql','011_documentos_historial.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 1, 4, 2, 1]);
+      '009_documentos_privados.sql','010_importaciones_escolares.sql','011_documentos_historial.sql',
+      '012_audit_logs_arco.sql']);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 1, 4, 2, 1, 1]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -519,7 +521,8 @@ void test('OH-19 RLS | DIAC vinculado al expediente, versiones concurrentes y re
     assert.equal((await leer(actor)).rowCount, 0);
     await assert.rejects(validar(actor), { code: '42501' });
   }
-  await assert.rejects(sesion(i, i.dece, sql => sql.query('DELETE FROM diac_validaciones')), { code: '42501' });
+  // DECE no puede borrar validaciones DIAC firmadas (RLS restrictiva ARCO: 0 filas afectadas).
+  assert.equal((await sesion(i, i.dece, sql => sql.query('DELETE FROM diac_validaciones'))).rowCount, 0);
   await permitir('RETIRAR');
   assert.equal((await leer(i.dece)).rowCount, 0);
   await assert.rejects(validar(i.dece), { code: '42501' });
@@ -811,4 +814,47 @@ void test('OH-43 RLS | estudiantes importados con familia_id NULL fallan cerrado
       assert.equal(rows.length, 0);
     });
   }
+});
+
+void test('OH-45 RLS | audit_logs es append-only por institución y DELETE ARCO protege el perfil de control', async () => {
+  const refA = randomUUID();
+  const refB = randomUUID();
+  await sesion(a, a.dece, sql => sql.query(
+    `INSERT INTO audit_logs (accion, resultado, referencia_auditoria, actor_id, rol)
+     VALUES ('ACCESO_HISTORIAL', 'PERMITIDO', $1, $2, $3)`,
+    [refA, a.dece.id, a.dece.rol],
+  ));
+  await sesion(b, b.dece, sql => sql.query(
+    `INSERT INTO audit_logs (accion, resultado, referencia_auditoria, actor_id, rol)
+     VALUES ('ACCESO_HISTORIAL', 'RECHAZADO_403', $1, $2, $3)`,
+    [refB, b.dece.id, b.dece.rol],
+  ));
+  // Solo DECE de la propia institución lee audit_logs.
+  await sesion(a, a.dece, async sql => {
+    const { rows } = await sql.query<{ referencia_auditoria: string }>('SELECT referencia_auditoria FROM audit_logs');
+    assert.ok(rows.some(r => r.referencia_auditoria === refA));
+    assert.ok(!rows.some(r => r.referencia_auditoria === refB));
+  });
+  for (const noDece of [a.familia, a.docente, a.externo]) {
+    await sesion(a, noDece, async sql => {
+      assert.equal((await sql.query('SELECT 1 FROM audit_logs')).rowCount, 0);
+    });
+  }
+  // append-only: el rol de la API no tiene UPDATE ni DELETE sobre audit_logs.
+  await assert.rejects(sesion(a, a.dece, sql => sql.query("UPDATE audit_logs SET resultado='ERROR'")), { code: '42501' });
+  await assert.rejects(sesion(a, a.dece, sql => sql.query('DELETE FROM audit_logs')), { code: '42501' });
+
+  // Sin app.arco_student_id, ni siquiera el titular puede borrar su perfil ni el de control.
+  await sesion(a, a.familia, async sql => {
+    assert.equal((await sql.query('DELETE FROM students WHERE id=$1', [a.estudiante])).rowCount, 0);
+    assert.equal((await sql.query('DELETE FROM students WHERE id=$1', [a.otroEstudiante])).rowCount, 0);
+  });
+  // Con app.arco_student_id fijado en otro estudiante, tampoco puede borrar el ajeno.
+  await sesion(a, a.familia, async sql => {
+    await sql.query("SELECT set_config('app.arco_student_id', $1, true)", [a.otroEstudiante]);
+    assert.equal((await sql.query('DELETE FROM students WHERE id=$1', [a.otroEstudiante])).rowCount, 0);
+    assert.equal((await sql.query('DELETE FROM students WHERE id=$1', [a.estudiante])).rowCount, 0);
+  });
+  assert.equal((await admin.query('SELECT 1 FROM students WHERE id=$1', [a.estudiante])).rowCount, 1);
+  assert.equal((await admin.query('SELECT 1 FROM students WHERE id=$1', [a.otroEstudiante])).rowCount, 1);
 });

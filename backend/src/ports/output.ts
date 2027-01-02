@@ -1,7 +1,8 @@
 import type {
-  ABC, Adulto, Categoria, Consentimiento, Conteo, ContextoAutenticado, Cuenta, Curso, Docente,
-  CamposDiac, DiacValidado, DocumentoAlmacenado, DocumentoPrivado, Efectividad, Episodio, Estudiante,
-  Grado, Observacion, Pauta, Perfil, Recurso, ReporteBasico, Rol, TipoDocumento,
+  ABC, AccionAuditoria, Adulto, Categoria, Consentimiento, Conteo, ConteoEliminacionArco, ContextoAutenticado,
+  Cuenta, Curso, Docente, CamposDiac, DiacValidado, DocumentoAlmacenado, DocumentoPrivado, Efectividad,
+  Episodio, Estudiante, Grado, Observacion, Paginacion, Pauta, Perfil, Recurso, RegistroAuditoria,
+  ReporteBasico, ResultadoAuditoria, Rol, TipoDocumento,
 } from '../entities/domain';
 
 export const IDENTIDAD = Symbol('IdentidadRepository');
@@ -11,6 +12,28 @@ export const TOKENS = Symbol('Tokens');
 export const MOTOR_ANALISIS = Symbol('MotorAnalisisIAPort');
 export const DOCUMENTOS_STORAGE = Symbol('AlmacenamientoDocumentoPort');
 export const VOZ_LOCAL = Symbol('VozLocalPort');
+export const AUDITORIA = Symbol('AuditoriaPort');
+
+export interface EntradaAuditoria {
+  accion: AccionAuditoria;
+  resultado: ResultadoAuditoria;
+  referenciaAuditoria?: string;
+  actor?: Adulto;
+}
+
+export interface AuditoriaPort {
+  registrar(entrada: EntradaAuditoria): Promise<string>;
+  listar(actor: Adulto, opciones: Paginacion & { referencia?: string }): Promise<RegistroAuditoria[]>;
+}
+
+export interface ResultadoEliminacionArco {
+  objectKeys: string[];
+  eliminados: ConteoEliminacionArco;
+}
+
+export interface ArcoRepository {
+  suprimirPerfil(perfilId: string): Promise<ResultadoEliminacionArco>;
+}
 
 export interface VozLocalPort {
   reconocer(pcm: Buffer, cancelacion: AbortSignal, modo?: 'libre'): Promise<unknown>;
@@ -119,6 +142,7 @@ export interface Repositorios {
   directorio: DirectorioRepository;
   documentos: DocumentosRepository;
   importaciones: ImportacionesRepository;
+  arco: ArcoRepository;
 }
 export interface Transacciones {
   ejecutar<T>(operacion: (repos: Repositorios) => Promise<T>): Promise<T>;

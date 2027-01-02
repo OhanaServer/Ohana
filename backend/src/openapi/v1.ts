@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { errores, type EstadoError } from '../controllers/errores';
 import * as dto from '../dtos/requests';
-import { rolesInstitucionales, rolesV1, tiposDocumentoPermitidos, tramos, valoraciones } from '../entities/domain';
+import {
+  accionesAuditoria, resultadosAuditoria, roles, rolesInstitucionales, rolesV1,
+  tiposDocumentoPermitidos, tramos, valoraciones,
+} from '../entities/domain';
 import { aviso, avisoAnalisis, avisoAnalisisExterno } from '../services/perfiles.service';
 import * as ej from './ejemplos';
 
@@ -84,6 +87,31 @@ const resultadoImportacion = z.strictObject({
   reintento: z.boolean(),
   aceptados: cantidad,
   yaRegistrados: cantidad,
+});
+const registroAuditoria = z.strictObject({
+  id: dto.uuid,
+  fecha,
+  accion: z.enum(accionesAuditoria),
+  resultado: z.enum(resultadosAuditoria),
+  referenciaAuditoria: dto.uuid,
+  actorId: dto.uuid.nullable(),
+  rol: z.enum(roles).nullable(),
+});
+const resultadoSupresionArco = z.strictObject({
+  suprimido: z.literal(true),
+  referenciaAuditoria: dto.uuid,
+  eliminados: z.strictObject({
+    diacValidaciones: cantidad,
+    expedientesClinicos: cantidad,
+    pautasAula: cantidad,
+    observacionesAula: cantidad,
+    episodiosAbc: cantidad,
+    documentos: cantidad,
+    importacionesMapa: cantidad,
+    consentimientos: cantidad,
+    perfiles: cantidad,
+    objetosMinio: cantidad,
+  }),
 });
 const resultadoDiac = borrador.extend({
   expedienteId: dto.uuid,
@@ -370,6 +398,25 @@ export const documento = {
           errores: [409, 422],
           parametros: [parametro('Idempotency-Key', 'header', dto.claveImportacion, ej.claveReenvio, true)],
         }),
+    },
+    '/auditoria': {
+      get: operacion('listarAuditoria',
+        'DECE_INCLUSION · Consulta registros mínimos de audit_logs de la institución (sin PII, audio, documentos ni notas clínicas).',
+        json(z.strictObject({ registros: z.array(registroAuditoria), limite: z.int().min(1).max(100), desde: cantidad }),
+          { registros: [ej.registroAuditoria], limite: 25, desde: 0 }),
+        {
+          parametros: [
+            parametro('limite', 'query', dto.pagina.shape.limite.unwrap(), '25'),
+            parametro('desde', 'query', dto.pagina.shape.desde.unwrap(), '0'),
+            parametro('referencia', 'query', dto.uuid, ej.traceId),
+          ],
+        }),
+    },
+    '/ninos/{id}/supresion-arco': {
+      post: operacion('suprimirPerfilArco',
+        'Titular FAMILIA o REPRESENTANTE · Ejecuta supresión ARCO del perfil y sus referencias (PostgreSQL y objetos MinIO) y registra el resultado en audit_logs sin contenido sensible.',
+        json(resultadoSupresionArco, ej.resultadoSupresionArco),
+        { parametros: [id], body: json(dto.supresionArco, { confirmacion: 'SUPRIMIR' }) }),
     },
     '/videos/{clave}': { get: {
       operationId: 'videoLocal', summary: 'Reproducir video local', security: [],

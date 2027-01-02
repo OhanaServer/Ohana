@@ -292,6 +292,27 @@ El orden base es CIRCULO y luego HORIZONTE. Para v1 se eligió la media por téc
 
 Los MP4 sintéticos originales duran ocho segundos, sin audio ni datos personales. Se generaron localmente con FFmpeg. No se necesitan FFmpeg, Gemini, MinIO, CDN ni claves de proveedor para ejecutar el servicio.
 
+## [OH-45](https://arquitectura5.atlassian.net/browse/OH-45) · Flujo ABC sin Gemini, semillas, `audit_logs` y supresión ARCO
+
+### Semillas ficticias de dos instituciones (`CA-01`)
+
+- Desde `backend/`, tras ejecutar `npm run build` y `npm run migrate`, ejecuta `npm run seed` con `MIGRATION_DATABASE_URL` (cuenta propietaria) para cargar de forma **idempotente** dos instituciones ficticias (`Institución Semilla A` / `Ohana v1` e `Institución Semilla B`), cada una con cursos `INFANTIL` y `ADOLESCENTE`, cuentas sintéticas (`DECE_INCLUSION`, `DOCENTE`, `REPRESENTANTE`, `FAMILIA`, `PSICOLOGO` con dominio `@example.test`), asignaciones, dos estudiantes (perfil principal + perfil de control), expediente sintético, pauta autorizada y consentimientos vigentes.
+- Con `IA_PROVIDER=local` (Gemini desconectado/deshabilitado), repetir una crisis ABC con las mismas entradas devuelve exactamente la misma alternativa local determinista y mantiene el registro ABC disponible.
+
+### Auditoría sin contenido sensible (`CA-02`)
+
+- La migración `012_audit_logs_arco.sql` crea la tabla **`audit_logs`** bajo **`FORCE RLS`** multi-institución y en modo *append-only* para el rol de la API (`SELECT` solo para `DECE_INCLUSION` de la institución e `INSERT` acotado).
+- Solo almacena `id`, `institution_id`, `fecha`, `accion`, `resultado`, `referencia_auditoria`, `actor_id` y `rol`. No contiene columnas ni payloads de audio, documentos, notas clínicas, texto libre ni PII.
+- El puerto `AuditoriaPort` (`PgAuditoria`) registra accesos autorizados, accesos rechazados (`401`/`403`, vinculando `referenciaAuditoria === traceId`), decisiones de consentimiento y resultados de supresión ARCO.
+- Consulta: `GET /api/v1/auditoria?limite=25&desde=0&referencia=<UUID>` (exclusivo de `DECE_INCLUSION`).
+
+### Supresión ARCO autorizada (`CA-03`)
+
+- `POST /api/v1/ninos/{id}/supresion-arco` con cuerpo `{"confirmacion":"SUPRIMIR"}` (exclusivo del titular `FAMILIA` o `REPRESENTANTE` dueño del perfil).
+- La migración `012_audit_logs_arco.sql` agrega los helpers `LANGUAGE sql STABLE` (`app_arco_student_id` y `app_titular_arco`, sin `SECURITY DEFINER`, sin triggers ni procedimientos de negocio) y políticas RLS que habilitan el `DELETE` únicamente cuando `app.arco_student_id` coincide con el perfil del titular dentro de la transacción de supresión.
+- Elimina en orden de dependencias los registros del perfil (`diac_validaciones`, `clinical_records`, `classroom_guidelines`, `observaciones_aula`, `registros_crisis_abc`, `private_documents`, `imported_students_map`, `consentimientos_lopdp` y `students`), elimina los objetos referenciados en MinIO mediante `AlmacenamientoDocumentoPort`, y registra `SUPRESION_ARCO` (`COMPLETADO` o `PARCIAL`) en `audit_logs` sin contenido sensible.
+- Si se retiró previamente `REGISTRO_ABC` o `HISTORIAL`, el titular aún puede completar la supresión ARCO de su perfil. El perfil de control (en la misma institución y en la segunda institución) permanece intacto.
+
 ## Límites de esta entrega
 
 La familia crea y administra sus perfiles. Las cuentas profesionales requieren aprovisionamiento por el operador autorizado. La acreditación profesional, representación legal y verificación del correo quedan pendientes para producción. La edad se registra en años cumplidos y la actualiza la familia. Se usa scrypt para las claves y se persiste solo la huella del token de sesión. El despliegue público requiere revisar controles operativos, límites de solicitudes, transporte seguro, conservación, borrado y canales de derechos. El aviso de ejemplo y los controles de privacidad no acreditan cumplimiento jurídico de la LOPDP.

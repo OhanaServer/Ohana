@@ -67,3 +67,9 @@ export const pagina = z.strictObject({
   limite: z.string().regex(/^([1-9][0-9]?|100)$/).optional(),
   desde: z.string().regex(/^(0|[1-9][0-9]{0,8})$/).optional(),
 });
+export const supresionArco = z.strictObject({ confirmacion: z.literal('SUPRIMIR') });
+export const consultaAuditoria = z.strictObject({
+  limite: pagina.shape.limite,
+  desde: pagina.shape.desde,
+  referencia: uuid.optional(),
+});
