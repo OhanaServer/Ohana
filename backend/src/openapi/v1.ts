@@ -325,18 +325,18 @@ export const documento = {
       json(catalogo, { recursos: [ej.recurso, ej.horizonte], aviso }), { publico: true }) },
     '/documentos': {
       get: operacion('listarDocumentos',
-        'DECE_INCLUSION · Lista referencias mínimas de documentos privados de la institución sin exponer objectKey ni URL pública.',
+        'DECE_INCLUSION · Lista documentos institucionales y de estudiantes con HISTORIAL vigente para quien consulta. Con studentId sin autorización devuelve 403. Sin filtro omite los no autorizados.',
         json(z.strictObject({ documentos: z.array(documentoPrivado) }), { documentos: [ej.documentoPrivado] }),
         { parametros: [parametro('studentId', 'query', dto.consultaDocumentos.shape.studentId.unwrap(), ej.perfilId)] }),
       post: operacion('subirDocumento',
-        'DECE_INCLUSION · Guarda un documento privado PDF, CSV o XLSX (máx. 5 MiB) en MinIO. Rechaza audio y video. 503 indica almacenamiento no disponible.',
+        'DECE_INCLUSION · Guarda en MinIO PDF, CSV o XLSX privados de hasta 5 MiB. Rechaza audio y video. Con studentId exige HISTORIAL vigente para quien carga, incluso al registrar. Sin autorización devuelve 403. Almacenamiento no disponible devuelve 503.',
         json(z.strictObject({ documento: documentoPrivado }), { documento: ej.documentoPrivado }),
         { body: json(dto.subirDocumento, ej.subirDocumento), status: 201, errores: [503] }),
     },
     '/documentos/{id}/contenido': {
       get: {
         operationId: 'descargarDocumento',
-        summary: 'DECE_INCLUSION · Descarga privada proxificada por la API sin URL pública. Documento ajeno o inexistente devuelve 404.',
+        summary: 'DECE_INCLUSION · Descarga privada sin URL pública. Devuelve 404 si el documento es ajeno, no existe o está asociado a un estudiante sin HISTORIAL vigente para quien descarga.',
         security: [{ bearer: [] }],
         parameters: [id],
         responses: {

@@ -9,9 +9,35 @@ const columnasPublicas = `id, student_id AS "studentId", content_type AS "conten
 export class PgDocumentos implements DocumentosRepository {
   constructor(private readonly sql: PoolClient) {}
 
-  async estudianteVisible(id: string): Promise<boolean> {
-    // RLS restringe el módulo a DECE_INCLUSION y a su propia institución.
-    return (await this.sql.query('SELECT 1 FROM students WHERE id=$1', [id])).rowCount === 1;
+  async historialVigente(id: string): Promise<boolean> {
+    // La función consulta students bajo RLS y las últimas decisiones de la familia.
+    const { rows } = await this.sql.query<{ vigente: boolean }>(
+      "SELECT app_role() = 'DECE_INCLUSION' AND app_permiso_aula($1, false) AS vigente", [id],
+    );
+    return rows[0]?.vigente === true;
+  }
+
+  async reservarCarga(): Promise<string> {
+    const { rows } = await this.sql.query<{ object_key: string }>(
+      'INSERT INTO pending_document_uploads (institution_id) VALUES (DEFAULT) RETURNING object_key',
+    );
+    return rows[0]!.object_key;
+  }
+
+  // El DELETE se revierte si falla el INSERT del documento o el borrado en MinIO.
+  async tomarCarga(objectKey: string): Promise<boolean> {
+    return (await this.sql.query('DELETE FROM pending_document_uploads WHERE object_key=$1', [objectKey])).rowCount === 1;
+  }
+
+  async tomarCargaVencida(): Promise<string | undefined> {
+    const { rows } = await this.sql.query<{ object_key: string }>(
+      `DELETE FROM pending_document_uploads WHERE object_key = (
+         SELECT object_key FROM pending_document_uploads
+         WHERE created_at < now() - interval '15 minutes'
+         ORDER BY created_at LIMIT 1
+       ) RETURNING object_key`,
+    );
+    return rows[0]?.object_key;
   }
 
   async registrar(datos: {

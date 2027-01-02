@@ -13,8 +13,12 @@ import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
 import { IdentidadService } from '../src/services/identidad.service';
 import { ErrorDominio } from '../src/entities/errores';
-import { Database } from '../src/repositories/database';
-import { MOTOR_ANALISIS, VOZ_LOCAL, type MotorAnalisisIAPort, type VozLocalPort } from '../src/ports/output';
+import { conContexto, Database } from '../src/repositories/database';
+import { PgPerfiles } from '../src/repositories/perfiles.repository';
+import {
+  DOCUMENTOS_STORAGE, MOTOR_ANALISIS, VOZ_LOCAL,
+  type AlmacenamientoDocumentoPort, type MotorAnalisisIAPort, type VozLocalPort,
+} from '../src/ports/output';
 import { vozSintetica } from './voz-sintetica';
 import { MotorPedagogicoLocal } from '../src/repositories/motor-pedagogico.local';
 import { ClienteContrato, compatible, comprobarDocumento } from './validar-contrato';
@@ -640,6 +644,152 @@ function diferida<T>() {
   const promise = new Promise<T>(resolver => { resolve = resolver; });
   return { promise, resolve };
 }
+
+function cargaDocumento(studentId: string, actor = dece) {
+  const contenidoBase64 = Buffer.from('campo,valor\nuno,dos\n').toString('base64');
+  return { token: actor.token, body: { studentId, contentType: 'text/csv', contenidoBase64 } };
+}
+
+function denegacionDocumento(respuesta: unknown) {
+  const cuerpo = error.parse(respuesta);
+  assert.equal(cuerpo.code, 'ACCESO_DENEGADO');
+  assert.equal(cuerpo.message, 'No tienes permiso para esta operación.');
+}
+
+async function comprobarSinAlta(studentId: string, previos: string[]) {
+  // Consultar como migrador para distinguir un rollback de una fila oculta por RLS.
+  const resultado = await admin.query('SELECT id FROM private_documents WHERE student_id=$1', [studentId]);
+  assert.equal(resultado.rowCount, 0);
+  assert.equal((await admin.query('SELECT 1 FROM pending_document_uploads')).rowCount, 0);
+  assert.deepEqual([...objetosMinio.keys()], previos);
+}
+
+void test('OH-77 CA-01 | solo HISTORIAL del DECE actual permite llegar a MinIO', async () => {
+  const studentId = await crearPerfil();
+  const previos = [...objetosMinio.keys()];
+  const firmas = firmasMinio.length;
+  const rechazar = async (id: string, actor = dece) => {
+    denegacionDocumento(await api.enviar('POST', '/documentos', 403, cargaDocumento(id, actor)));
+  };
+  await rechazar(studentId);
+  await rechazar(randomUUID());
+  await decidir(studentId, dece, 'HISTORIAL', 'RECHAZAR');
+  await rechazar(studentId);
+  await decidir(studentId, dece, 'HISTORIAL', 'ACEPTAR');
+  await rechazar(studentId, await aprovisionar('DECE_INCLUSION'));
+  await rechazar(studentId, docente);
+  await decidir(studentId, dece, 'HISTORIAL', 'RETIRAR');
+  await rechazar(studentId);
+  assert.equal(firmasMinio.length, firmas);
+  await comprobarSinAlta(studentId, previos);
+});
+
+void test('OH-77 CA-02 | retiro por HTTP tras el PUT, DELETE confirmado antes del 403 y sin fila', async t => {
+  const studentId = await crearPerfil();
+  await decidir(studentId, dece, 'HISTORIAL', 'ACEPTAR');
+  const previos = [...objetosMinio.keys()];
+  const storage = app.get<AlmacenamientoDocumentoPort>(DOCUMENTOS_STORAGE);
+  const guardar = storage.guardar.bind(storage);
+  const eliminar = t.mock.method(storage, 'eliminar');
+  let clave = '';
+  t.mock.method(storage, 'guardar', async (...args: Parameters<typeof guardar>) => {
+    await guardar(...args);
+    clave = args[0];
+    assert.ok(objetosMinio.has(`ohana-private-docs/${clave}`));
+    await decidir(studentId, dece, 'HISTORIAL', 'RETIRAR');
+  });
+  denegacionDocumento(await api.enviar('POST', '/documentos', 403, cargaDocumento(studentId)));
+  assert.deepEqual(eliminar.mock.calls.map(c => c.arguments), [[clave]]);
+  await comprobarSinAlta(studentId, previos);
+});
+
+void test('OH-77 CA-02 | el alta espera un retiro sin confirmar y relee HISTORIAL al adquirir la fila', async () => {
+  const studentId = await crearPerfil();
+  await decidir(studentId, dece, 'HISTORIAL', 'ACEPTAR');
+  const previos = [...objetosMinio.keys()];
+  const dbApi = app.get(Database);
+  const retiro = diferida<void>();
+  const bloqueado = conContexto(dbApi.pool, {
+    institucion: dbApi.institucion, actor: { id: representante.id, rol: 'REPRESENTANTE' },
+  }, async sql => {
+    const perfiles = new PgPerfiles(sql);
+    await perfiles.bloquear(studentId);
+    await perfiles.guardarConsentimiento({
+      perfilId: studentId, autorizanteId: representante.id, destinatarioId: dece.id,
+      finalidad: 'HISTORIAL', decision: 'RETIRAR', version,
+    });
+    const { rows } = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    retiro.resolve();
+    // La prevalidación ve el permiso anterior. Confirmar el retiro solo al observar
+    // otra conexión esperando nuestro bloqueo real, sin depender de pausas fijas.
+    const limite = Date.now() + 5000;
+    do {
+      const espera = await admin.query(`SELECT 1 FROM pg_stat_activity
+        WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%FOR UPDATE%'`, [rows[0]!.pid]);
+      if (espera.rowCount) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    } while (Date.now() < limite);
+    assert.fail('La carga no esperó el bloqueo del retiro');
+  });
+  const alta = retiro.promise.then(() => api.enviar('POST', '/documentos', 403, cargaDocumento(studentId)));
+  const [, respuesta] = await Promise.all([bloqueado, alta]);
+  denegacionDocumento(respuesta);
+  await comprobarSinAlta(studentId, previos);
+});
+
+void test('OH-77 | recupera la reserva si el PUT pierde la respuesta y MinIO rechaza los DELETE', async t => {
+  const studentId = await crearPerfil();
+  await decidir(studentId, dece, 'HISTORIAL', 'ACEPTAR');
+  const storage = app.get<AlmacenamientoDocumentoPort>(DOCUMENTOS_STORAGE);
+  const guardar = storage.guardar.bind(storage);
+  const put = t.mock.method(storage, 'guardar', async (...args: Parameters<typeof guardar>) => {
+    await guardar(...args);
+    throw new ErrorDominio('indisponible');
+  });
+  const borrar = t.mock.method(storage, 'eliminar', () => Promise.reject(new ErrorDominio('indisponible')));
+  const eventos = t.mock.method(console, 'error', () => undefined);
+  await api.enviar('POST', '/documentos', 503, cargaDocumento(studentId));
+  assert.equal(borrar.mock.callCount(), 3);
+  assert.deepEqual(eventos.mock.calls.map(c => c.arguments), [[{ evento: 'MINIO_LIMPIEZA_PENDIENTE' }]]);
+  const pendientes = await admin.query<{ object_key: string }>('SELECT object_key FROM pending_document_uploads');
+  assert.equal(pendientes.rowCount, 1);
+  const clave = pendientes.rows[0]!.object_key;
+  const ruta = 'ohana-private-docs/' + clave;
+  assert.ok(objetosMinio.has(ruta));
+  assert.equal((await admin.query('SELECT 1 FROM private_documents WHERE object_key=$1', [clave])).rowCount, 0);
+  put.mock.restore();
+  borrar.mock.restore();
+  await admin.query("UPDATE pending_document_uploads SET created_at=now()-interval '16 minutes' WHERE object_key=$1", [clave]);
+  await api.enviar('POST', '/documentos', 201, cargaDocumento(studentId));
+  assert.ok(!objetosMinio.has(ruta));
+  assert.equal((await admin.query('SELECT 1 FROM pending_document_uploads')).rowCount, 0);
+});
+
+void test('OH-77 CA-03 | retiro durante descarga, listado filtrado y general sin metadatos ni binarios', async t => {
+  const studentId = await crearPerfil();
+  const token = dece.token;
+  await decidir(studentId, dece, 'HISTORIAL', 'ACEPTAR');
+  const { documento } = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
+    await api.enviar('POST', '/documentos', 201, cargaDocumento(studentId)),
+  );
+  const descargar = () => api.enviar('GET', '/documentos/{id}/contenido', 404,
+    { token, path: { id: documento.id } });
+  const storage = app.get<AlmacenamientoDocumentoPort>(DOCUMENTOS_STORAGE);
+  const leer = storage.leer.bind(storage);
+  t.mock.method(storage, 'leer', async (clave: string) => {
+    const contenido = await leer(clave);
+    await decidir(studentId, dece, 'HISTORIAL', 'RETIRAR');
+    return contenido;
+  });
+  assert.equal(error.parse(await descargar()).code, 'NO_ENCONTRADO');
+  const firmas = firmasMinio.length;
+  denegacionDocumento(await api.enviar('GET', '/documentos', 403, { token, query: { studentId } }));
+  const lista = z.object({ documentos: z.array(z.object({ id: z.uuid(), studentId: z.uuid().nullable() })) });
+  const { documentos } = lista.parse(await api.enviar('GET', '/documentos', 200, { token }));
+  assert.ok(documentos.every(d => d.id !== documento.id && d.studentId !== studentId));
+  assert.equal(error.parse(await descargar()).message, 'Recurso no disponible.');
+  assert.equal(firmasMinio.length, firmas);
+});
 
 void test('OH-35 G4 | un motor bloqueado o caído no retiene el perfil, el video ni los conteos', async t => {
   const id = await contextoAutorizado();
@@ -1282,6 +1432,7 @@ void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resgua
 
       // Perfil vinculado a representante para comprobar que PSICOLOGO no accede ni con consentimientos.
       const estConTitular = await crearPerfil();
+      await decidir(estConTitular, dece, 'HISTORIAL', 'ACEPTAR');
       const subidaEst = z.object({ documento: z.object({ id: z.uuidv4() }) }).parse(
         await api.enviar('POST', '/documentos', 201, {
           token: dece.token,
@@ -1335,6 +1486,10 @@ void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resgua
         { token: familia.token, path: { id: subidaInst.documento.id } });
 
       // Otra institucion no ve la referencia ni puede descargar el archivo ni obtiene URL publica.
+      const firmasAntesB = firmasMinio.length;
+      denegacionDocumento(await apiB.enviar('POST', '/documentos', 403, cargaDocumento(estConTitular, deceB)));
+      denegacionDocumento(await apiB.enviar('GET', '/documentos', 403,
+        { token: deceB.token, query: { studentId: estConTitular } }));
       const listadoB = z.object({ documentos: z.array(z.unknown()) }).parse(
         await apiB.enviar('GET', '/documentos', 200, { token: deceB.token }),
       );
@@ -1342,6 +1497,7 @@ void test('OH-43 | importacion Excel/CSV con vista previa, idempotencia y resgua
       const denegadoB = await apiB.enviar('GET', '/documentos/{id}/contenido', 404,
         { token: deceB.token, path: { id: subidaEst.documento.id } });
       assert.equal(error.parse(denegadoB).message, 'Recurso no disponible.');
+      assert.equal(firmasMinio.length, firmasAntesB);
 
       // Audio de crisis, audio disfrazado de PDF y PDF truncado se rechazan.
       const mp3 = Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00audio-sintetico', 'binary');

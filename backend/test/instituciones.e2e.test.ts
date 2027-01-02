@@ -9,6 +9,7 @@ import { iniciar } from '../src/main';
 import { migrar } from '../src/migrate';
 import { CatalogoLocal } from '../src/repositories/catalogo.local';
 import { PgCrisis } from '../src/repositories/crisis.repository';
+import { PgDocumentos } from '../src/repositories/documentos.repository';
 import { conContexto, type ActorInstitucional } from '../src/repositories/database';
 import { PgPerfiles } from '../src/repositories/perfiles.repository';
 import { postgres } from './postgres';
@@ -21,7 +22,7 @@ const tablas = ['institutions', 'courses', 'students', 'users', 'teacher_assignm
   'clinical_records', 'classroom_guidelines'];
 const protegidas = [...tablas, 'registros_crisis_abc', 'sesiones', 'consentimientos_lopdp',
   'observaciones_aula', 'diac_validaciones',
-  'private_documents', 'student_imports', 'imported_students_map'];
+  'private_documents', 'pending_document_uploads', 'student_imports', 'imported_students_map'];
 
 function institucion() {
   return {
@@ -109,8 +110,8 @@ void test('OH-10 G1 | migraciones repetibles, RLS, claves compuestas y asignacio
   assert.deepEqual(registro.rows.map(r => r.archivo),
     ['001_core.sql','002_institutions.sql','003_rls.sql','004_directorio.sql','005_cierre.sql',
       '006_analisis_local.sql','007_analisis_externo.sql','008_aula_diac.sql',
-      '009_documentos_privados.sql','010_importaciones_escolares.sql']);
-  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 1, 4, 2]);
+      '009_documentos_privados.sql','010_importaciones_escolares.sql','011_documentos_historial.sql']);
+  assert.deepEqual(registro.rows.map(r => r.revision), [1, 1, 3, 1, 1, 1, 1, 1, 4, 2, 1]);
   console.log('Migraciones aplicadas dos veces sin duplicados', registro.rows.map(r => r.archivo).join(', '));
   const activas = await admin.query<{ relname: string }>(
     `SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
@@ -628,6 +629,11 @@ void test('API v1 | dos instituciones en la misma base aíslan cuentas, sesiones
 });
 
 void test('OH-43 RLS | private_documents aísla instituciones y restringe lectura/escritura solo a DECE_INCLUSION', async () => {
+  // Usar familias independientes de las renovaciones de REGISTRO_ABC de OH-10 y OH-13.
+  const a = institucion();
+  const b = institucion();
+  await sembrar(a);
+  await sembrar(b);
   const hash = 'b'.repeat(64);
   const claveInstA = `inst/${a.id}/${randomUUID().toLowerCase()}`;
   const claveEstA = `inst/${a.id}/${randomUUID().toLowerCase()}`;
@@ -699,6 +705,53 @@ void test('OH-43 RLS | private_documents aísla instituciones y restringe lectur
   assert.equal((await app.query('SELECT id FROM private_documents')).rowCount, 0);
 });
 
+void test('OH-77 CA-03 | RLS filtra SELECT y bloquea INSERT directo tras el retiro, incluso al renovar la base', async () => {
+  const i = institucion();
+  await sembrar(i);
+  const insertar = (studentId: string | null) => sesion(i, i.dece, sql => sql.query(
+    `INSERT INTO private_documents (student_id, object_key, content_type, size_bytes, sha256, uploaded_by)
+     VALUES ($1, $2, 'text/csv', 15, $3, $4)`,
+    [studentId, `inst/${i.id}/${randomUUID()}`, 'f'.repeat(64), i.dece.id],
+  ));
+  const listar = () => sesion(i, i.dece, async sql =>
+    (await sql.query<{ student_id: string | null }>('SELECT student_id FROM private_documents')).rows);
+  const decidir = (finalidad: 'HISTORIAL' | 'REGISTRO_ABC', decision: 'ACEPTAR' | 'RETIRAR') =>
+    sesion(i, i.familia, sql => new PgPerfiles(sql).guardarConsentimiento({
+      perfilId: i.estudiante, autorizanteId: i.familia.id, version: aviso.version, finalidad, decision,
+      destinatarioId: finalidad === 'HISTORIAL' ? i.dece.id : i.familia.id,
+    }));
+  await insertar(null);
+  await insertar(i.estudiante);
+  assert.equal((await listar()).length, 2);
+  await decidir('HISTORIAL', 'RETIRAR');
+  assert.deepEqual(await listar(), [{ student_id: null }]);
+  await assert.rejects(insertar(i.estudiante), { code: '42501' });
+  await decidir('HISTORIAL', 'ACEPTAR');
+  assert.equal((await listar()).length, 2);
+  await decidir('REGISTRO_ABC', 'RETIRAR');
+  await decidir('REGISTRO_ABC', 'ACEPTAR');
+  assert.deepEqual(await listar(), [{ student_id: null }]);
+  await assert.rejects(insertar(i.estudiante), { code: '42501' });
+});
+
+void test('OH-77 RLS | solo DECE de la misma institución recupera reservas sin poder elegir la clave', async () => {
+  const clave = await sesion(a, a.dece, sql => new PgDocumentos(sql).reservarCarga());
+  assert.ok(clave.startsWith(`inst/${a.id}/`));
+  await assert.rejects(sesion(a, a.dece, sql => sql.query(
+    'INSERT INTO pending_document_uploads (object_key) VALUES ($1)', [`inst/${a.id}/${randomUUID()}`],
+  )), { code: '42501' });
+  assert.equal(await sesion(a, a.dece, sql => new PgDocumentos(sql).tomarCargaVencida()), undefined);
+  await admin.query("UPDATE pending_document_uploads SET created_at=now()-interval '16 minutes' WHERE object_key=$1", [clave]);
+  for (const [institucion, actor] of [[b, b.dece], [a, a.docente], [a, a.familia]] as const) {
+    await sesion(institucion, actor, async sql => {
+      const repo = new PgDocumentos(sql);
+      assert.equal(await repo.tomarCargaVencida(), undefined);
+      assert.equal(await repo.tomarCarga(clave), false);
+    });
+  }
+  assert.equal(await sesion(a, a.dece, sql => new PgDocumentos(sql).tomarCargaVencida()), clave);
+});
+
 void test('OH-43 RLS | estudiantes importados con familia_id NULL fallan cerrado y tablas de importación se aíslan', async () => {
   const claveExterna = 'EST-NULL-' + randomUUID().slice(0, 8);
   const hash = 'c'.repeat(64);
@@ -725,6 +778,7 @@ void test('OH-43 RLS | estudiantes importados con familia_id NULL fallan cerrado
   // DECE de A ve el estudiante; DOCENTE asignado al curso también; FAMILIA y PSICOLOGO no.
   await sesion(a, a.dece, async sql => {
     assert.equal((await sql.query('SELECT id FROM students WHERE id=$1', [studentId])).rowCount, 1);
+    assert.equal(await new PgDocumentos(sql).historialVigente(studentId), false);
     assert.equal((await sql.query('SELECT 1 FROM imported_students_map WHERE external_key=$1', [claveExterna])).rowCount, 1);
   });
   await sesion(a, a.docente, async sql => {

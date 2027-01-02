@@ -1,5 +1,5 @@
 import { HttpException, Inject, Injectable } from '@nestjs/common';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { DatabaseError } from 'pg';
 import {
   TAMANO_MAXIMO_DOCUMENTO,
@@ -13,9 +13,9 @@ import {
   DOCUMENTOS_STORAGE,
   TRANSACCIONES,
   type AlmacenamientoDocumentoPort,
+  type DocumentosRepository,
   type Transacciones,
 } from '../ports/output';
-import { Database } from '../repositories/database';
 import { validarZipXlsx } from './zip-validator';
 
 const tiposPermitidos = new Set<string>(tiposDocumentoPermitidos);
@@ -32,6 +32,10 @@ const extensiones: Record<TipoDocumento, string> = {
 // OH-43: exclusivo para DECE_INCLUSION (no amplía el alcance de HISTORIAL del aviso 1.1.0 para PSICOLOGO).
 function puedeAccederDocumentos(adulto: Adulto): boolean {
   return adulto.rol === 'DECE_INCLUSION';
+}
+
+async function exigirHistorial(documentos: DocumentosRepository, studentId: string) {
+  if (!await documentos.historialVigente(studentId)) throw new ErrorDominio('permiso');
 }
 
 // Detecta firmas binarias comunes de audio/video (MP3 ID3/MPEG, WAV/RIFF, FLAC, OGG, WebM/MKV, MP4/M4A)
@@ -113,46 +117,44 @@ export interface DescargaDocumento {
 @Injectable()
 export class DocumentosService {
   constructor(
-    private readonly database: Database,
     @Inject(TRANSACCIONES) private readonly db: Transacciones,
     @Inject(DOCUMENTOS_STORAGE) private readonly storage: AlmacenamientoDocumentoPort,
   ) {}
 
   async subir(adulto: Adulto, input: SubidaDocumentoInput): Promise<DocumentoPrivado> {
     if (!puedeAccederDocumentos(adulto)) throw new ErrorDominio('permiso');
+    const studentId = input.studentId ?? null;
     const contenido = decodificarBase64Estricto(input.contenidoBase64);
     validarContenidoDocumento(contenido, input.contentType);
-    const studentId = input.studentId ?? null;
-
-    // Verifica visibilidad bajo RLS antes de escribir en MinIO para no dejar objetos huérfanos ante 403.
-    if (studentId) {
-      const visible = await this.db.ejecutar(({ documentos }) => documentos.estudianteVisible(studentId));
-      if (!visible) throw new ErrorDominio('permiso');
-    }
-
-    // La clave opaca nunca incluye el nombre original del archivo ni datos personales del menor.
-    const docId = randomUUID().toLowerCase();
-    const objectKey = `inst/${this.database.institucion.toLowerCase()}/${docId}`;
     const sha256 = createHash('sha256').update(contenido).digest('hex');
+    const objectKey = await this.db.ejecutar(async ({ documentos }) => {
+      if (studentId !== null) await exigirHistorial(documentos, studentId);
+      // Recuperar como máximo una reserva abandonada de esta institución por carga.
+      const pendiente = await documentos.tomarCargaVencida();
+      if (pendiente) await this.storage.eliminar(pendiente);
+      return documentos.reservarCarga();
+    });
 
-    await this.storage.guardar(objectKey, contenido, input.contentType);
     try {
-      return await this.db.ejecutar(({ documentos }) => documentos.registrar({
-        objectKey,
-        studentId,
-        contentType: input.contentType,
-        sizeBytes: contenido.length,
-        sha256,
-        uploadedBy: adulto.id,
-      }));
+      // No mantener una transacción abierta durante el PUT. La familia puede retirar el permiso.
+      await this.storage.guardar(objectKey, contenido, input.contentType);
+      return await this.db.ejecutar(async ({ perfiles, documentos }) => {
+        if (!await documentos.tomarCarga(objectKey)) throw new ErrorDominio('indisponible');
+        if (studentId !== null) {
+          // Mismo FOR UPDATE que el retiro. Leer en otra sentencia tras tomar el bloqueo
+          // permite ver un retiro ya confirmado aunque hayamos esperado por la fila.
+          if (!await perfiles.bloquear(studentId)) throw new ErrorDominio('permiso');
+          await exigirHistorial(documentos, studentId);
+        }
+        return documentos.registrar({
+          objectKey, studentId, contentType: input.contentType,
+          sizeBytes: contenido.length, sha256, uploadedBy: adulto.id,
+        });
+      });
     } catch (error) {
-      // Compensación: si falla el registro en PostgreSQL, intenta borrar el objeto recién subido en MinIO.
-      try {
-        await this.storage.eliminar(objectKey);
-      } catch {
-        // Registra solo la clave opaca (sin PII ni errores crudos) para limpieza operativa posterior.
-        console.error({ evento: 'MINIO_OBJETO_HUERFANO', objectKey, resultado: 'LIMPIEZA_FALLIDA' });
-      }
+      // Un PUT sin respuesta también puede haber creado el objeto.
+      await this.compensar(objectKey);
+      if (error instanceof DatabaseError && error.code === '42501') throw new ErrorDominio('permiso');
       if (error instanceof DatabaseError && error.code === '23505') {
         throw new ErrorDominio('conflicto');
       }
@@ -160,18 +162,44 @@ export class DocumentosService {
     }
   }
 
+  private async compensar(objectKey: string) {
+    // Si se perdió la respuesta del COMMIT y la reserva ya se consumió, el objeto
+    // pertenece a un documento confirmado. Nunca borrarlo en ese caso.
+    for (let intento = 0; intento < 3; intento++) {
+      try {
+        await this.db.ejecutar(async ({ documentos }) => {
+          if (await documentos.tomarCarga(objectKey)) await this.storage.eliminar(objectKey);
+        });
+        return;
+      } catch {
+        // ROLLBACK conserva la reserva. El adaptador acepta 404 en DELETE repetidos.
+      }
+    }
+    console.error({ evento: 'MINIO_LIMPIEZA_PENDIENTE' });
+    throw new ErrorDominio('indisponible');
+  }
+
   async listar(adulto: Adulto, studentId?: string): Promise<DocumentoPrivado[]> {
     if (!puedeAccederDocumentos(adulto)) throw new ErrorDominio('permiso');
-    return this.db.ejecutar(({ documentos }) => documentos.listar(studentId));
+    return this.db.ejecutar(async ({ documentos }) => {
+      if (studentId !== undefined) await exigirHistorial(documentos, studentId);
+      // La política restrictiva de private_documents filtra también el listado general.
+      return documentos.listar(studentId);
+    });
   }
 
   async descargar(adulto: Adulto, id: string): Promise<DescargaDocumento> {
     if (!puedeAccederDocumentos(adulto)) throw new ErrorDominio('permiso');
     const doc = await this.db.ejecutar(({ documentos }) => documentos.buscar(id));
-    // Devuelve 404 indistinguible para documentos inexistentes o pertenecientes a otra institución.
+    // RLS oculta por igual documentos ajenos, inexistentes y sin HISTORIAL vigente.
     if (!doc) throw new ErrorDominio('ausente');
     const contenido = await this.storage.leer(doc.objectKey);
     if (!contenido) throw new ErrorDominio('ausente');
+    // No entregar bytes si la familia retiró el permiso durante la lectura de MinIO.
+    const { studentId } = doc;
+    if (studentId !== null && !await this.db.ejecutar(({ documentos }) => documentos.historialVigente(studentId))) {
+      throw new ErrorDominio('ausente');
+    }
     return {
       id: doc.id,
       contentType: doc.contentType,
