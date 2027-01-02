@@ -292,6 +292,34 @@ El orden base es CIRCULO y luego HORIZONTE. Para v1 se eligió la media por téc
 
 Los MP4 sintéticos originales duran ocho segundos, sin audio ni datos personales. Se generaron localmente con FFmpeg. No se necesitan FFmpeg, Gemini, MinIO, CDN ni claves de proveedor para ejecutar el servicio.
 
+## [OH-31] · Estabilización del monolito modular, contratos `/api/v1` y revisión LOPDP
+
+### Congelación de contratos y compatibilidad (CA-01)
+
+- `contracts/baselines/openapi.v1-2.0.0.json` congela la línea base publicada (`v2.0.0`, commit `7033939`) con verificación SHA-256 en `test/validar-contrato.ts`, de forma independiente de `OPENAPI_BASE` y de `npm run openapi:export`.
+- La verificación cubre los seis flujos críticos (**crisis, historial, consentimientos, migración/importación, chat y DIAC**), prefijo `/api/v1`, esquemas de seguridad Bearer, parámetros y errores uniformes `{ code, message, traceId }` con `Cache-Control: no-store`.
+- `npm run test:contract` falla automáticamente ante eliminación de rutas, cambios de parámetros, alteración de respuestas/códigos de estado o modificación del prefijo `/api/v1`.
+
+### Fronteras de contexto, puertos y migraciones (CA-02 y CA-04)
+
+- Los servicios y controladores no importan `repositories/`, paquetes de infraestructura (`pg`, `exceljs`, `koffi`, `mespeak`) ni invocan `fetch` directamente.
+- Nuevos contratos en `src/ports/output.ts`: `MotorConfigurado` (unifica `finalidad` y `timeoutMs` sobre `MotorAnalisisIAPort`), `MOTOR_LOCAL` (respaldo local desacoplado de Gemini), `ES_ERROR_BD` (clasificación de errores de BD en `ErroresHttp`) y `LEER_FILAS` (lectura CSV/XLSX trasladada a `src/repositories/importacion-parser.ts`).
+- `PgDocumentos` y `PgImportaciones` traducen errores `DatabaseError` (`42501`, `23505`) a `ErrorDominio` en la capa de repositorio; `AnalisisService` y `CrisisService` dependen únicamente de puertos.
+- Las 11 migraciones (`001_core.sql`–`011_documentos_historial.sql`) contienen exclusivamente DDL, `FORCE RLS`, índices y los 9 helpers `LANGUAGE sql STABLE` (`app_institution_id`, `app_user_id`, `app_role`, `app_session_hash`, `app_login_email`, `app_is_member`, `app_psychologist_consent`, `app_permiso_aula`, `app_valid_family_ids`), con **0 triggers**, **0 procedimientos almacenados** y **0 bloques `plpgsql`/`DO $$`**.
+- Pruebas automatizadas en `test/unit.test.ts` (`OH-31 CA-02` y `OH-31 CA-04`) verifican el respaldo local ante un adaptador externo caído (`503`/timeout), las fronteras por tabla de cada repositorio y la pureza de las migraciones.
+
+### Matriz de revisión de seguridad LOPDP (CA-03 · 2 instituciones × 3 roles)
+
+Verificada en E2E contra PostgreSQL real y dos instancias HTTP aisladas (`test/contrato.e2e.test.ts`, prueba `OH-31 CA-03`), con datos exclusivamente sintéticos:
+
+| Rol (Institución A y B) | Permisos propios | Acceso cruzado (otra institución / rol) | Retiro inmediato (mismo JWT) | Supresión y auditoría | Errores uniformes |
+| --- | --- | --- | --- | --- | --- |
+| `FAMILIA` / `REPRESENTANTE` | `GET /ninos/{id}`, `POST /crisis`, `GET /historial`, `GET /consentimientos` (solo titular) | `403` en rutas de `DECE_INCLUSION`/`DOCENTE` y perfiles ajenos; `401` con JWT en la otra institución | Retirar `REGISTRO_ABC` oculta el perfil en `GET /ninos` y bloquea `GET /ninos/{id}` y `POST /crisis` (`403`); mantiene constancia y ayuda local (`/catalogo`, `/videos/*`) | Sin ruta pública `DELETE` en `OH-31` (`404 NO_ENCONTRADO`); flujo `audit_logs`/ARCO pertenece a `OH-45` | `{ code, message, traceId }`, `Cache-Control: no-store`, `403` indistinguible de UUID inexistente |
+| `DOCENTE` | Con `INTERVENCION`: `POST /crisis`, `GET /pautas`, `POST/GET /observaciones`, `POST /chat`, `GET /docentes/me/estudiantes` | `403` en `historial`, `reporte-basico`, `expedientes`, `diac`, `documentos`, `cursos` e importaciones; `401` con JWT en la otra institución | Retirar `INTERVENCION` bloquea crisis, pautas, observaciones y chat (`403`) con el mismo JWT | Sin acceso a notas clínicas ni a rutas `DELETE`; eventos auditados sin PII | `{ code, message, traceId }`, `Cache-Control: no-store`, cero trazas SQL ni PII |
+| `DECE_INCLUSION` | Con `HISTORIAL` (+ `ANALISIS_LOCAL`): directorio, `historial`, `reporte-basico`, `expedientes` (sin notas), `analisis`, `diac`, `diac/validar`, documentos e importaciones | `403` en `POST /crisis`, `GET /ninos/{id}`, `GET /consentimientos`, `GET /pautas`; `404` en descarga de PDF ajeno; `401` con JWT en la otra institución | Retirar `ANALISIS_LOCAL` bloquea `analisis` y `diac` (`403`) manteniendo `historial`/`reporte-basico`; retirar `HISTORIAL` bloquea `historial`, `reporte-basico`, `expedientes`, documentos filtrados (`403`) y descarga (`404`) | Eventos `console.info` limitados a `{ evento: 'ANALISIS_LOCAL' \| 'DIAC', resultado }` sin alias, notas, correos ni SQL | `{ code, message, traceId }`, `Cache-Control: no-store`, cero trazas SQL ni PII |
+
+> **Alcance respecto a `OH-45`:** `origin/develop` no incluye `audit_logs` ni el flujo completo de supresión ARCO. En `OH-31` la verificación se realiza con datos sintéticos, sin publicar endpoints `DELETE` que invadan `OH-45`.
+
 ## Límites de esta entrega
 
 La familia crea y administra sus perfiles. Las cuentas profesionales requieren aprovisionamiento por el operador autorizado. La acreditación profesional, representación legal y verificación del correo quedan pendientes para producción. La edad se registra en años cumplidos y la actualiza la familia. Se usa scrypt para las claves y se persiste solo la huella del token de sesión. El despliegue público requiere revisar controles operativos, límites de solicitudes, transporte seguro, conservación, borrado y canales de derechos. El aviso de ejemplo y los controles de privacidad no acreditan cumplimiento jurídico de la LOPDP.

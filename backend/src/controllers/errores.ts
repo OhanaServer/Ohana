@@ -1,9 +1,8 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/common';
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Inject } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { DatabaseError } from 'pg';
 import { ErrorDominio, type Motivo } from '../entities/errores';
-import { proveedorIA } from '../repositories/gemini-api.adapter';
+import { ES_ERROR_BD, MOTOR_ANALISIS, type MotorConfigurado } from '../ports/output';
 import { esPostVoz } from './http';
 
 // Lista cerrada compartida con OpenAPI. Nunca interpolar mensajes de excepciones.
@@ -43,7 +42,6 @@ function estado(error: unknown): EstadoError {
 
 // No copiar name, code ni otros campos de la excepción. Pueden contener datos de la solicitud.
 function tipoInterno(error: unknown) {
-  if (error instanceof DatabaseError) return 'DatabaseError';
   if (error instanceof HttpException) return 'HttpException';
   if (error instanceof TypeError) return 'TypeError';
   if (error instanceof RangeError) return 'RangeError';
@@ -52,7 +50,10 @@ function tipoInterno(error: unknown) {
 
 @Catch()
 export class ErroresHttp implements ExceptionFilter {
-  private readonly eventoAnalisis = proveedorIA() === 'gemini' ? 'ANALISIS_EXTERNO_IA' : 'ANALISIS_LOCAL';
+  constructor(
+    @Inject(MOTOR_ANALISIS) private readonly motor: MotorConfigurado,
+    @Inject(ES_ERROR_BD) private readonly esErrorBD: (error: unknown) => boolean,
+  ) {}
 
   catch(error: unknown, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<ServerResponse>();
@@ -61,13 +62,13 @@ export class ErroresHttp implements ExceptionFilter {
     const req = host.switchToHttp().getRequest<IncomingMessage>();
     // También cubre el rechazo del guard y los errores del lector JSON previo al controlador.
     if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/analisis\/?(?:\?|$)/i.test(req.url ?? '')) {
-      console.info({ evento: this.eventoAnalisis, resultado: code });
+      console.info({ evento: this.motor.finalidad, resultado: code });
     }
     if (req.method === 'POST' && /^\/api\/v1\/ninos\/[^/?]+\/diac\/?(?:\?|$)/i.test(req.url ?? '')) {
       console.info({ evento: 'DIAC', resultado: code });
     }
     const traceId = randomUUID();
-    if (status === 500) console.error({ code, traceId, exceptionName: tipoInterno(error) });
+    if (status === 500) console.error({ code, traceId, exceptionName: this.esErrorBD(error) ? 'DatabaseError' : tipoInterno(error) });
     if (esPostVoz(req)) {
       // Connection: close hace que Node finalice el socket al enviar la respuesta.
       // Destruirlo en res.finish puede truncar el JSON con ECONNRESET en Windows.

@@ -1,9 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Adulto, Categoria, FinalidadAnalisis, Grado } from '../entities/domain';
 import { ErrorDominio } from '../entities/errores';
-import { MOTOR_ANALISIS, type CrisisRepository, type MotorAnalisisIAPort } from '../ports/output';
-import { GeminiApiAdapter } from '../repositories/gemini-api.adapter';
-import { MotorPedagogicoLocal } from '../repositories/motor-pedagogico.local';
+import { MOTOR_ANALISIS, MOTOR_LOCAL, type MotorConfigurado, type CrisisRepository, type MotorAnalisisIAPort } from '../ports/output';
 import { anonimizar } from './anonimizacion';
 import { prepararBorrador, prepararDiac, sugerencia } from './borrador';
 import { PerfilesService } from './perfiles.service';
@@ -50,7 +48,7 @@ export function temaDeAula(texto: string): TemaAula | undefined {
   if (/\b(espera(?:r|s|ndo|mos|n)?|tiempos?|turnos?|fila|cola)\b/.test(limpio)) return 'TIEMPOS';
 }
 
-async function responderAula(tema: TemaAula | undefined, local: MotorPedagogicoLocal) {
+async function responderAula(tema: TemaAula | undefined, local: MotorAnalisisIAPort) {
   switch (tema) {
     case 'MALESTAR':
       return 'Ante el llanto, la frustración o el bloqueo, haz una pausa. Ofrece ayuda con pocas palabras y deja tiempo para responder.';
@@ -65,19 +63,15 @@ async function responderAula(tema: TemaAula | undefined, local: MotorPedagogicoL
 
 @Injectable()
 export class AnalisisService {
-  readonly finalidad: FinalidadAnalisis;
-  private readonly plazoMs: number;
-
   constructor(
     private readonly perfiles: PerfilesService,
-    @Inject(MOTOR_ANALISIS) private readonly motor: MotorAnalisisIAPort,
-    private readonly local: MotorPedagogicoLocal,
+    @Inject(MOTOR_ANALISIS) private readonly motor: MotorConfigurado,
+    @Inject(MOTOR_LOCAL) private readonly local: MotorConfigurado,
   ) {
-    // Derivado del adaptador efectivamente inyectado, no de process.env en cada solicitud.
-    const esGemini = this.motor instanceof GeminiApiAdapter;
-    this.finalidad = esGemini ? 'ANALISIS_EXTERNO_IA' : 'ANALISIS_LOCAL';
-    this.plazoMs = esGemini ? this.motor.timeoutMs : 1500;
+    if (local.finalidad !== 'ANALISIS_LOCAL') throw new Error('El respaldo debe ser local');
   }
+
+  get finalidad() { return this.motor.finalidad; }
 
   async chat(adulto: Adulto, id: string, consulta: string) {
     const tema = await this.perfiles.conDocente(adulto, id, async repo => {
@@ -115,20 +109,20 @@ export class AnalisisService {
   }
 
   generar(adulto: Adulto, id: string, ambito: 'AULA' | 'GENERAL') {
-    return this.borrador(adulto, id, ambito, this.motor, this.finalidad, this.plazoMs);
+    return this.borrador(adulto, id, ambito, this.motor, this.finalidad, this.motor.timeoutMs);
   }
 
   async diac(adulto: Adulto, id: string, expediente: string, grado: Grado) {
     if (adulto.rol !== 'DECE_INCLUSION') throw new ErrorDominio('permiso');
     try {
-      const datos = await this.borrador(adulto, id, 'AULA', this.motor, this.finalidad, this.plazoMs, expediente);
+      const datos = await this.borrador(adulto, id, 'AULA', this.motor, this.finalidad, this.motor.timeoutMs, expediente);
       return prepararDiac(grado, datos, false);
     } catch (error) {
       if (this.finalidad === 'ANALISIS_LOCAL' || !(error instanceof ErrorDominio) || error.motivo !== 'indisponible') {
         throw error;
       }
       // El permiso externo nunca habilita por sí solo un segundo uso local.
-      const datos = await this.borrador(adulto, id, 'AULA', this.local, 'ANALISIS_LOCAL', 1500, expediente);
+      const datos = await this.borrador(adulto, id, 'AULA', this.local, 'ANALISIS_LOCAL', this.local.timeoutMs, expediente);
       return prepararDiac(grado, datos, true);
     }
   }
